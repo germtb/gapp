@@ -94,7 +94,7 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 	mux.Handle("/assets/", http.StripPrefix("/assets/", gapp.StaticAssets("public/assets")))
-	mux.Handle("/rpc/auth", gapp.ProtectCSRF(http.HandlerFunc(authServer.HandleRpc)))
+	mux.HandleFunc("/rpc/auth/", authServer.HandleRpc)
 	mux.Handle("/rpc/", dispatcher)
 	mux.HandleFunc("/__preload", preload.HandlePreloadEndpoint)
 	mux.HandleFunc("/", preload.ServeHTML)
