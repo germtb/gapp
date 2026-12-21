@@ -4,7 +4,6 @@ package generated
 
 import gapp "github.com/germtb/gapp"
 
-// RoutePreloads contains all route preload configurations
 var RoutePreloads = []gapp.RouteSpec{
 	{
 		Pattern: "/",
@@ -12,9 +11,4 @@ var RoutePreloads = []gapp.RouteSpec{
 			{Method: "GetItems", Params: nil},
 		},
 	},
-}
-
-// PreloadMethods contains all unique RPC methods that need preload handlers
-var PreloadMethods = []string{
-	"GetItems",
 }

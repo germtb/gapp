@@ -1,99 +1,54 @@
-// Preloaded data structure embedded in HTML (gzip-compressed, base64-encoded protobuf bytes)
-export type PreloadedData = {
-  [method: string]: {
-    requestBytes: string;
-    responseBytes: string;
-  };
-};
+import type { DecodedRpc } from "./store";
 
 declare global {
   interface Window {
-    __PRELOADED__?: PreloadedData;
-    __PRELOAD_TIMESTAMP__?: number;
+    __PRELOAD__?: Promise<ArrayBuffer | null>;
   }
 }
 
-// RPC declaration for route preloading
-export type RpcDeclaration = {
-  method: string;
+export type RpcDeclaration<Method extends string = string> = {
+  method: Method;
   params?: Record<string, string>;
 };
 
-export type DecoderMap = Record<
-  string,
-  (bytes: Uint8Array) => unknown
->;
+export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
 
-/**
- * Decode base64 string to Uint8Array
- */
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
+const textDecoder = new TextDecoder();
 
-/**
- * Decompress gzipped bytes using DecompressionStream API
- */
-async function decompressGzip(compressed: Uint8Array): Promise<Uint8Array> {
-  const ds = new DecompressionStream("gzip");
-  const writer = ds.writable.getWriter();
-  writer.write(compressed as unknown as BufferSource);
-  writer.close();
-
-  const reader = ds.readable.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalLength = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    totalLength += value.length;
-  }
-
-  const result = new Uint8Array(totalLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    result.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return result;
-}
-
-/**
- * Decode and dispatch all preloaded RPCs.
- * Returns array of { method, request, response } for dispatching to stores.
- * Data is gzip compressed, so decompression is async.
- */
-export async function decodeAllPreloaded(
+// Zero-copy decoder for binary-framed preloads:
+// repeated [uint32 methodLen][method UTF-8][uint32 reqLen][req bytes][uint32 respLen][resp bytes]
+function decodeBinaryBatch(
+  buf: ArrayBuffer,
   requestDecoders: DecoderMap,
-  responseDecoders: DecoderMap
-): Promise<
-  Array<{
-    method: string;
-    request: unknown;
-    response: unknown;
-  }>
-> {
-  const preloaded = window.__PRELOADED__;
-  if (!preloaded) {
-    return [];
-  }
+  responseDecoders: DecoderMap,
+): DecodedRpc[] {
+  const view = new DataView(buf);
+  const len = buf.byteLength;
+  const results: DecodedRpc[] = [];
+  let off = 0;
 
-  const results: Array<{
-    method: string;
-    request: unknown;
-    response: unknown;
-  }> = [];
+  while (off < len) {
+    if (off + 4 > len) break;
+    const methodLen = view.getUint32(off, false);
+    off += 4;
+    if (off + methodLen > len) break;
+    const method = textDecoder.decode(new Uint8Array(buf, off, methodLen));
+    off += methodLen;
 
-  for (const [method, { requestBytes, responseBytes }] of Object.entries(
-    preloaded
-  )) {
+    if (off + 4 > len) break;
+    const reqLen = view.getUint32(off, false);
+    off += 4;
+    if (off + reqLen > len) break;
+    const reqSlice = new Uint8Array(buf, off, reqLen);
+    off += reqLen;
+
+    if (off + 4 > len) break;
+    const respLen = view.getUint32(off, false);
+    off += 4;
+    if (off + respLen > len) break;
+    const respSlice = new Uint8Array(buf, off, respLen);
+    off += respLen;
+
     const reqDecoder = requestDecoders[method];
     const resDecoder = responseDecoders[method];
     if (!resDecoder) {
@@ -102,27 +57,40 @@ export async function decodeAllPreloaded(
     }
 
     try {
-      // Decode request (may be empty for some RPCs)
-      let request: unknown = {};
-      if (requestBytes && reqDecoder) {
-        const compressedReq = base64ToBytes(requestBytes);
-        const reqBytes = await decompressGzip(compressedReq);
-        request = reqDecoder(reqBytes);
-      }
-
-      // Decode response (decompress gzipped data)
-      const compressedRes = base64ToBytes(responseBytes);
-      const resBytes = await decompressGzip(compressedRes);
-      const response = resDecoder(resBytes);
-
+      const request = reqLen > 0 && reqDecoder ? reqDecoder(reqSlice) : {};
+      const response = resDecoder(respSlice);
       results.push({ method, request, response });
     } catch (err) {
       console.error(`[Preload] Failed to decode ${method}:`, err);
     }
   }
 
-  // Clear preloaded data
-  delete window.__PRELOADED__;
-
   return results;
+}
+
+// Awaits the in-flight binary preload fetch and decodes all RPC entries zero-copy.
+export async function decodeAllPreloaded(
+  requestDecoders: DecoderMap,
+  responseDecoders: DecoderMap,
+): Promise<DecodedRpc[]> {
+  if (typeof window === "undefined") {
+    return [];
+  }
+
+  const pending = window.__PRELOAD__;
+  if (!pending) {
+    return [];
+  }
+  delete window.__PRELOAD__;
+
+  try {
+    const buf = await pending;
+    if (!buf || buf.byteLength === 0) {
+      return [];
+    }
+    return decodeBinaryBatch(buf, requestDecoders, responseDecoders);
+  } catch (err) {
+    console.warn("[Preload] Failed to load preload data:", err);
+    return [];
+  }
 }

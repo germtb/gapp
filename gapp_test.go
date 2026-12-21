@@ -1,0 +1,517 @@
+package gapp
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
+)
+
+func newRpcReq(target string, body []byte) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	return req
+}
+
+func decodePreloadBatch(t *testing.T, data []byte) []preloadedEntry {
+	t.Helper()
+	var out []preloadedEntry
+	off := 0
+	for off < len(data) {
+		readChunk := func() []byte {
+			if off+4 > len(data) {
+				t.Fatalf("truncated length at offset %d", off)
+			}
+			n := int(binary.BigEndian.Uint32(data[off:]))
+			off += 4
+			if off+n > len(data) {
+				t.Fatalf("truncated payload len %d at offset %d", n, off)
+			}
+			b := data[off : off+n]
+			off += n
+			return b
+		}
+		method := string(readChunk())
+		req := readChunk()
+		resp := readChunk()
+		out = append(out, preloadedEntry{method: method, req: req, resp: resp})
+	}
+	return out
+}
+
+func TestDispatcherTypedHandleAndErrors(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "Echo", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("echo:" + req.Value), nil
+	})
+
+	reqBytes, _ := proto.Marshal(wrapperspb.String("hi"))
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/Echo", reqBytes))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp wrapperspb.StringValue
+	if err := proto.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Value != "echo:hi" {
+		t.Errorf("resp.Value = %q, want %q", resp.Value, "echo:hi")
+	}
+
+	// Legacy X-Rpc-Method header fallback still works
+	req := newRpcReq("/rpc", reqBytes)
+	req.Header.Set("X-Rpc-Method", "Echo")
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("header fallback status = %d, want 200", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rpc/Echo", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET status = %d, want 405", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("missing method status = %d, want 400", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/Nope", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown method status = %d, want 404", rec.Code)
+	}
+}
+
+func TestDispatcherCSRFAndPanicRecovery(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "Boom", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		panic("unexpected nil")
+	})
+
+	// Non-protobuf Content-Type (e.g. HTML form CSRF) -> 415
+	formReq := httptest.NewRequest(http.MethodPost, "/rpc/Boom", strings.NewReader("x=1"))
+	formReq.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, formReq)
+	if rec.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("text/plain status = %d, want 415", rec.Code)
+	}
+
+	// Cross-site Sec-Fetch-Site when CORS disabled -> 403
+	crossReq := newRpcReq("/rpc/Boom", nil)
+	crossReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, crossReq)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("cross-site status = %d, want 403", rec.Code)
+	}
+
+	// ProtectCSRF helper guards external handlers (e.g. siauth /rpc/auth)
+	called := false
+	guarded := ProtectCSRF(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, crossReq)
+	if rec.Code != http.StatusForbidden || called {
+		t.Errorf("ProtectCSRF failed to block cross-site: status=%d called=%v", rec.Code, called)
+	}
+	rec = httptest.NewRecorder()
+	guarded.ServeHTTP(rec, newRpcReq("/rpc/auth", nil))
+	if rec.Code != http.StatusOK || !called {
+		t.Errorf("ProtectCSRF blocked valid request: status=%d called=%v", rec.Code, called)
+	}
+
+	// Panic recovery returns structured 500 RpcError
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/Boom", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status = %d, want 500", rec.Code)
+	}
+	var rpcErr RpcError
+	if err := json.Unmarshal(rec.Body.Bytes(), &rpcErr); err != nil || rpcErr.Code != CodeInternal {
+		t.Errorf("expected INTERNAL RpcError, got %q", rec.Body.String())
+	}
+}
+
+func TestDispatcherMaxBodyBytes(t *testing.T) {
+	d := NewDispatcher(WithMaxBodyBytes(8))
+	Handle(d, "Echo", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return req, nil
+	})
+
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/Echo", make([]byte, 32)))
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversize body status = %d, want 413", rec.Code)
+	}
+}
+
+func TestDispatcherCORSDefaultsSameOrigin(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "Ping", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("pong"), nil
+	})
+
+	req := newRpcReq("/rpc/Ping", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("default CORS reflected origin %q, want empty", got)
+	}
+
+	dCors := NewDispatcher(WithCORS(CORSConfig{AllowedOrigins: []string{"https://app.example"}}))
+	Handle(dCors, "Ping", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("pong"), nil
+	})
+
+	req = httptest.NewRequest(http.MethodOptions, "/rpc/Ping", nil)
+	req.Header.Set("Origin", "https://app.example")
+	rec = httptest.NewRecorder()
+	dCors.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("OPTIONS status = %d, want 204", rec.Code)
+	}
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example" {
+		t.Errorf("ACAO = %q, want https://app.example", got)
+	}
+	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Origin") {
+		t.Errorf("Vary = %q, want Origin", got)
+	}
+}
+
+func TestAuthMiddlewareTypedNilDoesNotBypassRequireAuth(t *testing.T) {
+	type userToken struct{ Name string }
+
+	d := NewDispatcher()
+	d.Use(AuthMiddleware(func(r *http.Request) any {
+		var tok *userToken
+		if name := r.Header.Get("X-User"); name != "" {
+			tok = &userToken{Name: name}
+		}
+		return tok
+	}))
+
+	Handle(d, "Secret", RequireAuth(func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		tok, ok := AuthToken[*userToken](ctx)
+		if !ok {
+			t.Fatal("expected token in context")
+		}
+		return wrapperspb.String(tok.Name), nil
+	}))
+
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/Secret", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("typed-nil auth status = %d, want 401", rec.Code)
+	}
+
+	req := newRpcReq("/rpc/Secret", nil)
+	req.Header.Set("X-User", "alice")
+	rec = httptest.NewRecorder()
+	d.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authed status = %d, want 200", rec.Code)
+	}
+	var resp wrapperspb.StringValue
+	_ = proto.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Value != "alice" {
+		t.Errorf("resp.Value = %q, want alice", resp.Value)
+	}
+}
+
+func TestPreloadEngineBinaryInFlightAndFallback(t *testing.T) {
+	var calls atomic.Int32
+	d := NewDispatcher()
+	d.Use(AuthMiddleware(func(r *http.Request) any {
+		if u := r.Header.Get("X-User"); u != "" {
+			return u
+		}
+		return nil
+	}))
+
+	Handle(d, "GetAbout", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		calls.Add(1)
+		return wrapperspb.String("about"), nil
+	})
+	Handle(d, "GetItem", RequireAuth(func(ctx context.Context, req *descriptorpb.FieldDescriptorProto) (*wrapperspb.StringValue, error) {
+		calls.Add(1)
+		user, _ := AuthToken[string](ctx)
+		return wrapperspb.String(user + ":" + req.GetName()), nil
+	}))
+
+	preload := NewPreloadEngine(PreloadEngineConfig{
+		AppName:      "TestApp",
+		ManifestPath: filepath.Join(t.TempDir(), "missing.json"),
+		Dispatcher:   d,
+		Routes: []RouteSpec{
+			{Pattern: "/docs/:slug?", Rpcs: []RpcSpec{{Method: "GetAbout"}}},
+			{Pattern: "/items/:id", Rpcs: []RpcSpec{{Method: "GetItem", Params: map[string]string{"name": ":id"}}}},
+			{Pattern: "/items/about", Rpcs: []RpcSpec{{Method: "GetAbout"}}},
+		},
+	})
+
+	if _, ok := matchPattern("/docs/:slug?", "/docs"); !ok {
+		t.Fatal("expected /docs/:slug? to match /docs")
+	}
+	if p, ok := matchPattern("/docs/:slug?", "/docs/intro?q=1"); !ok || p["slug"] != "intro" {
+		t.Fatalf("expected /docs/:slug? to match /docs/intro?q=1, got %v %v", p, ok)
+	}
+
+	// ServeHTML flushes HTML with security headers + modulepreload + binary preload fetch
+	htmlReq := httptest.NewRequest(http.MethodGet, "/items/urn:foo:1", nil)
+	htmlReq.Header.Set("X-User", "bob")
+	rec := httptest.NewRecorder()
+	preload.ServeHTML(rec, htmlReq)
+	html := rec.Body.String()
+
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("missing security headers: %v", rec.Header())
+	}
+	if !strings.Contains(html, `<link rel="modulepreload"`) {
+		t.Errorf("HTML missing modulepreload: %s", html)
+	}
+	urlMatch := regexp.MustCompile(`fetch\("([^"]+)"`).FindStringSubmatch(html)
+	if len(urlMatch) != 2 {
+		t.Fatalf("HTML missing preload fetch URL: %s", html)
+	}
+
+	preReq := httptest.NewRequest(http.MethodGet, urlMatch[1], nil)
+	preReq.Header.Set("Origin", "https://evil.example")
+	preRec := httptest.NewRecorder()
+	preload.HandlePreloadEndpoint(preRec, preReq)
+
+	if preRec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("preload endpoint should not reflect CORS origin")
+	}
+	if ct := preRec.Header().Get("Content-Type"); ct != "application/x-protobuf" {
+		t.Errorf("Content-Type = %q, want application/x-protobuf", ct)
+	}
+	if calls.Load() != 1 {
+		t.Errorf("handler calls = %d, want 1 (in-flight reuse)", calls.Load())
+	}
+
+	entries := decodePreloadBatch(t, preRec.Body.Bytes())
+	if len(entries) != 1 || entries[0].method != "GetItem" {
+		t.Fatalf("got %+v, want [GetItem]", entries)
+	}
+	var got wrapperspb.StringValue
+	_ = proto.Unmarshal(entries[0].resp, &got)
+	if got.Value != "bob:urn:foo:1" {
+		t.Errorf("preloaded value = %q, want %q", got.Value, "bob:urn:foo:1")
+	}
+
+	fallbackReq := httptest.NewRequest(http.MethodGet, "/__preload?path=/items/about", nil)
+	fallbackRec := httptest.NewRecorder()
+	preload.HandlePreloadEndpoint(fallbackRec, fallbackReq)
+	entries = decodePreloadBatch(t, fallbackRec.Body.Bytes())
+	if len(entries) != 1 || entries[0].method != "GetAbout" {
+		t.Fatalf("fallback got %+v, want [GetAbout]", entries)
+	}
+}
+
+func TestPreloadSEO404AndRootStaticFiles(t *testing.T) {
+	pubDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("User-agent: *\nAllow: /"), 0644)
+	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
+	manifestPath := filepath.Join(pubDir, ".vite", "manifest.json")
+	_ = os.WriteFile(manifestPath, []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		AppName:      "DefaultApp",
+		PublicDir:    pubDir,
+		ManifestPath: manifestPath,
+		Routes: []RouteSpec{
+			{Pattern: "/"},
+			{Pattern: "/posts/:slug"},
+		},
+		HeadFunc: func(r *http.Request, pattern string, params map[string]string) PageMeta {
+			if pattern == "/posts/:slug" {
+				return PageMeta{
+					Title:       "Post: " + params["slug"],
+					Description: "Read <great> article",
+					OGImage:     "https://cdn.example/og.png",
+					Canonical:   "https://example.com/posts/" + params["slug"],
+				}
+			}
+			return PageMeta{}
+		},
+	})
+
+	// Root static file /robots.txt is served directly
+	rec := httptest.NewRecorder()
+	pe.ServeHTML(rec, httptest.NewRequest(http.MethodGet, "/robots.txt", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "User-agent") {
+		t.Fatalf("robots.txt = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Matched route with HeadFunc renders escaped SEO + OG tags with 200 OK
+	rec = httptest.NewRecorder()
+	pe.ServeHTML(rec, httptest.NewRequest(http.MethodGet, "/posts/hello-world", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matched route status = %d, want 200", rec.Code)
+	}
+	html := rec.Body.String()
+	for _, want := range []string{
+		`<title>Post: hello-world</title>`,
+		`content="Read &lt;great&gt; article"`,
+		`<meta property="og:image" content="https://cdn.example/og.png">`,
+		`<link rel="canonical" href="https://example.com/posts/hello-world">`,
+		`src="/assets/app.js"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("HTML missing %q:\n%s", want, html)
+		}
+	}
+
+	// Unknown route returns real HTTP 404 while still serving the SPA shell
+	rec = httptest.NewRecorder()
+	pe.ServeHTML(rec, httptest.NewRequest(http.MethodGet, "/no-such-page", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("unknown route status = %d, want 404", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `<div id="root"></div>`) {
+		t.Errorf("404 response should still render SPA shell")
+	}
+}
+
+func TestPreloadQueryParams(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "Search", func(ctx context.Context, req *descriptorpb.FieldDescriptorProto) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String(req.GetName() + "#" + string(rune('0'+req.GetNumber()))), nil
+	})
+
+	preload := NewPreloadEngine(PreloadEngineConfig{
+		Dispatcher: d,
+		Routes: []RouteSpec{{
+			Pattern: "/search",
+			Rpcs: []RpcSpec{{
+				Method: "Search",
+				Params: map[string]string{"name": "?q", "number": "?page?"},
+			}},
+		}},
+	})
+
+	rec := httptest.NewRecorder()
+	preload.HandlePreloadEndpoint(rec, httptest.NewRequest(http.MethodGet, "/__preload?path=%2Fsearch", nil))
+	if entries := decodePreloadBatch(t, rec.Body.Bytes()); len(entries) != 0 {
+		t.Fatalf("expected 0 entries without required ?q, got %+v", entries)
+	}
+
+	rec = httptest.NewRecorder()
+	preload.HandlePreloadEndpoint(rec, httptest.NewRequest(http.MethodGet, "/__preload?path=%2Fsearch%3Fq%3Dshoes", nil))
+	entries := decodePreloadBatch(t, rec.Body.Bytes())
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 entry, got %d", len(entries))
+	}
+	var got wrapperspb.StringValue
+	_ = proto.Unmarshal(entries[0].resp, &got)
+	if got.Value != "shoes#0" {
+		t.Errorf("got %q, want shoes#0", got.Value)
+	}
+
+	htmlRec := httptest.NewRecorder()
+	preload.ServeHTML(htmlRec, httptest.NewRequest(http.MethodGet, "/search?q=hats&page=3", nil))
+	urlMatch := regexp.MustCompile(`fetch\("([^"]+)"`).FindStringSubmatch(htmlRec.Body.String())
+	if len(urlMatch) != 2 {
+		t.Fatalf("missing preload URL in HTML: %s", htmlRec.Body.String())
+	}
+	preRec := httptest.NewRecorder()
+	preload.HandlePreloadEndpoint(preRec, httptest.NewRequest(http.MethodGet, urlMatch[1], nil))
+	entries = decodePreloadBatch(t, preRec.Body.Bytes())
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 entry from in-flight query preload, got %d", len(entries))
+	}
+	got.Reset()
+	_ = proto.Unmarshal(entries[0].resp, &got)
+	if got.Value != "hats#3" {
+		t.Errorf("got %q, want hats#3", got.Value)
+	}
+}
+
+func TestCompressAndStaticAssets(t *testing.T) {
+	payload := strings.Repeat("protobuf-rpc-response-", 50)
+	h := Compress(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte(payload))
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip, br")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q, want gzip", rec.Header().Get("Content-Encoding"))
+	}
+	if !strings.Contains(rec.Header().Get("Vary"), "Accept-Encoding") {
+		t.Errorf("Vary = %q, want Accept-Encoding", rec.Header().Get("Vary"))
+	}
+	if rec.Body.Len() >= len(payload) {
+		t.Errorf("compressed len %d >= raw len %d", rec.Body.Len(), len(payload))
+	}
+	gr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	decoded, _ := io.ReadAll(gr)
+	_ = gr.Close()
+	if string(decoded) != payload {
+		t.Errorf("decoded mismatch")
+	}
+
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0644)
+	rec = httptest.NewRecorder()
+	StaticAssets(dir).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app.js", nil))
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Errorf("Cache-Control = %q, want immutable", cc)
+	}
+}
+
+func TestSubstituteParamsNoPrefixCorruption(t *testing.T) {
+	got, ok := substituteParams(
+		map[string]string{"a": ":id", "b": ":id_extra"},
+		map[string]string{"id": "1", "id_extra": "two:with:colons"},
+		"",
+	)
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if got["a"] != "1" || got["b"] != "two:with:colons" {
+		t.Errorf("got %v", got)
+	}
+	if _, ok := substituteParams(map[string]string{"a": ":missing"}, map[string]string{"id": "1"}, ""); ok {
+		t.Error("expected ok=false for unsubstituted param")
+	}
+}
+
+func TestRpcErrorWithDetailsMerges(t *testing.T) {
+	base := ErrValidation("bad").WithDetails(map[string]string{"a": "1"})
+	next := base.WithDetails(map[string]string{"b": "2"})
+	if len(base.Details) != 1 || next.Details["a"] != "1" || next.Details["b"] != "2" {
+		t.Errorf("base=%v next=%v", base.Details, next.Details)
+	}
+}

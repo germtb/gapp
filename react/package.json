@@ -1,6 +1,6 @@
 {
   "name": "@gapp/react",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "React bindings for the gapp full-stack framework",
   "type": "module",
   "main": "dist/index.cjs",
@@ -19,16 +19,19 @@
   ],
   "scripts": {
     "build": "tsup",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@gapp/client": "^0.1.0"
+    "@gapp/client": "^0.3.0"
   },
   "peerDependencies": {
     "react": ">=18.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.14",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "tsup": "^8.0.0",
     "typescript": "^5.9.3"
   },

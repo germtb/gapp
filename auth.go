@@ -3,45 +3,67 @@ package gapp
 import (
 	"context"
 	"net/http"
+	"reflect"
+
+	"google.golang.org/protobuf/proto"
 )
 
 type authTokenKeyType struct{}
 
 var authTokenKey = authTokenKeyType{}
 
-// SetAuthToken returns a new request with the given token stored in its context.
-func SetAuthToken(r *http.Request, token any) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), authTokenKey, token))
+// WithAuthToken stores a non-nil auth token in ctx.
+func WithAuthToken(ctx context.Context, token any) context.Context {
+	if isNilValue(token) {
+		return ctx
+	}
+	return context.WithValue(ctx, authTokenKey, token)
 }
 
-// GetAuthToken retrieves the auth token from the request context.
-// Returns nil if no token has been set.
-func GetAuthToken(r *http.Request) any {
-	return r.Context().Value(authTokenKey)
+// AuthToken retrieves the typed auth token from ctx.
+func AuthToken[T any](ctx context.Context) (T, bool) {
+	v, ok := ctx.Value(authTokenKey).(T)
+	return v, ok
 }
 
-// AuthMiddleware creates a middleware that validates requests using the provided function.
-// If validate returns a non-nil token, it's stored in the request context via SetAuthToken.
-// If validate returns nil, the request proceeds without a token (unauthenticated).
-// This allows handlers to decide individually whether auth is required.
+// HasAuthToken reports whether ctx carries an auth token.
+func HasAuthToken(ctx context.Context) bool {
+	return ctx.Value(authTokenKey) != nil
+}
+
+// AuthMiddleware validates requests and stores non-nil tokens in the request context.
 func AuthMiddleware(validate func(r *http.Request) any) Middleware {
-	return func(next RpcHandler) RpcHandler {
-		return func(w http.ResponseWriter, r *http.Request, method string, body []byte) ([]byte, error) {
-			if token := validate(r); token != nil {
-				r = SetAuthToken(r, token)
+	return func(next Handler) Handler {
+		return func(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, error) {
+			if token := validate(r); !isNilValue(token) {
+				r = r.WithContext(WithAuthToken(r.Context(), token))
 			}
-			return next(w, r, method, body)
+			return next(w, r, body)
 		}
 	}
 }
 
-// RequireAuth wraps a UnaryHandler to reject unauthenticated requests with 401.
-// Use this on individual handlers that require authentication.
-func RequireAuth(handler UnaryHandler) UnaryHandler {
-	return func(w http.ResponseWriter, r *http.Request, method string, body []byte) ([]byte, error) {
-		if GetAuthToken(r) == nil {
-			return nil, ErrUnauthenticated("authentication required")
+// RequireAuth wraps a typed RPC handler to reject unauthenticated requests with 401.
+func RequireAuth[Req proto.Message, Resp proto.Message](
+	fn func(ctx context.Context, req Req) (Resp, error),
+) func(ctx context.Context, req Req) (Resp, error) {
+	return func(ctx context.Context, req Req) (Resp, error) {
+		if !HasAuthToken(ctx) {
+			var zero Resp
+			return zero, ErrUnauthenticated("authentication required")
 		}
-		return handler(w, r, method, body)
+		return fn(ctx, req)
 	}
+}
+
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan:
+		return rv.IsNil()
+	}
+	return false
 }

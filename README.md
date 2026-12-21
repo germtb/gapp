@@ -1,15 +1,15 @@
 # gapp
 
-Full-stack Go + TypeScript framework with protobuf RPC, code generation, and preloading.
+Full-stack Go + TypeScript framework with protobuf RPC, code generation, and binary preloading.
 
 ## Features
 
-- **Type-safe RPCs** — Define services in protobuf, get generated Go handlers and TypeScript clients
-- **Code generation** — Single `gapp codegen` command generates Go and TypeScript from `.proto` files
-- **Preloading** — Server-side data preloading with route-aware RPC batching
-- **React hooks** — `useStore` bindings that auto-update on RPC responses
-- **Client-side routing** — Type-safe router with parameter extraction
-- **Vite plugin** — Dev-mode preload injection via `@gapp/client/vite`
+- **Type-safe RPCs** — Define services in protobuf, get generated Go service interfaces and TypeScript clients
+- **Code generation** — Single `gapp codegen` command compiles `proto/` with embedded `protocompile` (no `protoc` needed)
+- **Binary preloading** — Early-flushed HTML shell with in-flight binary protobuf preloads (zero base64, zero SSR attack surface)
+- **React hooks** — `useStore` and `useCurrentRoute` built on `useSyncExternalStore`
+- **Client-side routing** — Type-safe router that auto-executes route `rpcs` on soft navigation
+- **Production defaults** — Pooled gzip compression (`gapp.Compress`), immutable asset caching (`gapp.StaticAssets`), same-origin default CORS
 
 ## Quick Start
 
@@ -22,52 +22,61 @@ gapp init myapp --framework react -y
 
 # Start development
 cd myapp
-gapp run
+gapp run --port 8080
 ```
 
 ## Architecture
 
 ```
 myapp/
-├── proto/service.proto     # Service definitions
+├── proto/service.proto     # Service definitions (supports multiple .proto files)
 ├── server/
-│   ├── main.go             # Go server with RPC handlers
-│   └── generated/          # Generated protobuf code
+│   ├── main.go             # Go server implementing generated service interface
+│   └── generated/          # Generated protobuf structs, service interfaces, preload routes
 └── client/
     ├── src/
-    │   ├── generated/      # Generated TypeScript types
-    │   ├── routes/         # Route definitions with RPC declarations
+    │   ├── generated/      # Generated TypeScript client + preload decoders
+    │   ├── routes/         # Route definitions with typed RPC declarations
     │   └── stores/         # Reactive stores
     └── vite.config.ts
 ```
-
-1. Define your service in `proto/service.proto`
-2. Run `gapp codegen` to generate Go structs and TypeScript types
-3. Implement RPC handlers in `server/main.go`
-4. Use generated types in your client code
 
 ## Packages
 
 | Package | Description |
 |---------|-------------|
-| `github.com/germtb/gapp` | Go server framework — dispatcher, preload engine, auth middleware |
-| `@gapp/client` | Client runtime — stores, RPC transport, router, preloading |
-| `@gapp/react` | React bindings — `useStore` hook |
+| `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, gzip, static assets, auth |
+| `@gapp/client` | Client runtime — stores, RPC transport, router, binary preloading (zero runtime deps) |
+| `@gapp/react` | React bindings — `useStore`, `useCurrentRoute` |
 
 ## CLI Commands
 
 | Command | Description |
 |---------|-------------|
-| `gapp init <name>` | Create a new project (react or vanilla) |
-| `gapp codegen` | Generate Go + TypeScript from protobuf |
-| `gapp run [path]` | Start server and client dev server |
-| `gapp build [path]` | Build for production |
+| `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--module`, `-y`) |
+| `gapp codegen` | Generate Go + TypeScript from `proto/` (`--proto`, `--preload-only`, `--force`) |
+| `gapp run [path]` | Start Go server + Vite dev server with hot reload (`-p`/`--port`) |
+| `gapp build [path]` | Build single production binary + assets (`-o`) |
+
+## Benchmarks
+
+```bash
+go test -run=^$ -bench=. -benchmem ./...
+npm run bench
+```
+
+## Releasing
+
+Keep Go module, CLI submodule, and npm versions aligned (e.g. `0.3.0`):
+
+```bash
+git tag v0.3.0 && git tag cmd/gapp/v0.3.0 && git push --tags
+npm run build && npm publish --workspace=client --access public && npm publish --workspace=react --access public
+```
 
 ## Examples
 
-See the [`examples/`](./examples) directory:
-
-- **with-auth** — Authentication with siauth, protected RPC handlers
+- [`examples/with-auth`](./examples/with-auth) — Authentication with siauth, protected RPC handlers
 
 ## License
 

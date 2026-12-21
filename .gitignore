@@ -10,18 +10,9 @@ build/
 .gapp/
 
 # Go binaries
-cli/gapp-cli
-cli/gapp
-gapp-cli
+cmd/gapp/gapp
 examples/with-auth/server/server
-
-# Gox source maps
-*.go.map
-
-# Dev test projects
-cli/testapp/
-cli/myapp/
-cli/test/
+examples/with-auth/server/public/
 
 # OS files
 .DS_Store

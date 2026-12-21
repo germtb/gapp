@@ -9,12 +9,11 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.0.0",
-    "@gapp/client": "^0.1.0",
-    "@gapp/react": "^0.1.0",
+    "@gapp/client": "file:../../../client",
+    "@gapp/react": "file:../../../react",
     "siauth-ts": "^0.1.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "rxjs": "^7.8.0"
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

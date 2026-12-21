@@ -1,10 +1,13 @@
 package codegen
 
 import (
+	"cmp"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,88 +25,147 @@ type RoutePreload struct {
 }
 
 var (
-	pathRe   = regexp.MustCompile(`path:\s*"([^"]+)"`)
-	methodRe = regexp.MustCompile(`method:\s*"([^"]+)"`)
-	paramsRe = regexp.MustCompile(`params:\s*\{([^}]+)\}`)
-	paramKV  = regexp.MustCompile(`"([^"]+)":\s*"([^"]+)"`)
+	constStrRe   = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `)`)
+	constArrRe   = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*\[`)
+	pathPropRe   = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	factoryPropRe = regexp.MustCompile(`\bfactory\s*:`)
+	rpcsPropRe   = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
+	methodRe     = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	paramsRe     = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
+	paramKV      = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
-// ParseRouteFile extracts the route path and RPC declarations from a TypeScript route file.
-// It looks for the pattern:
-//
-//	export const xxxRoute = {
-//	  path: "/...",
-//	  factory: () => ({
-//	    rpcs: [
-//	      { method: "MethodName" },
-//	      { method: "Other", params: { "id": "userId" } },
-//	    ],
-//	  }),
-//	};
-func ParseRouteFile(filePath string) (*RoutePreload, error) {
+// ParseRouteFile extracts route definitions (including 0-RPC routes for HTTP 404/HeadFunc) from a TS route file.
+func ParseRouteFile(filePath string) ([]RoutePreload, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
-	content := string(data)
+	content := stripJSComments(string(data))
 
-	// Extract path
-	pathMatch := pathRe.FindStringSubmatch(content)
-	if pathMatch == nil {
-		return nil, nil // No route definition found
+	constStrings := make(map[string]string)
+	for _, m := range constStrRe.FindAllStringSubmatch(content, -1) {
+		constStrings[m[1]] = firstNonEmpty(m[2], m[3], m[4])
 	}
-	routePath := pathMatch[1]
-
-	// Find the rpcs array region
-	rpcsIdx := strings.Index(content, "rpcs:")
-	if rpcsIdx == -1 {
-		return nil, nil // No rpcs declaration
-	}
-
-	// Extract the rpcs array content (from rpcs: [ ... ])
-	rpcsContent := content[rpcsIdx:]
-	bracketStart := strings.Index(rpcsContent, "[")
-	if bracketStart == -1 {
-		return nil, nil
-	}
-
-	// Find matching bracket
-	depth := 0
-	bracketEnd := -1
-	for i := bracketStart; i < len(rpcsContent); i++ {
-		switch rpcsContent[i] {
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				bracketEnd = i
-			}
+	constArrays := make(map[string]string)
+	for _, loc := range constArrRe.FindAllStringSubmatchIndex(content, -1) {
+		name := content[loc[2]:loc[3]]
+		if block, _, ok := extractBracketBlock(content[loc[1]-1:], '[', ']'); ok {
+			constArrays[name] = block
 		}
-		if bracketEnd != -1 {
+	}
+
+	var routes []RoutePreload
+	searchFrom := 0
+	for {
+		loc := pathPropRe.FindStringSubmatchIndex(content[searchFrom:])
+		if loc == nil {
 			break
 		}
-	}
-	if bracketEnd == -1 {
-		return nil, nil
+		pathAbsStart := searchFrom + loc[0]
+		pathAbsEnd := searchFrom + loc[1]
+
+		// Extract enclosing `{ ... }` route object containing both `path:` and `factory:`
+		openBrace := findEnclosingOpenBrace(content, pathAbsStart)
+		if openBrace == -1 {
+			searchFrom = pathAbsEnd
+			continue
+		}
+		objBlock, endOff, ok := extractBracketBlock(content[openBrace:], '{', '}')
+		if !ok {
+			searchFrom = pathAbsEnd
+			continue
+		}
+		blockEnd := openBrace + endOff + 1
+		if blockEnd <= searchFrom {
+			searchFrom = pathAbsEnd
+			continue
+		}
+		searchFrom = blockEnd
+
+		if !factoryPropRe.MatchString(objBlock) {
+			continue
+		}
+
+		pm := pathPropRe.FindStringSubmatch(content[pathAbsStart:pathAbsEnd])
+		routePath := firstNonEmpty(pm[1], pm[2], pm[3])
+		if routePath == "" && pm[4] != "" {
+			routePath = constStrings[pm[4]]
+		}
+		if routePath == "" {
+			continue
+		}
+
+		var rpcs []RpcSpec
+		if rLoc := rpcsPropRe.FindStringSubmatchIndex(objBlock); rLoc != nil {
+			var arrayContent string
+			if rLoc[2] != -1 {
+				val := objBlock[rLoc[2]:rLoc[3]]
+				if val == "[" {
+					if block, _, ok := extractBracketBlock(objBlock[rLoc[2]:], '[', ']'); ok {
+						arrayContent = block
+					}
+				} else {
+					arrayContent = constArrays[val]
+				}
+			} else {
+				arrayContent = constArrays["rpcs"]
+			}
+			if arrayContent != "" {
+				rpcs = parseRpcArray(arrayContent, constStrings)
+			}
+		}
+
+		routes = append(routes, RoutePreload{Path: routePath, Rpcs: rpcs})
 	}
 
-	arrayContent := rpcsContent[bracketStart : bracketEnd+1]
+	return routes, nil
+}
 
-	// Extract each { method: "...", params?: { ... } } object
+func findEnclosingOpenBrace(s string, pos int) int {
+	depth := 0
+	for i := pos - 1; i >= 0; i-- {
+		switch s[i] {
+		case '}':
+			depth++
+		case '{':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
+func parseRpcArray(arrayContent string, constStrings map[string]string) []RpcSpec {
 	var rpcs []RpcSpec
-
-	// Find top-level objects in the array (depth-aware brace matching)
 	objStart := -1
-	depth = 0
+	depth := 0
+	var quote byte
+
 	for i := 0; i < len(arrayContent); i++ {
-		if arrayContent[i] == '{' {
+		c := arrayContent[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(arrayContent) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			continue
+		}
+		if c == '{' {
 			if depth == 0 {
 				objStart = i
 			}
 			depth++
-		}
-		if arrayContent[i] == '}' {
+		} else if c == '}' {
 			depth--
 			if depth == 0 && objStart != -1 {
 				objContent := arrayContent[objStart : i+1]
@@ -113,117 +175,219 @@ func ParseRouteFile(filePath string) (*RoutePreload, error) {
 				if m == nil {
 					continue
 				}
+				method := firstNonEmpty(m[1], m[2], m[3])
+				if method == "" && m[4] != "" {
+					method = constStrings[m[4]]
+				}
+				if method == "" {
+					continue
+				}
+				rpc := RpcSpec{Method: method}
 
-				rpc := RpcSpec{Method: m[1]}
-
-				// Check for params
-				p := paramsRe.FindStringSubmatch(objContent)
-				if p != nil {
+				if p := paramsRe.FindStringSubmatch(objContent); p != nil {
 					rpc.Params = make(map[string]string)
-					kvs := paramKV.FindAllStringSubmatch(p[1], -1)
-					for _, kv := range kvs {
-						rpc.Params[kv[1]] = kv[2]
+					for _, kv := range paramKV.FindAllStringSubmatch(p[1], -1) {
+						k := firstNonEmpty(kv[1], kv[2], kv[3])
+						v := firstNonEmpty(kv[4], kv[5], kv[6])
+						if v == "" && kv[7] != "" {
+							v = constStrings[kv[7]]
+						}
+						if k != "" && v != "" {
+							rpc.Params[k] = v
+						}
 					}
 				}
-
 				rpcs = append(rpcs, rpc)
 			}
 		}
 	}
-
-	if len(rpcs) == 0 {
-		return nil, nil
-	}
-
-	return &RoutePreload{Path: routePath, Rpcs: rpcs}, nil
+	return rpcs
 }
 
-// ScanRoutes scans a directory for route files and extracts preload configs.
+func extractBracketBlock(s string, open, close byte) (string, int, bool) {
+	start := strings.IndexByte(s, open)
+	if start == -1 {
+		return "", 0, false
+	}
+	depth := 0
+	var quote byte
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'', '`':
+			quote = c
+		case open:
+			depth++
+		case close:
+			depth--
+			if depth == 0 {
+				return s[start : i+1], i, true
+			}
+		}
+	}
+	return "", 0, false
+}
+
+// stripJSComments removes // and /* */ comments while preserving string literals.
+func stripJSComments(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			b.WriteByte(c)
+			if c == '\\' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' || c == '`' {
+			quote = c
+			b.WriteByte(c)
+			continue
+		}
+		if c == '/' && i+1 < len(s) && s[i+1] == '/' {
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+			if i < len(s) {
+				b.WriteByte('\n')
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(s) && s[i+1] == '*' {
+			i += 2
+			for i+1 < len(s) && !(s[i] == '*' && s[i+1] == '/') {
+				i++
+			}
+			i++
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ScanRoutes recursively scans routesDir for .ts/.tsx files and returns routes sorted by specificity.
 func ScanRoutes(routesDir string) ([]RoutePreload, error) {
-	entries, err := os.ReadDir(routesDir)
+	var routes []RoutePreload
+	err := filepath.WalkDir(routesDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".ts") && !strings.HasSuffix(name, ".tsx") {
+			return nil
+		}
+		found, err := ParseRouteFile(path)
+		if err != nil {
+			return fmt.Errorf("parsing %s: %w", name, err)
+		}
+		routes = append(routes, found...)
+		return nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("reading routes directory: %w", err)
 	}
 
-	var routes []RoutePreload
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".ts") && !strings.HasSuffix(name, ".tsx") {
-			continue
-		}
-
-		route, err := ParseRouteFile(filepath.Join(routesDir, name))
-		if err != nil {
-			return nil, fmt.Errorf("parsing %s: %w", name, err)
-		}
-		if route != nil {
-			routes = append(routes, *route)
-		}
-	}
-
+	slices.SortFunc(routes, compareRoutePreload)
 	return routes, nil
 }
 
-// GeneratePreloadGo generates Go source code for the preload route config.
-// It imports gapp's RouteSpec/RpcSpec types directly so the generated var
-// is compatible with gapp.NewPreloadEngine.
-func GeneratePreloadGo(routes []RoutePreload, packageName string) string {
-	methodSet := make(map[string]bool)
-	for _, r := range routes {
-		for _, rpc := range r.Rpcs {
-			methodSet[rpc.Method] = true
+func segmentRank(seg string) int {
+	if !strings.HasPrefix(seg, ":") {
+		return 3
+	}
+	if strings.HasSuffix(seg, "?") {
+		return 1
+	}
+	return 2
+}
+
+func splitPattern(pattern string) []string {
+	pattern = strings.Trim(pattern, "/")
+	if pattern == "" {
+		return nil
+	}
+	return strings.Split(pattern, "/")
+}
+
+func compareRoutePreload(a, b RoutePreload) int {
+	aParts := splitPattern(a.Path)
+	bParts := splitPattern(b.Path)
+	n := min(len(aParts), len(bParts))
+	for i := range n {
+		if c := cmp.Compare(segmentRank(bParts[i]), segmentRank(aParts[i])); c != 0 {
+			return c
 		}
 	}
-
-	var sortedMethods []string
-	for m := range methodSet {
-		sortedMethods = append(sortedMethods, m)
+	if c := cmp.Compare(len(aParts), len(bParts)); c != 0 {
+		return c
 	}
-	sort.Strings(sortedMethods)
+	return cmp.Compare(a.Path, b.Path)
+}
+
+// GeneratePreloadGo generates Go source code for RoutePreloads compatible with gapp.NewPreloadEngine.
+func GeneratePreloadGo(routes []RoutePreload, packageName string) string {
+	sorted := slices.Clone(routes)
+	slices.SortFunc(sorted, compareRoutePreload)
 
 	var b strings.Builder
 	b.WriteString("// Code generated by gapp codegen. DO NOT EDIT.\n\n")
 	b.WriteString("package " + packageName + "\n\n")
-
 	b.WriteString("import gapp \"github.com/germtb/gapp\"\n\n")
-
-	b.WriteString("// RoutePreloads contains all route preload configurations\n")
 	b.WriteString("var RoutePreloads = []gapp.RouteSpec{\n")
 
-	for _, route := range routes {
-		if len(route.Rpcs) == 0 {
-			continue
-		}
+	for _, route := range sorted {
 		b.WriteString("\t{\n")
 		b.WriteString(fmt.Sprintf("\t\tPattern: %q,\n", route.Path))
-		b.WriteString("\t\tRpcs: []gapp.RpcSpec{\n")
-		for _, rpc := range route.Rpcs {
-			params := "nil"
-			if len(rpc.Params) > 0 {
-				var kvs []string
-				for k, v := range rpc.Params {
-					kvs = append(kvs, fmt.Sprintf("%q: %q", k, v))
+		if len(route.Rpcs) == 0 {
+			b.WriteString("\t\tRpcs: nil,\n")
+		} else {
+			b.WriteString("\t\tRpcs: []gapp.RpcSpec{\n")
+			for _, rpc := range route.Rpcs {
+				params := "nil"
+				if len(rpc.Params) > 0 {
+					var kvs []string
+					for k, v := range rpc.Params {
+						kvs = append(kvs, fmt.Sprintf("%q: %q", k, v))
+					}
+					sort.Strings(kvs)
+					params = "map[string]string{" + strings.Join(kvs, ", ") + "}"
 				}
-				sort.Strings(kvs)
-				params = "map[string]string{" + strings.Join(kvs, ", ") + "}"
+				b.WriteString(fmt.Sprintf("\t\t\t{Method: %q, Params: %s},\n", rpc.Method, params))
 			}
-			b.WriteString(fmt.Sprintf("\t\t\t{Method: %q, Params: %s},\n", rpc.Method, params))
+			b.WriteString("\t\t},\n")
 		}
-		b.WriteString("\t\t},\n")
 		b.WriteString("\t},\n")
 	}
 
-	b.WriteString("}\n\n")
-
-	b.WriteString("// PreloadMethods contains all unique RPC methods that need preload handlers\n")
-	b.WriteString("var PreloadMethods = []string{\n")
-	for _, m := range sortedMethods {
-		b.WriteString(fmt.Sprintf("\t%q,\n", m))
-	}
 	b.WriteString("}\n")
-
 	return b.String()
 }

@@ -5,7 +5,6 @@ option go_package = "./generated";
 service AppService {
   rpc GetItems(GetItemsRequest) returns (GetItemsResponse);
   rpc CreateItem(CreateItemRequest) returns (CreateItemResponse);
-  rpc Upload(stream FileChunk) returns (UploadResult);
 }
 
 message Item {
@@ -26,14 +25,4 @@ message CreateItemRequest {
 
 message CreateItemResponse {
   Item item = 1;
-}
-
-message FileChunk {
-  bytes data = 1;
-  string filename = 2;
-}
-
-message UploadResult {
-  string filename = 1;
-  int64 bytes_received = 2;
 }

@@ -1,34 +1,37 @@
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import type { Store } from "@gapp/client";
 
 export function useStore<State>(store: Store<State, any, any, any>): State;
 export function useStore<State, Selection>(
   store: Store<State, any, any, any>,
-  selector?: (state: State) => Selection
+  selector: (state: State) => Selection,
 ): Selection;
-export function useStore<State, Selection>(
+export function useStore<State, Selection = State>(
   store: Store<State, any, any, any>,
   selector?: (state: State) => Selection,
-  dependencies?: React.DependencyList
-): Selection;
-
-export function useStore<State, Selection>(
-  store: Store<State, any, any, any>,
-  selector?: (state: State) => Selection,
-  dependencies?: React.DependencyList
 ): Selection {
-  const getSelection = useCallback(
-    (state: State) => (selector ? selector(state) : state),
-    dependencies ?? []
-  );
+  const cacheRef = useRef<{
+    store: Store<State, any, any, any>;
+    state: State;
+    selector: ((state: State) => Selection) | undefined;
+    selection: Selection;
+  } | null>(null);
 
-  const [selection, setSelection] = useState(() =>
-    getSelection(store.getState())
-  );
+  const getSnapshot = (): Selection => {
+    const state = store.getState();
+    const cached = cacheRef.current;
+    if (
+      cached &&
+      cached.store === store &&
+      Object.is(cached.state, state) &&
+      cached.selector === selector
+    ) {
+      return cached.selection;
+    }
+    const selection = (selector ? selector(state) : state) as Selection;
+    cacheRef.current = { store, state, selector, selection };
+    return selection;
+  };
 
-  useEffect(() => {
-    return store.subscribe((state) => setSelection(getSelection(state)));
-  }, [getSelection]);
-
-  return selection as Selection;
+  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }

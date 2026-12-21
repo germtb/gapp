@@ -1,50 +1,50 @@
 import type { StoreRegistry } from "./registry";
-import { ok, err } from "./result";
 
-/**
- * Creates a proxy around an RPC client that auto-dispatches to stores.
- * @param client The base RPC client to wrap
- * @param options.registry The store registry to dispatch events to
- * @param options.streamingMethods Methods that should not be wrapped (streaming methods)
- */
+// Wraps an RPC client so every unary call auto-dispatches send and ok/err results to stores.
 export function createRpcProxy<T extends object>(
   client: T,
-  options: { registry: StoreRegistry; streamingMethods?: Set<string> },
+  options: { registry: StoreRegistry },
 ): T {
-  const { registry, streamingMethods = new Set() } = options;
+  const { registry } = options;
+  const wrapped = new Map<string, Function>();
 
   return new Proxy(client, {
-    get(target, prop: string) {
+    get(target, prop, receiver) {
+      if (typeof prop !== "string") {
+        return Reflect.get(target, prop, receiver);
+      }
+
       const original = target[prop as keyof T];
       if (typeof original !== "function") {
         return original;
       }
 
-      // Don't wrap streaming methods
-      if (streamingMethods.has(prop)) {
-        return original.bind(target);
+      let fn = wrapped.get(prop);
+      if (!fn) {
+        fn = async (request: unknown) => {
+          registry.dispatchSendRpc({ method: prop, request });
+          try {
+            const response = await (original as Function).call(target, request);
+            registry.dispatchRpc({
+              method: prop,
+              request,
+              result: { ok: true, value: response },
+            });
+            return response;
+          } catch (rawError) {
+            const error =
+              rawError instanceof Error ? rawError : new Error(String(rawError));
+            registry.dispatchRpc({
+              method: prop,
+              request,
+              result: { ok: false, error },
+            });
+            throw error;
+          }
+        };
+        wrapped.set(prop, fn);
       }
-
-      // Wrap unary methods to auto-dispatch send + result (ok/err)
-      return async (request: unknown) => {
-        registry.dispatchSendRpc({ method: prop, request });
-        try {
-          const response = await (original as Function).call(target, request);
-          registry.dispatchRpc({
-            method: prop,
-            request,
-            result: ok(response),
-          });
-          return response;
-        } catch (error) {
-          registry.dispatchRpc({
-            method: prop,
-            request,
-            result: err(error as Error),
-          });
-          throw error;
-        }
-      };
+      return fn;
     },
   }) as T;
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+	"unicode"
 )
 
 //go:embed all:templates
@@ -20,18 +21,17 @@ const (
 )
 
 type ProjectConfig struct {
-	Name          string
-	Module        string
-	Framework     Framework
-	GappClientPath string // absolute path to @gapp/client
-	GappReactPath  string // absolute path to @gapp/react (react only)
-	GappServerPath string // absolute path to gapp server Go module
+	Name           string
+	Module         string
+	Framework      Framework
+	GappClientPath string // absolute path to @gapp/client (dev checkouts only)
+	GappReactPath  string // absolute path to @gapp/react (dev checkouts only)
+	GappServerPath string // absolute path to gapp Go module (dev checkouts only)
 }
 
-// templateFile maps a template path to an output path.
 type templateFile struct {
-	src string // path within embed.FS (relative to templates/<prefix>/)
-	dst string // output path relative to project dir
+	src string
+	dst string
 }
 
 var sharedFiles = []templateFile{
@@ -40,7 +40,6 @@ var sharedFiles = []templateFile{
 	{"server/main.go.tmpl", "server/main.go"},
 	{"client/src/rpc.ts.tmpl", "client/src/rpc.ts"},
 	{"client/src/rpcTypes.ts.tmpl", "client/src/rpcTypes.ts"},
-	{"client/src/preload.ts.tmpl", "client/src/preload.ts"},
 	{"client/src/stores/ItemStore.ts.tmpl", "client/src/stores/ItemStore.ts"},
 	{"Dockerfile.tmpl", "Dockerfile"},
 }
@@ -82,34 +81,26 @@ func filesForFramework(fw Framework) []struct {
 	}
 }
 
-// Generate creates a new gapp project in the given directory.
-// Returns the list of created files (relative to dir).
+// Generate creates a new gapp project in dir and returns the created relative file paths.
 func Generate(config ProjectConfig, dir string) ([]string, error) {
 	if config.Framework == "" {
 		config.Framework = FrameworkReact
 	}
 
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("creating project directory: %w", err)
-	}
-
-	// Create server/generated directory
-	if err := os.MkdirAll(filepath.Join(dir, "server", "generated"), 0755); err != nil {
-		return nil, fmt.Errorf("creating server/generated: %w", err)
-	}
-
-	// Create client/src/generated directory
-	if err := os.MkdirAll(filepath.Join(dir, "client", "src", "generated"), 0755); err != nil {
-		return nil, fmt.Errorf("creating client/src/generated: %w", err)
+	for _, d := range []string{
+		dir,
+		filepath.Join(dir, "server", "generated"),
+		filepath.Join(dir, "client", "src", "generated"),
+	} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			return nil, fmt.Errorf("creating directory %s: %w", d, err)
+		}
 	}
 
 	var created []string
-
 	for _, group := range filesForFramework(config.Framework) {
 		for _, f := range group.files {
 			outPath := filepath.Join(dir, f.dst)
-
-			// Ensure parent directory exists
 			if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
 				return nil, fmt.Errorf("creating directory for %s: %w", f.dst, err)
 			}
@@ -124,26 +115,30 @@ func Generate(config ProjectConfig, dir string) ([]string, error) {
 				return nil, fmt.Errorf("rendering template %s: %w", f.src, err)
 			}
 
-			perm := os.FileMode(0644)
-			if strings.HasSuffix(f.dst, ".sh") {
-				perm = 0755
-			}
-
-			if err := os.WriteFile(outPath, []byte(rendered), perm); err != nil {
+			if err := os.WriteFile(outPath, []byte(rendered), 0644); err != nil {
 				return nil, fmt.Errorf("writing %s: %w", f.dst, err)
 			}
-
 			created = append(created, f.dst)
 		}
 	}
-
 	return created, nil
 }
 
-// ProtoPackage returns the project name sanitized for use as a protobuf package name
-// (hyphens replaced with underscores).
+// ProtoPackage returns the project name sanitized into a valid protobuf package identifier.
 func (c ProjectConfig) ProtoPackage() string {
-	return strings.ReplaceAll(c.Name, "-", "_")
+	var b strings.Builder
+	for i, r := range c.Name {
+		if unicode.IsLetter(r) || r == '_' || (i > 0 && unicode.IsDigit(r)) {
+			b.WriteRune(unicode.ToLower(r))
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "app"
+	}
+	return out
 }
 
 func renderTemplate(name, content string, data ProjectConfig) (string, error) {
@@ -151,11 +146,9 @@ func renderTemplate(name, content string, data ProjectConfig) (string, error) {
 	if err != nil {
 		return "", err
 	}
-
 	var buf strings.Builder
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return "", err
 	}
-
 	return buf.String(), nil
 }

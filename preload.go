@@ -1,16 +1,20 @@
 package gapp
 
 import (
-	"bytes"
-	"compress/gzip"
+	"cmp"
 	"context"
-	"embed"
-	"encoding/base64"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
-	"html/template"
+	"html"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,57 +22,55 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// ViteManifest represents the Vite build manifest
-type ViteManifest map[string]ViteManifestEntry
+const (
+	preloadTTL         = 10 * time.Second
+	maxPendingPreloads = 4096
+)
 
-type ViteManifestEntry struct {
+var (
+	hdrContentTypeHTML = []string{"text/html; charset=utf-8"}
+	hdrNoCacheHTML     = []string{"no-cache, no-store, must-revalidate"}
+	hdrNoStore         = []string{"no-store"}
+	hdrNoSniff         = []string{"nosniff"}
+	hdrFrameDeny       = []string{"DENY"}
+	hdrReferrerPolicy  = []string{"strict-origin-when-cross-origin"}
+)
+
+type viteManifest map[string]viteManifestEntry
+
+type viteManifestEntry struct {
 	File string   `json:"file"`
-	Src  string   `json:"src"`
 	CSS  []string `json:"css"`
 }
 
-// Assets holds the resolved asset paths from Vite manifest
-type Assets struct {
+type assets struct {
 	JS  string
-	CSS string
+	CSS []string
 }
 
-//go:embed template.html
-var templateFS embed.FS
-
-// PreloadedRpc contains base64-encoded gzip-compressed protobuf bytes for request and response
-type PreloadedRpc struct {
-	RequestBytes  string `json:"requestBytes"`
-	ResponseBytes string `json:"responseBytes"`
+type preloadedEntry struct {
+	method string
+	req    []byte
+	resp   []byte
 }
 
-// ToProtoBytes marshals a proto message, gzip-compresses it, and base64-encodes the result.
-func ToProtoBytes(v any) string {
-	if v == nil {
-		return ""
-	}
-	if msg, ok := v.(proto.Message); ok {
-		protoBytes, err := proto.Marshal(msg)
-		if err != nil {
-			slog.Error("Failed to marshal proto message", "error", err)
-			return ""
-		}
+type pendingPreload struct {
+	done      chan struct{}
+	data      []byte
+	createdAt time.Time
+}
 
-		var buf bytes.Buffer
-		gz := gzip.NewWriter(&buf)
-		if _, err := gz.Write(protoBytes); err != nil {
-			slog.Error("Failed to gzip compress", "error", err)
-			return ""
-		}
-		if err := gz.Close(); err != nil {
-			slog.Error("Failed to close gzip writer", "error", err)
-			return ""
-		}
+type compiledSegment struct {
+	raw      string
+	name     string
+	dynamic  bool
+	optional bool
+}
 
-		return base64.StdEncoding.EncodeToString(buf.Bytes())
-	}
-	slog.Error("ToProtoBytes called with non-proto value")
-	return ""
+type compiledRoute struct {
+	spec      RouteSpec
+	segments  []compiledSegment
+	hasParams bool
 }
 
 // RouteSpec defines preload configuration for a route pattern.
@@ -77,78 +79,200 @@ type RouteSpec struct {
 	Rpcs    []RpcSpec
 }
 
-// RpcSpec defines an RPC to preload with optional parameter mappings.
+// RpcSpec defines an RPC to preload with optional parameter mappings (e.g. {"id": ":id", "q": "?q"}).
 type RpcSpec struct {
 	Method string
 	Params map[string]string
 }
 
-// PreloadFunc is the callback that executes an RPC for preloading.
-// It receives the context, method name, and substituted route params.
-// It returns the request and response proto messages.
-type PreloadFunc func(ctx context.Context, r *http.Request, method string, params map[string]string) (request, response proto.Message, err error)
-
-// PreloadEngine handles route-based RPC preloading and HTML rendering.
-type PreloadEngine struct {
-	Routes      []RouteSpec
-	PreloadFunc PreloadFunc
-	tmpl        *template.Template
-	assets      Assets
+// PageMeta sets per-route HTML <head> metadata for SEO and social link previews.
+type PageMeta struct {
+	Title       string
+	Description string
+	OGImage     string
+	Canonical   string
 }
 
+// PreloadEngineConfig configures a PreloadEngine.
 type PreloadEngineConfig struct {
 	Routes       []RouteSpec
-	PreloadFunc  PreloadFunc
-	ManifestPath string // path to .vite/manifest.json, defaults to "public/.vite/manifest.json"
-	AppName      string // defaults to "App"
+	Dispatcher   *Dispatcher
+	BuildRequest func(method string, params map[string]string) (proto.Message, error)
+	HeadFunc     func(r *http.Request, pattern string, params map[string]string) PageMeta
+	ManifestPath string // defaults to "public/.vite/manifest.json"
+	PublicDir    string // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
+	AppName      string // defaults to APP_NAME env or "App"
 }
 
+// PreloadEngine handles route-based binary RPC preloading and early-flushed HTML serving.
+type PreloadEngine struct {
+	routes       []compiledRoute
+	dispatcher   *Dispatcher
+	buildRequest func(method string, params map[string]string) (proto.Message, error)
+	headFunc     func(r *http.Request, pattern string, params map[string]string) PageMeta
+	appName      string
+	assets       assets
+	headPrefix   []byte
+	headSuffix   []byte
+	staticHTML   []byte
+	staticFiles  map[string]string // "/favicon.ico" -> "public/favicon.ico"
+
+	mu      sync.Mutex
+	pending map[string]*pendingPreload
+}
+
+// NewPreloadEngine creates a PreloadEngine with pre-rendered HTML shell, root static file index, and sorted routes.
 func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
-	tmpl := template.Must(template.ParseFS(templateFS, "template.html"))
 	manifestPath := config.ManifestPath
 	if manifestPath == "" {
 		manifestPath = "public/.vite/manifest.json"
 	}
-	assets := LoadAssetsFromManifest(manifestPath)
+	publicDir := config.PublicDir
+	if publicDir == "" {
+		publicDir = "public"
+	}
+	appName := config.AppName
+	if appName == "" {
+		appName = os.Getenv("APP_NAME")
+	}
+	if appName == "" {
+		appName = "App"
+	}
+
+	a := loadAssetsFromManifest(manifestPath)
+	prefix, suffix := buildHTMLShell(PageMeta{Title: appName, Description: appName}, a)
+	staticHTML := make([]byte, len(prefix)+len(suffix))
+	copy(staticHTML, prefix)
+	copy(staticHTML[len(prefix):], suffix)
+
+	sorted := slices.Clone(config.Routes)
+	slices.SortFunc(sorted, compareRouteSpec)
+	compiled := make([]compiledRoute, len(sorted))
+	for i, spec := range sorted {
+		compiled[i] = compileRoute(spec)
+	}
+
 	return &PreloadEngine{
-		Routes:      config.Routes,
-		PreloadFunc: config.PreloadFunc,
-		tmpl:        tmpl,
-		assets:      assets,
+		routes:       compiled,
+		dispatcher:   config.Dispatcher,
+		buildRequest: config.BuildRequest,
+		headFunc:     config.HeadFunc,
+		appName:      appName,
+		assets:       a,
+		headPrefix:   prefix,
+		headSuffix:   suffix,
+		staticHTML:   staticHTML,
+		staticFiles:  indexRootStaticFiles(publicDir),
+		pending:      make(map[string]*pendingPreload),
 	}
 }
 
-// LoadAssetsFromManifest reads the Vite manifest to get hashed asset filenames.
-func LoadAssetsFromManifest(manifestPath string) Assets {
-	assets := Assets{
-		JS:  "/assets/index.js",
-		CSS: "/assets/index.css",
+func indexRootStaticFiles(publicDir string) map[string]string {
+	entries, err := os.ReadDir(publicDir)
+	if err != nil {
+		return nil
 	}
+	files := make(map[string]string)
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || strings.HasPrefix(name, ".") || name == "index.html" {
+			continue
+		}
+		files["/"+name] = filepath.Join(publicDir, name)
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	return files
+}
+
+func compileRoute(spec RouteSpec) compiledRoute {
+	parts := splitPattern(spec.Pattern)
+	segs := make([]compiledSegment, len(parts))
+	hasParams := false
+	for i, p := range parts {
+		if strings.HasPrefix(p, ":") {
+			hasParams = true
+			opt := strings.HasSuffix(p, "?")
+			name := strings.TrimSuffix(p[1:], "?")
+			segs[i] = compiledSegment{raw: p, name: name, dynamic: true, optional: opt}
+		} else {
+			segs[i] = compiledSegment{raw: p}
+		}
+	}
+	return compiledRoute{spec: spec, segments: segs, hasParams: hasParams}
+}
+
+func appendHeadPrefix(dst []byte, meta PageMeta, a assets) []byte {
+	title := html.EscapeString(meta.Title)
+	desc := html.EscapeString(meta.Description)
+	js := html.EscapeString(a.JS)
+
+	dst = append(dst, `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>`...)
+	dst = append(dst, title...)
+	dst = append(dst, `</title>`...)
+	if desc != "" {
+		dst = append(dst, `<meta name="description" content="`...)
+		dst = append(dst, desc...)
+		dst = append(dst, `"><meta property="og:title" content="`...)
+		dst = append(dst, title...)
+		dst = append(dst, `"><meta property="og:description" content="`...)
+		dst = append(dst, desc...)
+		dst = append(dst, `">`...)
+	}
+	if meta.OGImage != "" {
+		dst = append(dst, `<meta property="og:image" content="`...)
+		dst = append(dst, html.EscapeString(meta.OGImage)...)
+		dst = append(dst, `">`...)
+	}
+	if meta.Canonical != "" {
+		dst = append(dst, `<link rel="canonical" href="`...)
+		dst = append(dst, html.EscapeString(meta.Canonical)...)
+		dst = append(dst, `">`...)
+	}
+	dst = append(dst, `<link rel="modulepreload" crossorigin href="`...)
+	dst = append(dst, js...)
+	dst = append(dst, `">`...)
+	for _, css := range a.CSS {
+		dst = append(dst, `<link rel="stylesheet" crossorigin href="`...)
+		dst = append(dst, html.EscapeString(css)...)
+		dst = append(dst, `">`...)
+	}
+	return dst
+}
+
+func buildHTMLShell(meta PageMeta, a assets) (prefix, suffix []byte) {
+	prefix = appendHeadPrefix(make([]byte, 0, 512), meta, a)
+	suffix = []byte(`<script type="module" crossorigin src="` + html.EscapeString(a.JS) + `"></script></head><body><div id="root"></div></body></html>`)
+	return prefix, suffix
+}
+
+func loadAssetsFromManifest(manifestPath string) assets {
+	a := assets{JS: "/assets/index.js"}
 
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
-		slog.Info("Vite manifest not found, using default assets", "error", err)
-		return assets
+		slog.Debug("Vite manifest not found, using default assets", "path", manifestPath)
+		return a
 	}
 
-	var manifest ViteManifest
+	var manifest viteManifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		slog.Error("Failed to parse Vite manifest", "error", err)
-		return assets
+		return a
 	}
 
 	if entry, ok := manifest["index.html"]; ok {
-		assets.JS = "/" + entry.File
-		if len(entry.CSS) > 0 {
-			assets.CSS = "/" + entry.CSS[0]
+		a.JS = "/" + entry.File
+		for _, css := range entry.CSS {
+			a.CSS = append(a.CSS, "/"+css)
 		}
-		slog.Info("Loaded assets from Vite manifest", "js", assets.JS, "css", assets.CSS)
+		slog.Info("Loaded assets from Vite manifest", "js", a.JS, "css", a.CSS)
 	}
-
-	return assets
+	return a
 }
 
-// ServeHTML serves the HTML page with preloaded data for the matched route.
+// ServeHTML serves root public files (favicon.ico, robots.txt) or flushes the HTML shell with in-flight binary preloads.
 func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/assets/") ||
 		strings.HasPrefix(r.URL.Path, "/rpc") ||
@@ -157,183 +281,445 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
+	if len(p.staticFiles) > 0 {
+		if fp, ok := p.staticFiles[r.URL.Path]; ok {
+			w.Header()["X-Content-Type-Options"] = hdrNoSniff
+			http.ServeFile(w, r, fp)
+			return
+		}
+	}
 
-	preloaded := p.executeForPath(ctx, r)
-	p.renderHTML(w, preloaded)
+	h := w.Header()
+	h["Content-Type"] = hdrContentTypeHTML
+	h["Cache-Control"] = hdrNoCacheHTML
+	h["X-Content-Type-Options"] = hdrNoSniff
+	h["X-Frame-Options"] = hdrFrameDeny
+	h["Referrer-Policy"] = hdrReferrerPolicy
+
+	route, routeParams := matchCompiledRoutes(p.routes, r.URL.Path)
+	status := http.StatusOK
+	if len(p.routes) > 0 && route == nil {
+		status = http.StatusNotFound
+	}
+
+	hasPreloads := p.dispatcher != nil && route != nil && len(route.spec.Rpcs) > 0
+	if !hasPreloads && p.headFunc == nil {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write(p.staticHTML)
+		return
+	}
+
+	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + 256)
+	buf := *bp
+	if p.headFunc != nil {
+		pattern := ""
+		if route != nil {
+			pattern = route.spec.Pattern
+		}
+		meta := p.headFunc(r, pattern, routeParams)
+		if meta.Title == "" {
+			meta.Title = p.appName
+		}
+		if meta.Description == "" {
+			meta.Description = meta.Title
+		}
+		buf = appendHeadPrefix(buf, meta, p.assets)
+	} else {
+		buf = append(buf, p.headPrefix...)
+	}
+
+	if hasPreloads {
+		rawQuery := r.URL.RawQuery
+		id := p.startBackgroundPreload(r, route, routeParams, rawQuery)
+		fullPath := r.URL.Path
+		if rawQuery != "" {
+			fullPath = r.URL.Path + "?" + rawQuery
+		}
+		escapedPath := url.QueryEscape(fullPath)
+
+		buf = append(buf, `<script>window.__PRELOAD__=fetch("/__preload?`...)
+		if id != "" {
+			buf = append(buf, `id=`...)
+			buf = append(buf, id...)
+			buf = append(buf, `&path=`...)
+		} else {
+			buf = append(buf, `path=`...)
+		}
+		buf = append(buf, escapedPath...)
+		buf = append(buf, `",{credentials:"same-origin"}).then(function(r){return r.ok?r.arrayBuffer():null});</script>`...)
+	}
+
+	buf = append(buf, p.headSuffix...)
+	*bp = buf
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	_, _ = w.Write(buf)
+	putBuf(bp)
 }
 
-// HandlePreloadEndpoint handles the /__preload?path=... endpoint used by the Vite plugin in dev mode.
-func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
+func (p *PreloadEngine) startBackgroundPreload(r *http.Request, route *compiledRoute, routeParams map[string]string, rawQuery string) string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	var hexBuf [32]byte
+	hex.Encode(hexBuf[:], raw[:])
+	id := string(hexBuf[:])
 
-	path := r.URL.Query().Get("path")
+	now := time.Now()
+	entry := &pendingPreload{done: make(chan struct{}), createdAt: now}
+
+	p.mu.Lock()
+	if len(p.pending) >= 64 {
+		for k, v := range p.pending {
+			if now.Sub(v.createdAt) > preloadTTL {
+				delete(p.pending, k)
+			}
+		}
+	}
+	if len(p.pending) >= maxPendingPreloads {
+		p.mu.Unlock()
+		return ""
+	}
+	p.pending[id] = entry
+	p.mu.Unlock()
+
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+	bgReq := r.Clone(bgCtx)
+
+	go func() {
+		defer cancel()
+		defer close(entry.done)
+		entry.data = p.executeRouteBytes(bgReq, route, routeParams, rawQuery, nil)
+	}()
+
+	return id
+}
+
+// HandlePreloadEndpoint serves GET /__preload?id=...&path=... as raw binary length-framed protobufs.
+func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	rawQuery := r.URL.RawQuery
+	if id, ok := queryParamOK(rawQuery, "id"); ok && id != "" {
+		p.mu.Lock()
+		entry, ok := p.pending[id]
+		if ok {
+			delete(p.pending, id)
+		}
+		p.mu.Unlock()
+
+		if ok {
+			select {
+			case <-entry.done:
+				w.Header()["Content-Type"] = hdrContentTypeProtobuf
+				w.Header()["Cache-Control"] = hdrNoStore
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(entry.data)
+				return
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}
+
+	w.Header()["Content-Type"] = hdrContentTypeProtobuf
+	w.Header()["Cache-Control"] = hdrNoStore
+
+	if p.dispatcher == nil {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	path, _ := queryParamOK(rawQuery, "path")
 	if path == "" {
 		path = "/"
 	}
+	routePath, routeQuery, _ := strings.Cut(path, "?")
 
-	fakeReq := r.Clone(ctx)
-	fakeReq.URL.Path = path
+	route, routeParams := matchCompiledRoutes(p.routes, routePath)
+	if route == nil || len(route.spec.Rpcs) == 0 {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 
-	preloaded := p.executeForPath(ctx, fakeReq)
-
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
-	w.Header().Set("Access-Control-Allow-Credentials", "true")
-	json.NewEncoder(w).Encode(preloaded)
+	bp := getBuf(0)
+	out := p.executeRouteBytes(r, route, routeParams, routeQuery, *bp)
+	*bp = out
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(out)
+	putBuf(bp)
 }
 
-func (p *PreloadEngine) executeForPath(ctx context.Context, r *http.Request) map[string]PreloadedRpc {
-	preloaded := make(map[string]PreloadedRpc)
-	var mu sync.Mutex
+// executeRouteBytes runs all RPCs for route and appends their binary framing directly into dst.
+func (p *PreloadEngine) executeRouteBytes(r *http.Request, route *compiledRoute, routeParams map[string]string, routeQuery string, dst []byte) []byte {
+	rpcs := route.spec.Rpcs
+	if len(rpcs) == 1 {
+		return p.appendSpec(r, rpcs[0], routeParams, routeQuery, dst)
+	}
+
+	slots := make([]preloadedEntry, len(rpcs))
+	present := make([]bool, len(rpcs))
 	var wg sync.WaitGroup
 
-	route, routeParams := MatchRoute(p.Routes, r.URL.Path)
-	if route == nil {
-		return preloaded
-	}
-
-	for _, rpcSpec := range route.Rpcs {
-		rpcSpec := rpcSpec
-
+	for i, spec := range rpcs {
 		wg.Add(1)
-		go func() {
+		go func(idx int, s RpcSpec) {
 			defer wg.Done()
-
-			rpcParams := SubstituteParams(rpcSpec.Params, routeParams)
-
-			if HasUnsubstitutedParam(rpcParams) {
-				slog.Info("Preload: Skipping - unsubstituted params", "method", rpcSpec.Method, "params", rpcParams)
-				return
+			if entry, ok := p.runSpec(r, s, routeParams, routeQuery); ok {
+				slots[idx] = entry
+				present[idx] = true
 			}
-
-			req, resp, err := p.PreloadFunc(ctx, r, rpcSpec.Method, rpcParams)
-			if err != nil {
-				slog.Info("Preload: Failed", "method", rpcSpec.Method, "error", err)
-				return
-			}
-
-			mu.Lock()
-			preloaded[rpcSpec.Method] = PreloadedRpc{
-				RequestBytes:  ToProtoBytes(req),
-				ResponseBytes: ToProtoBytes(resp),
-			}
-			mu.Unlock()
-		}()
+		}(i, spec)
 	}
-
 	wg.Wait()
-	return preloaded
+
+	for i, ok := range present {
+		if ok {
+			dst = appendFramedEntry(dst, slots[i].method, slots[i].req, slots[i].resp)
+		}
+	}
+	return dst
 }
 
-func (p *PreloadEngine) renderHTML(w http.ResponseWriter, preloaded map[string]PreloadedRpc) {
-	jsonBytes, _ := json.Marshal(preloaded)
-
-	appName := os.Getenv("APP_NAME")
-	if appName == "" {
-		appName = "App"
+// appendSpec runs a single RPC and appends its binary frame into dst using pooled buffers.
+func (p *PreloadEngine) appendSpec(r *http.Request, spec RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) []byte {
+	reqBytes, ok := p.buildSpecRequest(spec, routeParams, routeQuery)
+	if !ok {
+		return dst
 	}
 
-	data := struct {
-		PreloadedJSON template.JS
-		Timestamp     int64
-		AssetsJS      string
-		AssetsCSS     string
-		AppName       string
-	}{
-		PreloadedJSON: template.JS(jsonBytes),
-		Timestamp:     time.Now().UnixMilli(),
-		AssetsJS:      p.assets.JS,
-		AssetsCSS:     p.assets.CSS,
-		AppName:       appName,
+	respBp := getBuf(0)
+	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, *respBp)
+	if err != nil {
+		putBuf(respBp)
+		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
+		return dst
 	}
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-
-	if err := p.tmpl.Execute(w, data); err != nil {
-		slog.Error("Failed to render HTML template", "error", err)
-		http.Error(w, "Internal Server Error", 500)
-	}
+	*respBp = respBytes
+	dst = appendFramedEntry(dst, spec.Method, reqBytes, respBytes)
+	putBuf(respBp)
+	return dst
 }
 
-// MatchRoute finds the first matching route for a given path.
-func MatchRoute(routes []RouteSpec, path string) (*RouteSpec, map[string]string) {
+func (p *PreloadEngine) runSpec(r *http.Request, spec RpcSpec, routeParams map[string]string, routeQuery string) (preloadedEntry, bool) {
+	reqBytes, ok := p.buildSpecRequest(spec, routeParams, routeQuery)
+	if !ok {
+		return preloadedEntry{}, false
+	}
+	respBytes, err := p.dispatcher.Invoke(r, spec.Method, reqBytes)
+	if err != nil {
+		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
+		return preloadedEntry{}, false
+	}
+	return preloadedEntry{method: spec.Method, req: reqBytes, resp: respBytes}, true
+}
+
+func (p *PreloadEngine) buildSpecRequest(spec RpcSpec, routeParams map[string]string, routeQuery string) ([]byte, bool) {
+	rpcParams, ok := substituteParams(spec.Params, routeParams, routeQuery)
+	if !ok {
+		slog.Debug("Preload: skipping unsubstituted params", "method", spec.Method)
+		return nil, false
+	}
+	if len(rpcParams) == 0 {
+		return nil, true
+	}
+
+	var reqBytes []byte
+	var err error
+	if p.buildRequest != nil {
+		var msg proto.Message
+		msg, err = p.buildRequest(spec.Method, rpcParams)
+		if err == nil && msg != nil {
+			reqBytes, err = proto.Marshal(msg)
+		}
+	} else {
+		reqBytes, err = p.dispatcher.buildRequest(spec.Method, rpcParams)
+	}
+	if err != nil {
+		slog.Debug("Preload: failed building request", "method", spec.Method, "error", err)
+		return nil, false
+	}
+	return reqBytes, true
+}
+
+func appendFramedEntry(dst []byte, method string, req, resp []byte) []byte {
+	need := 12 + len(method) + len(req) + len(resp)
+	if cap(dst)-len(dst) < need {
+		grown := make([]byte, len(dst), len(dst)+need)
+		copy(grown, dst)
+		dst = grown
+	}
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(method)))
+	dst = append(dst, method...)
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(req)))
+	dst = append(dst, req...)
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(resp)))
+	dst = append(dst, resp...)
+	return dst
+}
+
+// queryParamOK extracts a single query value from RawQuery without allocating a map.
+func queryParamOK(rawQuery, key string) (string, bool) {
+	for rawQuery != "" {
+		var part string
+		part, rawQuery, _ = strings.Cut(rawQuery, "&")
+		k, v, ok := strings.Cut(part, "=")
+		if !ok || k != key {
+			continue
+		}
+		if strings.IndexByte(v, '%') == -1 && strings.IndexByte(v, '+') == -1 {
+			return v, true
+		}
+		if unescaped, err := url.QueryUnescape(v); err == nil {
+			return unescaped, true
+		}
+		return v, true
+	}
+	return "", false
+}
+
+func segmentRank(seg string) int {
+	if !strings.HasPrefix(seg, ":") {
+		return 3
+	}
+	if strings.HasSuffix(seg, "?") {
+		return 1
+	}
+	return 2
+}
+
+func compareRouteSpec(a, b RouteSpec) int {
+	aParts := splitPattern(a.Pattern)
+	bParts := splitPattern(b.Pattern)
+	n := min(len(aParts), len(bParts))
+	for i := range n {
+		if c := cmp.Compare(segmentRank(bParts[i]), segmentRank(aParts[i])); c != 0 {
+			return c
+		}
+	}
+	if c := cmp.Compare(len(aParts), len(bParts)); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Pattern, b.Pattern)
+}
+
+func matchCompiledRoutes(routes []compiledRoute, path string) (*compiledRoute, map[string]string) {
+	if idx := strings.IndexAny(path, "?#"); idx != -1 {
+		path = path[:idx]
+	}
+	path = strings.Trim(path, "/")
+
 	for i := range routes {
-		route := &routes[i]
-		if params, ok := MatchPattern(route.Pattern, path); ok {
-			return route, params
+		if params, ok := matchCompiled(&routes[i], path); ok {
+			return &routes[i], params
 		}
 	}
 	return nil, nil
 }
 
-// MatchPattern matches a URL pattern against a path, extracting route parameters.
-func MatchPattern(pattern, path string) (map[string]string, bool) {
-	params := make(map[string]string)
+// matchCompiled matches trimmed path against r without allocating on static routes.
+func matchCompiled(r *compiledRoute, trimmedPath string) (map[string]string, bool) {
+	var params map[string]string
+	rest := trimmedPath
 
-	patternParts := SplitPath(pattern)
-	pathParts := SplitPath(path)
+	for _, seg := range r.segments {
+		var part string
+		hasPart := rest != ""
+		if hasPart {
+			part, rest, _ = strings.Cut(rest, "/")
+		}
 
-	pi := 0
-	for _, pp := range patternParts {
-		if strings.HasPrefix(pp, ":") {
-			paramName := strings.TrimSuffix(strings.TrimPrefix(pp, ":"), "?")
-			optional := strings.HasSuffix(pp, "?")
-
-			if pi < len(pathParts) {
-				params[paramName] = pathParts[pi]
-				pi++
-			} else if !optional {
+		if seg.dynamic {
+			if hasPart {
+				if params == nil {
+					params = make(map[string]string, 2)
+				}
+				if strings.IndexByte(part, '%') != -1 {
+					if u, err := url.PathUnescape(part); err == nil {
+						part = u
+					}
+				}
+				params[seg.name] = part
+			} else if !seg.optional {
 				return nil, false
 			}
 		} else {
-			if pi >= len(pathParts) || pathParts[pi] != pp {
+			if !hasPart || part != seg.raw {
 				return nil, false
 			}
-			pi++
 		}
 	}
 
-	if pi != len(pathParts) {
+	if rest != "" {
 		return nil, false
 	}
-
 	return params, true
 }
 
-// SplitPath splits a URL path into segments, trimming leading/trailing slashes.
-func SplitPath(path string) []string {
-	path = strings.Trim(path, "/")
-	if path == "" {
-		return []string{}
+func matchPattern(pattern, path string) (map[string]string, bool) {
+	r := compileRoute(RouteSpec{Pattern: pattern})
+	if idx := strings.IndexAny(path, "?#"); idx != -1 {
+		path = path[:idx]
 	}
-	return strings.Split(path, "/")
+	return matchCompiled(&r, strings.Trim(path, "/"))
 }
 
-// SubstituteParams replaces :param placeholders in RPC params with actual route parameter values.
-func SubstituteParams(rpcParams map[string]string, routeParams map[string]string) map[string]string {
-	if rpcParams == nil {
+func splitPattern(pattern string) []string {
+	pattern = strings.Trim(pattern, "/")
+	if pattern == "" {
 		return nil
 	}
-	result := make(map[string]string)
-	for key, value := range rpcParams {
-		for paramName, paramValue := range routeParams {
-			value = strings.ReplaceAll(value, ":"+paramName, paramValue)
-		}
-		result[key] = value
-	}
-	return result
+	return strings.Split(pattern, "/")
 }
 
-// HasUnsubstitutedParam checks if any parameter values still contain unresolved :param placeholders.
-func HasUnsubstitutedParam(params map[string]string) bool {
-	for _, v := range params {
-		if strings.Contains(v, ":") {
-			return true
-		}
+var paramTokenRe = regexp.MustCompile(`:([a-zA-Z_][a-zA-Z0-9_]*)`)
+
+func substituteParams(rpcParams, routeParams map[string]string, rawQuery string) (map[string]string, bool) {
+	if len(rpcParams) == 0 {
+		return nil, true
 	}
-	return false
+	var result map[string]string
+	for k, v := range rpcParams {
+		if strings.HasPrefix(v, "?") {
+			optional := strings.HasSuffix(v, "?")
+			qKey := strings.TrimSuffix(v[1:], "?")
+			val, found := queryParamOK(rawQuery, qKey)
+			if !found || val == "" {
+				if optional {
+					continue
+				}
+				return nil, false
+			}
+			if result == nil {
+				result = make(map[string]string, len(rpcParams))
+			}
+			result[k] = val
+			continue
+		}
+
+		missing := false
+		replaced := paramTokenRe.ReplaceAllStringFunc(v, func(tok string) string {
+			val, ok := routeParams[tok[1:]]
+			if !ok {
+				missing = true
+				return tok
+			}
+			return val
+		})
+		if missing {
+			return nil, false
+		}
+		if result == nil {
+			result = make(map[string]string, len(rpcParams))
+		}
+		result[k] = replaced
+	}
+	return result, true
 }

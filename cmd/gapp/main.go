@@ -64,12 +64,16 @@ Init Options:
   -y                       Skip confirmation, use defaults
 
 Codegen Options:
-  --proto <file>         Proto file path (default: proto/service.proto)
+  --proto <dir|file>     Proto directory or file (default: proto)
   --go-out <dir>         Go output directory (default: server/generated)
   --ts-out <dir>         TypeScript output directory (default: client/src/generated)
   --routes-dir <dir>     Routes directory (default: client/src/routes)
   --preload-out <path>   Preload config output (default: server/generated/preload_routes.go)
+  --preload-only         Only regenerate preload routes config
   --force                Force codegen even if proto hasn't changed
+
+Run Options:
+  -p, --port <port>      Go server port (default: 8080 or PORT env)
 
 Build Options:
   -o <dir>               Output directory (default: <path>/build)

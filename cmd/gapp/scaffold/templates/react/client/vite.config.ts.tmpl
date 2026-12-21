@@ -1,11 +1,13 @@
 import { defineConfig } from "vite";
 import { gappPreloadPlugin } from "@gapp/client/vite";
 
+const serverUrl = process.env.GAPP_SERVER_URL ?? "http://localhost:8080";
+
 export default defineConfig({
-  plugins: [gappPreloadPlugin()],
+  plugins: [gappPreloadPlugin({ serverUrl })],
   server: {
     proxy: {
-      "/rpc": "http://localhost:8080",
+      "/rpc": serverUrl,
     },
   },
   build: {

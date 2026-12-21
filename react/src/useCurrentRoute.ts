@@ -1,12 +1,8 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import type { Router } from "@gapp/client";
 
-export function useCurrentRoute<Metadata>(router: Router<Metadata>): Metadata {
-  const [metadata, setMetadata] = useState<Metadata>(router.current());
-
-  useEffect(() => {
-    return router.onNavigate(setMetadata);
-  }, [router]);
-
-  return metadata;
+export function useCurrentRoute<Metadata>(
+  router: Router<Metadata>,
+): Metadata | null {
+  return useSyncExternalStore(router.subscribe, router.current, router.current);
 }

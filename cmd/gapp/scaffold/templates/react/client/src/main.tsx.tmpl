@@ -1,23 +1,12 @@
 import { createRoot } from "react-dom/client";
-import { Router, type Route } from "@gapp/client";
+import { Router } from "@gapp/client";
 import { useCurrentRoute } from "@gapp/react";
-import { decodePreloaded } from "./preload";
-import { registry } from "./rpc";
-import { HomeRoute, homeRoute } from "./routes/HomeRoute";
+import { decodePreloaded } from "./generated/preload";
+import { registry, rpc } from "./rpc";
+import { homeRoute } from "./routes/HomeRoute";
 import "./stores/ItemStore";
 
-type RouteMetadata = {
-  component: () => React.ReactNode;
-};
-
-const routes: Route<string, RouteMetadata>[] = [
-  {
-    path: "/",
-    factory: () => ({ component: HomeRoute }),
-  },
-];
-
-const router = new Router(routes);
+const router = new Router([homeRoute], { rpc });
 
 function App() {
   const metadata = useCurrentRoute(router);
@@ -27,9 +16,7 @@ function App() {
 }
 
 async function main() {
-  const decoded = await decodePreloaded();
-  registry.hydrate(decoded);
-
+  registry.hydrate(await decodePreloaded());
   const root = document.getElementById("root");
   if (root) {
     createRoot(root).render(<App />);

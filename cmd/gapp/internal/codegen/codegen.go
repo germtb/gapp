@@ -6,20 +6,30 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/bufbuild/protocompile"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
-// CompileProto parses a .proto file using protocompile and returns a
-// CodeGeneratorRequest that can be piped to any protoc plugin.
+const protocGenGoVersion = "v1.36.5"
+
+// CompileProto parses a single .proto file using protocompile.
 func CompileProto(protoDir, protoFile string) (*pluginpb.CodeGeneratorRequest, error) {
+	return CompileProtos(protoDir, []string{protoFile})
+}
+
+// CompileProtos parses one or more .proto files in protoDir and returns a CodeGeneratorRequest.
+func CompileProtos(protoDir string, protoFiles []string) (*pluginpb.CodeGeneratorRequest, error) {
 	compiler := &protocompile.Compiler{
 		Resolver: protocompile.WithStandardImports(
 			&protocompile.SourceResolver{
@@ -29,60 +39,49 @@ func CompileProto(protoDir, protoFile string) (*pluginpb.CodeGeneratorRequest, e
 		SourceInfoMode: protocompile.SourceInfoStandard,
 	}
 
-	linkedFiles, err := compiler.Compile(context.Background(), protoFile)
+	linkedFiles, err := compiler.Compile(context.Background(), protoFiles...)
 	if err != nil {
 		return nil, fmt.Errorf("compiling proto: %w", err)
 	}
 
+	seen := make(map[string]struct{})
 	var fileDescriptors []*descriptorpb.FileDescriptorProto
-	for _, file := range linkedFiles {
-		fileDescriptors = append(fileDescriptors, protodesc.ToFileDescriptorProto(file))
+	var addFile func(f protoreflect.FileDescriptor)
+	addFile = func(f protoreflect.FileDescriptor) {
+		if _, ok := seen[f.Path()]; ok {
+			return
+		}
+		imports := f.Imports()
+		for i := range imports.Len() {
+			addFile(imports.Get(i).FileDescriptor)
+		}
+		seen[f.Path()] = struct{}{}
+		fileDescriptors = append(fileDescriptors, protodesc.ToFileDescriptorProto(f))
+	}
+	for _, f := range linkedFiles {
+		addFile(f)
 	}
 
 	return &pluginpb.CodeGeneratorRequest{
-		FileToGenerate: []string{protoFile},
+		FileToGenerate: protoFiles,
 		ProtoFile:      fileDescriptors,
 	}, nil
 }
 
-// RunPlugin invokes a protoc plugin binary with the given CodeGeneratorRequest,
-// passing the serialized request on stdin and reading the response from stdout.
+// RunPlugin invokes a protoc plugin binary with req on stdin and reads CodeGeneratorResponse from stdout.
 func RunPlugin(req *pluginpb.CodeGeneratorRequest, pluginPath string, param string) (*pluginpb.CodeGeneratorResponse, error) {
-	r := proto.Clone(req).(*pluginpb.CodeGeneratorRequest)
-	if param != "" {
-		r.Parameter = proto.String(param)
-	}
-
-	data, err := proto.Marshal(r)
-	if err != nil {
-		return nil, fmt.Errorf("marshaling request: %w", err)
-	}
-
-	cmd := exec.Command(pluginPath)
-	cmd.Stdin = bytes.NewReader(data)
-
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("running plugin %s: %w\n%s", pluginPath, err, stderr.String())
-	}
-
-	var resp pluginpb.CodeGeneratorResponse
-	if err := proto.Unmarshal(output, &resp); err != nil {
-		return nil, fmt.Errorf("unmarshaling response: %w", err)
-	}
-
-	if resp.Error != nil && *resp.Error != "" {
-		return nil, fmt.Errorf("plugin error: %s", *resp.Error)
-	}
-
-	return &resp, nil
+	return runPluginCmd(req, param, pluginPath)
 }
 
-// RunGoPlugin invokes protoc-gen-go via `go run` so no global install is needed.
+// RunGoPlugin invokes protoc-gen-go (from PATH or pinned `go run` fallback).
 func RunGoPlugin(req *pluginpb.CodeGeneratorRequest, param string) (*pluginpb.CodeGeneratorResponse, error) {
+	if pluginPath, err := exec.LookPath("protoc-gen-go"); err == nil {
+		return runPluginCmd(req, param, pluginPath)
+	}
+	return runPluginCmd(req, param, "go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@"+protocGenGoVersion)
+}
+
+func runPluginCmd(req *pluginpb.CodeGeneratorRequest, param string, name string, args ...string) (*pluginpb.CodeGeneratorResponse, error) {
 	r := proto.Clone(req).(*pluginpb.CodeGeneratorRequest)
 	if param != "" {
 		r.Parameter = proto.String(param)
@@ -93,23 +92,14 @@ func RunGoPlugin(req *pluginpb.CodeGeneratorRequest, param string) (*pluginpb.Co
 		return nil, fmt.Errorf("marshaling request: %w", err)
 	}
 
-	// Try local binary first, fall back to `go run`
-	pluginPath, err := exec.LookPath("protoc-gen-go")
-	var cmd *exec.Cmd
-	if err == nil {
-		cmd = exec.Command(pluginPath)
-	} else {
-		cmd = exec.Command("go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go@latest")
-	}
-
+	cmd := exec.Command(name, args...)
 	cmd.Stdin = bytes.NewReader(data)
-
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("running protoc-gen-go: %w\n%s", err, stderr.String())
+		return nil, fmt.Errorf("running %s: %w\n%s", name, err, stderr.String())
 	}
 
 	var resp pluginpb.CodeGeneratorResponse
@@ -117,30 +107,340 @@ func RunGoPlugin(req *pluginpb.CodeGeneratorRequest, param string) (*pluginpb.Co
 		return nil, fmt.Errorf("unmarshaling response: %w", err)
 	}
 
-	if resp.Error != nil && *resp.Error != "" {
-		return nil, fmt.Errorf("plugin error: %s", *resp.Error)
+	if resp.GetError() != "" {
+		return nil, fmt.Errorf("plugin error: %s", resp.GetError())
 	}
-
 	return &resp, nil
 }
 
-// WriteResponse writes all files from a CodeGeneratorResponse to the output directory.
+// WriteFileIfChanged writes data to path only when content differs, avoiding spurious file-watcher restarts.
+func WriteFileIfChanged(path string, data []byte) (bool, error) {
+	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, data) {
+		return false, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// WriteResponse writes changed files from a CodeGeneratorResponse to outDir and returns all expected filenames.
 func WriteResponse(resp *pluginpb.CodeGeneratorResponse, outDir string) ([]string, error) {
-	var written []string
+	var files []string
 	for _, file := range resp.File {
 		outPath := filepath.Join(outDir, file.GetName())
-
-		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
-			return nil, fmt.Errorf("creating directory for %s: %w", file.GetName(), err)
-		}
-
-		if err := os.WriteFile(outPath, []byte(file.GetContent()), 0644); err != nil {
+		if _, err := WriteFileIfChanged(outPath, []byte(file.GetContent())); err != nil {
 			return nil, fmt.Errorf("writing %s: %w", file.GetName(), err)
 		}
-
-		written = append(written, file.GetName())
+		files = append(files, file.GetName())
 	}
-	return written, nil
+	return files, nil
+}
+
+func indexMessageFiles(req *pluginpb.CodeGeneratorRequest) map[string]*descriptorpb.FileDescriptorProto {
+	byMsg := make(map[string]*descriptorpb.FileDescriptorProto)
+	for _, fd := range req.ProtoFile {
+		prefix := "."
+		if pkg := fd.GetPackage(); pkg != "" {
+			prefix = "." + pkg + "."
+		}
+		var walk func(scope string, msgs []*descriptorpb.DescriptorProto)
+		walk = func(scope string, msgs []*descriptorpb.DescriptorProto) {
+			for _, m := range msgs {
+				full := scope + m.GetName()
+				byMsg[full] = fd
+				if len(m.NestedType) > 0 {
+					walk(full+".", m.NestedType)
+				}
+			}
+		}
+		walk(prefix, fd.MessageType)
+	}
+	return byMsg
+}
+
+func parseGoPackage(goPkg string) (importPath, alias string) {
+	if idx := strings.LastIndex(goPkg, ";"); idx != -1 {
+		return goPkg[:idx], goPkg[idx+1:]
+	}
+	importPath = goPkg
+	if idx := strings.LastIndex(goPkg, "/"); idx != -1 {
+		alias = goPkg[idx+1:]
+	} else {
+		alias = goPkg
+	}
+	return importPath, alias
+}
+
+// GenerateServiceGo generates typed Go server interfaces and Dispatcher registration helpers for services in protoFile.
+// Resolves cross-package message imports (e.g. google.protobuf.Empty -> emptypb.Empty).
+func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageName string) string {
+	var svcFD *descriptorpb.FileDescriptorProto
+	var services []*descriptorpb.ServiceDescriptorProto
+	for _, fd := range req.ProtoFile {
+		if fd.GetName() != protoFile {
+			continue
+		}
+		svcFD = fd
+		for _, svc := range fd.Service {
+			for _, m := range svc.Method {
+				if !m.GetClientStreaming() && !m.GetServerStreaming() {
+					services = append(services, svc)
+					break
+				}
+			}
+		}
+	}
+	if len(services) == 0 || svcFD == nil {
+		return ""
+	}
+
+	msgFiles := indexMessageFiles(req)
+	svcGoPkg, _ := parseGoPackage(svcFD.GetOptions().GetGoPackage())
+
+	extraImports := make(map[string]string) // importPath -> alias
+	resolveGoType := func(fullType string) string {
+		short := shortProtoType(fullType)
+		defFD := msgFiles[fullType]
+		if defFD == nil || defFD == svcFD {
+			return short
+		}
+		defImport, defAlias := parseGoPackage(defFD.GetOptions().GetGoPackage())
+		if defImport == "" || defImport == svcGoPkg {
+			return short
+		}
+		extraImports[defImport] = defAlias
+		return defAlias + "." + short
+	}
+
+	// Pre-resolve types so imports are collected before emitting header
+	type resolvedMethod struct {
+		name, inType, outType string
+	}
+	type resolvedService struct {
+		name    string
+		methods []resolvedMethod
+	}
+	var resolved []resolvedService
+	for _, svc := range services {
+		rs := resolvedService{name: svc.GetName()}
+		for _, m := range svc.Method {
+			if m.GetClientStreaming() || m.GetServerStreaming() {
+				continue
+			}
+			rs.methods = append(rs.methods, resolvedMethod{
+				name:    m.GetName(),
+				inType:  resolveGoType(m.GetInputType()),
+				outType: resolveGoType(m.GetOutputType()),
+			})
+		}
+		resolved = append(resolved, rs)
+	}
+
+	var importPaths []string
+	for p := range extraImports {
+		importPaths = append(importPaths, p)
+	}
+	slices.Sort(importPaths)
+
+	var b strings.Builder
+	b.WriteString("// Code generated by gapp codegen. DO NOT EDIT.\n\n")
+	b.WriteString("package " + packageName + "\n\n")
+	b.WriteString("import (\n")
+	b.WriteString("\t\"context\"\n\n")
+	b.WriteString("\tgapp \"github.com/germtb/gapp\"\n")
+	for _, p := range importPaths {
+		alias := extraImports[p]
+		defaultAlias := p
+		if idx := strings.LastIndex(p, "/"); idx != -1 {
+			defaultAlias = p[idx+1:]
+		}
+		if alias != "" && alias != defaultAlias {
+			b.WriteString(fmt.Sprintf("\t%s %q\n", alias, p))
+		} else {
+			b.WriteString(fmt.Sprintf("\t%q\n", p))
+		}
+	}
+	b.WriteString(")\n")
+
+	for _, svc := range resolved {
+		b.WriteString(fmt.Sprintf("\ntype %sServer interface {\n", svc.name))
+		for _, m := range svc.methods {
+			b.WriteString(fmt.Sprintf("\t%s(ctx context.Context, req *%s) (*%s, error)\n", m.name, m.inType, m.outType))
+		}
+		b.WriteString("}\n\n")
+
+		b.WriteString(fmt.Sprintf("func Register%s(d *gapp.Dispatcher, srv %sServer) {\n", svc.name, svc.name))
+		for _, m := range svc.methods {
+			b.WriteString(fmt.Sprintf("\tgapp.Handle(d, %q, srv.%s)\n", m.name, m.name))
+		}
+		b.WriteString("}\n")
+	}
+
+	return b.String()
+}
+
+// GeneratePreloadTS generates client/src/generated/preload.ts decoders and typed RpcMethod union for all unary RPCs.
+func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string) string {
+	targetSet := make(map[string]struct{}, len(protoFiles))
+	for _, f := range protoFiles {
+		targetSet[f] = struct{}{}
+	}
+
+	msgFiles := indexMessageFiles(req)
+
+	type unaryRPC struct {
+		method, reqType, respType string
+	}
+
+	var rpcs []unaryRPC
+	importsByModule := make(map[string]map[string]struct{})
+	var moduleOrder []string
+
+	addImport := func(fallbackFile, fullType string) string {
+		short := shortProtoType(fullType)
+		fileName := fallbackFile
+		if defFD := msgFiles[fullType]; defFD != nil {
+			fileName = defFD.GetName()
+		}
+		modPath := "./" + strings.TrimSuffix(fileName, ".proto")
+		if importsByModule[modPath] == nil {
+			importsByModule[modPath] = make(map[string]struct{})
+			moduleOrder = append(moduleOrder, modPath)
+		}
+		importsByModule[modPath][short] = struct{}{}
+		return short
+	}
+
+	for _, fd := range req.ProtoFile {
+		if _, ok := targetSet[fd.GetName()]; !ok {
+			continue
+		}
+		for _, svc := range fd.Service {
+			for _, m := range svc.Method {
+				if m.GetClientStreaming() || m.GetServerStreaming() {
+					continue
+				}
+				reqType := addImport(fd.GetName(), m.GetInputType())
+				respType := addImport(fd.GetName(), m.GetOutputType())
+				rpcs = append(rpcs, unaryRPC{
+					method:   m.GetName(),
+					reqType:  reqType,
+					respType: respType,
+				})
+			}
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("// Code generated by gapp codegen. DO NOT EDIT.\n\n")
+	b.WriteString("import { decodeAllPreloaded, type DecoderMap, type RpcDeclaration } from \"@gapp/client\";\n")
+
+	for _, mod := range moduleOrder {
+		var types []string
+		for t := range importsByModule[mod] {
+			types = append(types, t)
+		}
+		slices.Sort(types)
+		b.WriteString("import {\n")
+		for _, t := range types {
+			b.WriteString("  " + t + ",\n")
+		}
+		b.WriteString("} from \"" + mod + "\";\n")
+	}
+
+	if len(rpcs) > 0 {
+		var methodLiterals []string
+		for _, r := range rpcs {
+			methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.method))
+		}
+		b.WriteString("\nexport type RpcMethod = " + strings.Join(methodLiterals, " | ") + ";\n")
+	} else {
+		b.WriteString("\nexport type RpcMethod = never;\n")
+	}
+	b.WriteString("export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;\n")
+
+	b.WriteString("\nconst requestDecoders: DecoderMap = {\n")
+	for _, r := range rpcs {
+		b.WriteString(fmt.Sprintf("  %s: (bytes) => %s.decode(bytes),\n", r.method, r.reqType))
+	}
+	b.WriteString("};\n\nconst responseDecoders: DecoderMap = {\n")
+	for _, r := range rpcs {
+		b.WriteString(fmt.Sprintf("  %s: (bytes) => %s.decode(bytes),\n", r.method, r.respType))
+	}
+	b.WriteString("};\n\nexport function decodePreloaded() {\n")
+	b.WriteString("  return decodeAllPreloaded(requestDecoders, responseDecoders);\n")
+	b.WriteString("}\n")
+	return b.String()
+}
+
+func shortProtoType(fullName string) string {
+	if idx := strings.LastIndex(fullName, "."); idx != -1 {
+		return fullName[idx+1:]
+	}
+	return fullName
+}
+
+// FindProtoFiles returns all .proto file paths relative to dir, sorted.
+func FindProtoFiles(dir string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".proto") {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			files = append(files, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// CleanStaleGenerated removes generated files in dir matching suffixes that are not in keepSet.
+// Only removes files carrying a "Code generated" header so hand-written files are never touched.
+func CleanStaleGenerated(dir string, suffixes []string, keepSet map[string]struct{}) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		matched := false
+		for _, suf := range suffixes {
+			if strings.HasSuffix(d.Name(), suf) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		if _, keep := keepSet[filepath.ToSlash(rel)]; keep {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		head := string(data[:min(len(data), 256)])
+		if strings.Contains(head, "Code generated") {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
 }
 
 // HashFile returns the hex-encoded SHA256 hash of a file's contents.
@@ -151,6 +451,26 @@ func HashFile(path string) (string, error) {
 	}
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:]), nil
+}
+
+// HashProtoDir returns a combined SHA256 hash of all .proto files under dir.
+func HashProtoDir(dir string) (string, error) {
+	files, err := FindProtoFiles(dir)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, rel := range files {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		if err != nil {
+			return "", err
+		}
+		h.Write([]byte(rel))
+		h.Write([]byte{0})
+		h.Write(data)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ReadStoredHash reads the stored codegen hash from .gapp/codegen.hash.

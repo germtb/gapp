@@ -1,37 +1,27 @@
-import { Router, type Route } from "@gapp/client";
-import { decodePreloaded } from "./preload";
-import { registry } from "./rpc";
-import { HomeRoute, homeRoute } from "./routes/HomeRoute";
+import { Router } from "@gapp/client";
+import { decodePreloaded } from "./generated/preload";
+import { registry, rpc } from "./rpc";
+import { homeRoute } from "./routes/HomeRoute";
 import "./stores/ItemStore";
 
-type RouteMetadata = {
-  render: (root: HTMLElement) => void;
-  cleanup?: () => void;
-};
-
-const routes: Route<string, RouteMetadata>[] = [
-  {
-    path: "/",
-    factory: () => ({ render: HomeRoute }),
-  },
-];
-
-const router = new Router(routes);
+const router = new Router([homeRoute], { rpc });
 
 async function main() {
-  const decoded = await decodePreloaded();
-  registry.hydrate(decoded);
+  registry.hydrate(await decodePreloaded());
 
   const root = document.getElementById("root");
   if (!root) return;
 
   let currentCleanup: (() => void) | undefined;
 
-  router.onNavigate((metadata) => {
+  const mount = (metadata: ReturnType<typeof router.current>) => {
     if (currentCleanup) currentCleanup();
     root.innerHTML = "";
-    currentCleanup = metadata.render(root);
-  });
+    currentCleanup = metadata ? metadata.render(root) : undefined;
+  };
+
+  mount(router.current());
+  router.subscribe(mount);
 }
 
 main();

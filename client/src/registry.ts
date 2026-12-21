@@ -1,27 +1,31 @@
-import { Store, type DecodedRpc } from "./store";
-import { ok } from "./result";
+import type { DecodedRpc } from "./store";
 
-export class StoreRegistry {
-  private stores = new Set<Store<any>>();
+type RegisteredStore = {
+  applyRpc(event: any): void;
+  applySendRpc(event: any): void;
+};
 
-  register<S extends Store<any>>(store: S): S {
+export class StoreRegistry<RpcEvent = any, RpcReq = any> {
+  private stores = new Set<RegisteredStore>();
+
+  register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
     return store;
   }
 
-  dispatchRpc(event: unknown): void {
+  unregister(store: RegisteredStore): void {
+    this.stores.delete(store);
+  }
+
+  dispatchRpc(event: RpcEvent): void {
     for (const store of this.stores) {
-      const current = store.getState();
-      const next = store.reduceRpc(current, event);
-      if (next !== current) store.setState(next);
+      store.applyRpc(event);
     }
   }
 
-  dispatchSendRpc(event: unknown): void {
+  dispatchSendRpc(event: RpcReq): void {
     for (const store of this.stores) {
-      const current = store.getState();
-      const next = store.reduceSendRpc(current, event);
-      if (next !== current) store.setState(next);
+      store.applySendRpc(event);
     }
   }
 
@@ -30,8 +34,8 @@ export class StoreRegistry {
       this.dispatchRpc({
         method: event.method,
         request: event.request,
-        result: ok(event.response),
-      });
+        result: { ok: true, value: event.response },
+      } as RpcEvent);
     }
   }
 }

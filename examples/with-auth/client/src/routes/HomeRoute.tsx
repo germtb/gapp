@@ -1,17 +1,15 @@
 import { useState } from "react";
 import { useStore } from "@gapp/react";
-import type { RpcDeclaration } from "@gapp/client";
+import type { AppRpcDeclaration } from "../generated/preload";
 import { rpc, authRpc } from "../rpc";
 import { itemStore } from "../stores/ItemStore";
 import { authStore } from "../stores/AuthStore";
 
 export const homeRoute = {
-  path: "/",
+  path: "/" as const,
   factory: () => ({
     component: HomeRoute,
-    rpcs: [
-      { method: "GetItems" },
-    ] as RpcDeclaration[],
+    rpcs: [{ method: "GetItems" }] satisfies AppRpcDeclaration[],
   }),
 };
 
@@ -25,7 +23,6 @@ export function HomeRoute() {
     if (!title.trim()) return;
     await rpc.CreateItem({ title: title.trim() });
     setTitle("");
-    await rpc.GetItems({});
   };
 
   return (
@@ -55,7 +52,9 @@ export function HomeRoute() {
         {items.map((item) => (
           <li key={item.id}>
             {item.title}
-            {item.createdBy && <span style={{ color: "#888", marginLeft: "0.5rem" }}>— {item.createdBy}</span>}
+            {item.createdBy && (
+              <span style={{ color: "#888", marginLeft: "0.5rem" }}>— {item.createdBy}</span>
+            )}
           </li>
         ))}
       </ul>

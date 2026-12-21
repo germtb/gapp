@@ -6,6 +6,8 @@
   ],
   "scripts": {
     "build": "npm run build --workspace=client && npm run build --workspace=react",
-    "typecheck": "npm run typecheck --workspace=client && npm run typecheck --workspace=react"
+    "typecheck": "npm run typecheck --workspace=client && npm run typecheck --workspace=react",
+    "test": "npm run test --workspace=client && npm run test --workspace=react",
+    "bench": "node bench/payload-bench.mjs"
   }
 }

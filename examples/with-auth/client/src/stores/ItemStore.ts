@@ -7,13 +7,13 @@ type ItemState = {
   items: Item[];
 };
 
-class ItemStore extends Store<ItemState> {
+class ItemStore extends Store<ItemState, RpcResult> {
   reduceRpc(state: ItemState, event: RpcResult): ItemState {
-    if (event.method === "GetItems" && event.result.isOk()) {
-      return { ...state, items: event.result.unwrap().items };
+    if (event.method === "GetItems" && event.result.ok) {
+      return { ...state, items: event.result.value.items };
     }
-    if (event.method === "CreateItem" && event.result.isOk()) {
-      return { ...state, items: [...state.items, event.result.unwrap().item!] };
+    if (event.method === "CreateItem" && event.result.ok && event.result.value.item) {
+      return { ...state, items: [...state.items, event.result.value.item] };
     }
     return state;
   }

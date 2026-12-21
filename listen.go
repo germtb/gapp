@@ -10,13 +10,13 @@ import (
 	"time"
 )
 
-// ListenAndServe starts an HTTP server and blocks until a SIGINT or SIGTERM
-// signal is received, at which point it initiates a graceful shutdown with a
-// 30-second timeout. Returns http.ErrServerClosed on clean shutdown.
+// ListenAndServe starts an HTTP server and gracefully shuts down on SIGINT/SIGTERM, returning nil on clean exit.
 func ListenAndServe(addr string, handler http.Handler) error {
 	server := &http.Server{
-		Addr:    addr,
-		Handler: handler,
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
@@ -27,10 +27,10 @@ func ListenAndServe(addr string, handler http.Handler) error {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 
 	select {
 	case err := <-errCh:
-		// Server failed to start or crashed
 		return err
 	case sig := <-sigCh:
 		slog.Info("Shutdown signal received", "signal", sig)
@@ -46,5 +46,5 @@ func ListenAndServe(addr string, handler http.Handler) error {
 	}
 
 	slog.Info("Server stopped")
-	return http.ErrServerClosed
+	return nil
 }

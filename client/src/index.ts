@@ -1,19 +1,14 @@
-export { createCallbackSet } from "./callbackSet";
-export { type Result, Ok, Err, ok, err } from "./result";
-export {
-  Store,
-  type DecodedRpc,
-} from "./store";
+export { type Result } from "./result";
+export { Store, type DecodedRpc } from "./store";
 export { StoreRegistry } from "./registry";
 export {
   Router,
   type Route,
-  type RouteTree,
+  type WindowAPI,
+  type RouterOptions,
+  type NavigateOptions,
 } from "./router";
 export {
-  type MethodNames,
-  type RequestType,
-  type ResponseType,
   type RpcRequestFromService,
   type RpcResultFromService,
 } from "./rpcTypes";
@@ -23,15 +18,9 @@ export {
   type RpcTransportConfig,
   type RpcTransport,
 } from "./rpcTransport";
-export {
-  RpcError,
-  RpcErrorCode,
-  type RpcErrorCodeType,
-} from "./rpcError";
+export { RpcError, RpcErrorCode, type RpcErrorCodeType } from "./rpcError";
 export {
   decodeAllPreloaded,
-  type PreloadedData,
   type RpcDeclaration,
   type DecoderMap,
 } from "./preload";
-export { gappPreloadPlugin } from "./vitePlugin";

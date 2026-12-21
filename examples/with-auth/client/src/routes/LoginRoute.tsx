@@ -11,10 +11,13 @@ export function LoginRoute() {
     e.preventDefault();
     setError("");
     try {
-      if (isSignup) {
-        await authRpc.Signup({ username, password });
+      const res = isSignup
+        ? await authRpc.Signup({ username, password })
+        : await authRpc.Login({ username, password });
+      if (res.success) {
+        await authRpc.Status({});
       } else {
-        await authRpc.Login({ username, password });
+        setError("Authentication failed");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed");

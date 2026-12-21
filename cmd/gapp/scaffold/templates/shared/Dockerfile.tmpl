@@ -10,12 +10,11 @@ RUN npm run build
 FROM golang:1.24-alpine AS server-builder
 WORKDIR /app/server
 # NOTE: If server/go.mod uses a local "replace" directive for the gapp module,
-# you must update it to use a published version or vendor the dependency
-# before building with Docker.
+# update it to a published version or vendor it before building with Docker.
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-COPY --from=client-builder /app/client/dist ./public
+COPY --from=client-builder /app/server/public ./public
 RUN CGO_ENABLED=0 go build -o /app/server-bin .
 
 # Stage 3: Runtime

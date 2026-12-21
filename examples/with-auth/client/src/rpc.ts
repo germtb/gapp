@@ -9,7 +9,7 @@ const transport = createRpcTransport({ url: "/rpc" });
 const baseClient = new AppServiceClientImpl(transport);
 export const rpc = createRpcProxy(baseClient, { registry });
 
-// Auth RPCs → /rpc/auth (siauth's own dispatcher)
-const authTransport = createRpcTransport({ url: "/rpc/auth" });
+// Auth RPCs → /rpc/auth (siauth's own dispatcher uses X-Rpc-Method header)
+const authTransport = createRpcTransport({ url: "/rpc/auth", methodInPath: false });
 const baseAuthClient = new AuthClientImpl(authTransport);
 export const authRpc = createRpcProxy(baseAuthClient, { registry });
