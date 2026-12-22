@@ -15,10 +15,10 @@ gapp run examples/with-auth
 ## What this demonstrates
 
 **Server (`server/main.go`):**
-- `gapp.AuthMiddleware(fn)` — wraps any validation function as middleware (runs on both `/rpc` and preloads)
-- `gapp.RequireAuth(handler)` — protects individual typed handlers (returns 401 if unauthenticated)
+- `siauth.NewSQLStore(db, dialect)` — pure-Go SQLite locally, swaps to Postgres when `DATABASE_URL` is set (`CGO_ENABLED=0` compatible)
+- `gapp.AuthMiddleware(fn)` — wraps any validation function as middleware (runs on both `/rpc/*` and preloads)
 - `gapp.AuthToken[*siauth.Token](ctx)` — retrieves the typed token from `ctx`
-- Mounting a separate RPC endpoint at `/rpc/auth`
+- Mounting `siauth` at `/rpc/auth/` (`POST /rpc/auth/<Method>`)
 
 **Client (`client/src/`):**
 - Second `createRpcTransport` for auth RPCs (`/rpc/auth`)

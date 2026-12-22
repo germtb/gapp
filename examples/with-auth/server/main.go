@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,8 @@ import (
 
 	gapp "github.com/germtb/gapp"
 	"github.com/germtb/siauth"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "modernc.org/sqlite"
 	pb "with-auth/server/generated"
 )
 
@@ -46,6 +49,21 @@ func (a *App) CreateItem(ctx context.Context, req *pb.CreateItemRequest) (*pb.Cr
 	return &pb.CreateItemResponse{Item: item}, nil
 }
 
+func openAuthStore(dataRoot string) (siauth.Store, error) {
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		db, err := sql.Open("pgx", dsn)
+		if err != nil {
+			return nil, err
+		}
+		return siauth.NewSQLStore(db, siauth.DialectPostgres)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dataRoot, "auth.db"))
+	if err != nil {
+		return nil, err
+	}
+	return siauth.NewSQLStore(db, siauth.DialectSQLite)
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -59,22 +77,25 @@ func main() {
 	}
 	_ = os.MkdirAll(dataRoot, 0755)
 
-	pepper := loadOrCreatePepper(dataRoot)
-	auth, err := siauth.InitWithRoot(pepper, "with-auth", dataRoot)
+	authStore, err := openAuthStore(dataRoot)
 	if err != nil {
-		slog.Error("Failed to initialize auth", "error", err)
+		slog.Error("Failed to initialize auth store", "error", err)
 		os.Exit(1)
 	}
+	defer authStore.Close()
+
+	pepper := loadOrCreatePepper(dataRoot)
+	auth := siauth.New(pepper, authStore)
 
 	authServer := &siauth.AuthRpcServer{
 		Auth:          auth,
-		SecureCookies: false, // dev mode
+		SecureCookies: false, // set true behind HTTPS in production
 	}
 
 	app := &App{}
 	dispatcher := gapp.NewDispatcher()
 
-	// Auth middleware runs on both /rpc and server-side preloads.
+	// Auth middleware runs on both /rpc/* and server-side preloads.
 	dispatcher.Use(gapp.AuthMiddleware(func(r *http.Request) any {
 		token, _ := siauth.ValidateAuthToken(r, auth)
 		return token
