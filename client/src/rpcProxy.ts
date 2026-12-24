@@ -38,7 +38,8 @@ export function createRpcProxy<T extends object>(
       : undefined);
 
   const wrapped = new Map<string, Function>();
-  const latestSeq = new Map<string, number>();
+  let nextSeq = 0;
+  const activeCalls = new Map<string, { latest: number; count: number }>();
 
   const shouldDropStale = (method: string, override?: boolean): boolean => {
     if (override !== undefined) return override;
@@ -55,8 +56,14 @@ export function createRpcProxy<T extends object>(
   ) => {
     const fullMethod = detectedService ? `${detectedService}/${prop}` : prop;
     const seqKey = callOpts?.staleKey ?? fullMethod;
-    const seq = (latestSeq.get(seqKey) ?? 0) + 1;
-    latestSeq.set(seqKey, seq);
+    const seq = ++nextSeq;
+    const tracker = activeCalls.get(seqKey);
+    if (tracker) {
+      tracker.latest = seq;
+      tracker.count += 1;
+    } else {
+      activeCalls.set(seqKey, { latest: seq, count: 1 });
+    }
     const dropStale = shouldDropStale(prop, callOpts?.suppressStale);
 
     registry.dispatchSendRpc({
@@ -76,7 +83,7 @@ export function createRpcProxy<T extends object>(
       if (callOpts?.signal?.aborted) {
         return response;
       }
-      if (dropStale && latestSeq.get(seqKey) !== seq) {
+      if (dropStale && activeCalls.get(seqKey)?.latest !== seq) {
         return response;
       }
 
@@ -95,7 +102,7 @@ export function createRpcProxy<T extends object>(
       }
       const error =
         rawError instanceof Error ? rawError : new Error(String(rawError));
-      if (!dropStale || latestSeq.get(seqKey) === seq) {
+      if (!dropStale || activeCalls.get(seqKey)?.latest === seq) {
         registry.dispatchRpc({
           service: detectedService,
           method: prop,
@@ -106,6 +113,14 @@ export function createRpcProxy<T extends object>(
       }
       onError?.(error, { service: detectedService, method: prop, fullMethod });
       throw error;
+    } finally {
+      const current = activeCalls.get(seqKey);
+      if (current) {
+        current.count -= 1;
+        if (current.count === 0) {
+          activeCalls.delete(seqKey);
+        }
+      }
     }
   };
 

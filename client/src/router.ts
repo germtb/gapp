@@ -1,6 +1,7 @@
 import { createCallbackSet } from "./callbackSet";
 import type { RpcDeclaration } from "./preload";
 import type { StoreRegistry } from "./registry";
+import { canonicalRpcKey, matchesRpcMethod } from "./rpcKey";
 import { GAPP_CALL_INTERNAL, GAPP_REGISTRY } from "./rpcProxy";
 
 type ExtractSegmentParams<S extends string> = S extends `:${infer Param}?`
@@ -315,12 +316,6 @@ function substituteRpcParams(
   return out;
 }
 
-function stableRpcKey(method: string, req: Record<string, string>): string {
-  const keys = Object.keys(req).sort();
-  if (keys.length === 0) return method;
-  return `${method}?${keys.map((k) => `${k}=${req[k]}`).join("&")}`;
-}
-
 function isWindowAPI(opt: RouterOptions | WindowAPI): opt is WindowAPI {
   return typeof (opt as WindowAPI).getPathname === "function";
 }
@@ -343,18 +338,6 @@ type InFlightRpc = {
   promise: Promise<unknown>;
   invalidated: boolean;
 };
-
-function matchesRpcKey(key: string, method: string): boolean {
-  const base = key.split("?")[0]!;
-  if (base === method) return true;
-  const targetShort = method.includes("/")
-    ? method.slice(method.lastIndexOf("/") + 1)
-    : method;
-  const baseShort = base.includes("/")
-    ? base.slice(base.lastIndexOf("/") + 1)
-    : base;
-  return base === targetShort || (!method.includes("/") && baseShort === method);
-}
 
 export class Router<Metadata> {
   private windowAPI: WindowAPI;
@@ -468,7 +451,7 @@ export class Router<Metadata> {
     for (const decl of rpcs) {
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
       if (req !== null) {
-        keys.add(stableRpcKey(decl.method, req));
+        keys.add(canonicalRpcKey(decl.method, req));
       }
     }
     return keys;
@@ -638,7 +621,7 @@ export class Router<Metadata> {
       if (!resolved) continue;
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
       if (req === null) continue;
-      const key = stableRpcKey(decl.method, req);
+      const key = canonicalRpcKey(decl.method, req);
 
       if (sameRoute && !forceRevalidate) {
         // Reuse surviving in-flight request for unchanged dependency!
@@ -906,12 +889,12 @@ export class Router<Metadata> {
 
     this.registry?.clearHydrated(method);
     for (const k of Array.from(this.completedRpcKeys)) {
-      if (matchesRpcKey(k, method)) {
+      if (matchesRpcMethod(k, method)) {
         this.completedRpcKeys.delete(k);
       }
     }
     for (const [k, entry] of Array.from(this.inFlightRpcs.entries())) {
-      if (matchesRpcKey(k, method)) {
+      if (matchesRpcMethod(k, method)) {
         entry.invalidated = true;
         entry.abort.abort();
         this.inFlightRpcs.delete(k);

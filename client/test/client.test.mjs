@@ -836,6 +836,116 @@ test("Regression P0/P1: hydrated Back re-fetches, targeted invalidate clears hyd
   }
 });
 
+test("canonical RPC keys prevent parameter delimiter collisions in Router and StoreRegistry", async () => {
+  const registry = new StoreRegistry();
+  const calls = [];
+  const rpc = createRpcProxy(
+    {
+      service: "cards.Decks",
+      Search(req) {
+        calls.push(req);
+        return Promise.resolve(req);
+      },
+    },
+    { registry },
+  );
+
+  // Hydration key must distinguish delimiter-bearing values from separate params
+  registry.hydrate([
+    {
+      method: "cards.Decks/Search",
+      request: { q: "brass&school=frost", school: "" },
+      response: { items: ["literal"] },
+    },
+  ]);
+  assert.equal(
+    registry.wasHydrated("cards.Decks/Search", { q: "brass&school=frost" }),
+    true,
+  );
+  assert.equal(
+    registry.wasHydrated("cards.Decks/Search", { q: "brass", school: "frost" }),
+    false,
+  );
+
+  const router = new Router(
+    [
+      {
+        path: "/",
+        factory: () => ({
+          rpcs: [
+            {
+              method: "cards.Decks/Search",
+              params: { q: "?q", school: "?school?" },
+            },
+          ],
+        }),
+      },
+    ],
+    { rpc, waitForRpcs: true },
+  );
+
+  // First navigation matches hydrated literal value -> satisfied without network call
+  await router.updateSearchParams({ q: "brass&school=frost" });
+  assert.equal(calls.length, 0);
+
+  // Second navigation has distinct params -> MUST execute RPC, not collide
+  await router.updateSearchParams({ q: "brass", school: "frost" });
+  assert.deepEqual(calls, [{ q: "brass", school: "frost" }]);
+
+  // Navigating back to literal value after prior key was invalidated/replaced also executes cleanly
+  await router.updateSearchParams({ q: "brass&school=frost", school: null });
+  assert.deepEqual(calls, [
+    { q: "brass", school: "frost" },
+    { q: "brass&school=frost" },
+  ]);
+
+  router.cleanup();
+});
+
+test("createRpcProxy stale tracking suppresses obsolete responses across settle cycles", async () => {
+  const registry = new StoreRegistry();
+  const seen = [];
+  class LogStore extends Store {
+    reduceRpc(_state, event) {
+      if (event.result.ok) seen.push(event.result.value);
+      return event.result.ok ? event.result.value : null;
+    }
+  }
+  registry.register(new LogStore(null));
+
+  const resolvers = [];
+  const rpc = createRpcProxy(
+    {
+      service: "cards.Decks",
+      Search() {
+        return new Promise((resolve) => resolvers.push(resolve));
+      },
+    },
+    { registry, latestOnly: true },
+  );
+
+  // Call 1 (obsolete), Call 2 (newer) resolves first, Call 3 starts before Call 1 settles
+  const p1 = rpc.Search({ q: "a" });
+  const p2 = rpc.Search({ q: "b" });
+  resolvers[1]("second");
+  await p2;
+
+  const p3 = rpc.Search({ q: "c" });
+  resolvers[2]("third");
+  await p3;
+
+  // Now Call 1 finally settles after both Call 2 & Call 3 — must STILL be dropped
+  resolvers[0]("first-stale");
+  await p1;
+
+  // After all in-flight calls settled and tracking entry was released, Call 4 delivers normally
+  const p4 = rpc.Search({ q: "d" });
+  resolvers[3]("fourth");
+  await p4;
+
+  assert.deepEqual(seen, ["second", "third", "fourth"]);
+});
+
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([
