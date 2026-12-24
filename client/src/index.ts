@@ -27,6 +27,12 @@ export {
 } from "./rpcTransport";
 export { RpcError, RpcErrorCode, type RpcErrorCodeType } from "./rpcError";
 export {
+  createRpcWebSocket,
+  type RpcWebSocket,
+  type RpcWebSocketConfig,
+  type WsState,
+} from "./ws";
+export {
   decodeAllPreloaded,
   type DecodePreloadOptions,
   type RpcDeclaration,

@@ -36,39 +36,14 @@ export type RpcTransportConfig = {
   onError?: (error: RpcError, info: { service: string; method: string }) => void;
 };
 
-// Minimal unary Rpc interface expected by ts-proto generated clients (accepts RpcCallOptions or legacy AbortSignal).
+// Minimal unary Rpc interface expected by ts-proto generated clients.
 export interface RpcTransport {
   request(
     service: string,
     method: string,
     data: Uint8Array,
-    options?: RpcCallOptions | AbortSignal,
+    options?: RpcCallOptions,
   ): Promise<Uint8Array>;
-}
-
-let scopedTransportSignal: AbortSignal | undefined;
-
-/** @internal Binds an AbortSignal synchronously as fallback for legacy 1-arg ts-proto clients. */
-export function withTransportSignal<T>(
-  signal: AbortSignal | undefined,
-  fn: () => T,
-): T {
-  const prev = scopedTransportSignal;
-  scopedTransportSignal = signal;
-  try {
-    return fn();
-  } finally {
-    scopedTransportSignal = prev;
-  }
-}
-
-function isAbortSignal(value: unknown): value is AbortSignal {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as AbortSignal).aborted === "boolean" &&
-    typeof (value as AbortSignal).addEventListener === "function"
-  );
 }
 
 function abortReason(signal: AbortSignal): unknown {
@@ -134,101 +109,96 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
       globalThis.fetch(input, init));
 
   return {
-    request(service, method, data, optionsOrSignal) {
-      const callOpts: RpcCallOptions = isAbortSignal(optionsOrSignal)
-        ? { signal: optionsOrSignal }
-        : (optionsOrSignal ?? {});
-      // Capture legacy scoped signal synchronously before any `await` yields the event loop
-      const callerSignal = callOpts.signal ?? scopedTransportSignal;
+    async request(service, method, data, options) {
+      const callOpts = options ?? {};
+      const callerSignal = callOpts.signal;
       const skipAuth = callOpts.skipAuth === true;
       const effectiveTimeoutMs = callOpts.timeoutMs ?? defaultTimeoutMs;
       const effectiveCredentials = callOpts.credentials ?? defaultCredentials;
 
-      return (async () => {
+      if (callerSignal?.aborted) {
+        throw abortReason(callerSignal);
+      }
+
+      const base = getUrl().replace(/\/+$/, "");
+      let endpoint = base;
+      if (methodInPath) {
+        if (service && !method.includes("/")) {
+          endpoint = `${base}/${service}/${method}`;
+        } else {
+          endpoint = `${base}/${method}`;
+        }
+      }
+
+      const headers: Record<string, string> = {};
+      const extra =
+        typeof config.headers === "function"
+          ? await config.headers({ skipAuth })
+          : config.headers;
+      if (callerSignal?.aborted) {
+        throw abortReason(callerSignal);
+      }
+      if (extra) {
+        for (const [k, v] of Object.entries(extra)) {
+          if (skipAuth && k.toLowerCase() === "authorization") continue;
+          setHeader(headers, k, v);
+        }
+      }
+
+      if (!skipAuth && config.authToken) {
+        const token = await config.authToken();
         if (callerSignal?.aborted) {
           throw abortReason(callerSignal);
         }
+        if (token) {
+          setHeader(headers, "Authorization", `Bearer ${token}`);
+        }
+      }
 
-        const base = getUrl().replace(/\/+$/, "");
-        let endpoint = base;
-        if (methodInPath) {
-          if (service && !method.includes("/")) {
-            endpoint = `${base}/${service}/${method}`;
-          } else {
-            endpoint = `${base}/${method}`;
-          }
+      if (callOpts.headers) {
+        for (const [k, v] of Object.entries(callOpts.headers)) {
+          setHeader(headers, k, v);
         }
+      }
 
-        const headers: Record<string, string> = {};
-        const extra =
-          typeof config.headers === "function"
-            ? await config.headers({ skipAuth })
-            : config.headers;
-        if (callerSignal?.aborted) {
-          throw abortReason(callerSignal);
-        }
-        if (extra) {
-          for (const [k, v] of Object.entries(extra)) {
-            if (skipAuth && k.toLowerCase() === "authorization") continue;
-            setHeader(headers, k, v);
-          }
-        }
+      setHeader(headers, "Content-Type", "application/x-protobuf");
+      if (!methodInPath) {
+        setHeader(headers, "X-Rpc-Method", method);
+      }
+      if (service) {
+        setHeader(headers, "X-Rpc-Service", service);
+      }
 
-        if (!skipAuth && config.authToken) {
-          const token = await config.authToken();
-          if (callerSignal?.aborted) {
-            throw abortReason(callerSignal);
-          }
-          if (token) {
-            setHeader(headers, "Authorization", `Bearer ${token}`);
-          }
-        }
+      const { signal: combinedSignal, cleanup } = combineSignals(
+        callerSignal,
+        effectiveTimeoutMs,
+      );
+      let res: Response;
+      try {
+        res = await fetchImpl(endpoint, {
+          method: "POST",
+          headers,
+          credentials: effectiveCredentials,
+          body: data as unknown as BodyInit,
+          ...(combinedSignal ? { signal: combinedSignal } : {}),
+        });
+      } finally {
+        cleanup?.();
+      }
 
-        if (callOpts.headers) {
-          for (const [k, v] of Object.entries(callOpts.headers)) {
-            setHeader(headers, k, v);
-          }
+      if (!res.ok) {
+        const rpcErr = await parseRpcError(res);
+        if (
+          !skipAuth &&
+          (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
+        ) {
+          await config.onUnauthorized?.(rpcErr);
         }
+        config.onError?.(rpcErr, { service, method });
+        throw rpcErr;
+      }
 
-        setHeader(headers, "Content-Type", "application/x-protobuf");
-        if (!methodInPath) {
-          setHeader(headers, "X-Rpc-Method", method);
-        }
-        if (service) {
-          setHeader(headers, "X-Rpc-Service", service);
-        }
-
-        const { signal: combinedSignal, cleanup } = combineSignals(
-          callerSignal,
-          effectiveTimeoutMs,
-        );
-        let res: Response;
-        try {
-          res = await fetchImpl(endpoint, {
-            method: "POST",
-            headers,
-            credentials: effectiveCredentials,
-            body: data as unknown as BodyInit,
-            ...(combinedSignal ? { signal: combinedSignal } : {}),
-          });
-        } finally {
-          cleanup?.();
-        }
-
-        if (!res.ok) {
-          const rpcErr = await parseRpcError(res);
-          if (
-            !skipAuth &&
-            (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
-          ) {
-            await config.onUnauthorized?.(rpcErr);
-          }
-          config.onError?.(rpcErr, { service, method });
-          throw rpcErr;
-        }
-
-        return new Uint8Array(await res.arrayBuffer());
-      })();
+      return new Uint8Array(await res.arrayBuffer());
     },
   };
 }

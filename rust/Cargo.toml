@@ -7,7 +7,7 @@ description = "Rust server runtime for the gapp full-stack protobuf RPC framewor
 license = "MIT"
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "ws"] }
 bytes = "1"
 futures-util = "0.3"
 getrandom = "0.3"

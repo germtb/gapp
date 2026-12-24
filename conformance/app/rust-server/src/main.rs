@@ -353,7 +353,63 @@ async fn main() {
         }),
     );
 
+    let ws_auth_state = Arc::clone(&state);
+    let ws_handler_state = Arc::clone(&state);
+    let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
+        let st = Arc::clone(&ws_auth_state);
+        async move {
+            let Some(tok) = gapp::ws_bearer_token(&headers) else {
+                return Ok(None);
+            };
+            let uid = st.0.lock().unwrap().tokens.get(&tok).cloned();
+            Ok(uid)
+        }
+    });
+
     let app = GappApp::new(d.into_shared())
+        .ws(
+            "/ws/match",
+            ws_cfg,
+            move |mut conn: gapp::WsConn<pb::MatchClientEvent, pb::MatchServerEvent>| {
+                let st = Arc::clone(&ws_handler_state);
+                async move {
+                    let uid = conn.extensions().get::<String>().cloned().unwrap_or_default();
+                    while let Some(Ok(msg)) = conn.recv().await {
+                        match msg.payload {
+                            Some(pb::match_client_event::Payload::PingTs(ts)) => {
+                                let _ = conn
+                                    .send(&pb::MatchServerEvent {
+                                        payload: Some(pb::match_server_event::Payload::PongTs(ts)),
+                                    })
+                                    .await;
+                            }
+                            Some(pb::match_client_event::Payload::PlayCardId(_)) => {
+                                let prof = {
+                                    let mut inner = st.0.lock().unwrap();
+                                    inner.users.get_mut(&uid).map(|u| {
+                                        u.scrap += 50;
+                                        Inner::profile(u)
+                                    })
+                                };
+                                if let Some(profile) = prof {
+                                    let _ = conn
+                                        .send(&pb::MatchServerEvent {
+                                            payload: Some(pb::match_server_event::Payload::Reward(
+                                                pb::MatchReward {
+                                                    won: true,
+                                                    profile: Some(profile),
+                                                },
+                                            )),
+                                        })
+                                        .await;
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                }
+            },
+        )
         .merge(debug_routes)
         .into_router();
 

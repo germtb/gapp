@@ -6,6 +6,7 @@ import {
   StoreRegistry,
   createRpcProxy,
   createRpcTransport,
+  createRpcWebSocket,
   decodeAllPreloaded,
 } from "../dist/index.js";
 
@@ -568,14 +569,14 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
       },
     });
 
-    // Exact ts-proto ClientImpl shape: 1-arg method calling this.rpc.request(service, method, data)
+    // Exact ts-proto ClientImpl shape with metadata?: RpcCallOptions
     class FakeTsProtoClient {
       constructor(rpc) {
         this.rpc = rpc;
         this.service = "cards.League";
       }
-      GetActive(_req) {
-        return this.rpc.request(this.service, "GetActive", new Uint8Array());
+      GetActive(_req, metadata) {
+        return this.rpc.request(this.service, "GetActive", new Uint8Array(), metadata);
       }
     }
 
@@ -1095,6 +1096,85 @@ test("per-call RpcCallOptions: timeoutMs, signal, skipAuth, headers, async isola
   assert.equal(callA.headers["X-Shared"], undefined);
   assert.equal(callB.headers["Authorization"], "Bearer provider-token");
   assert.equal(callB.headers["X-Shared"], "from-transport");
+});
+
+test("createRpcWebSocket authenticates via subprotocol, encodes binary frames, and reconnects cleanly", async () => {
+  const instances = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.binaryType = "blob";
+      this.readyState = 0;
+      this.sent = [];
+      this.listeners = new Map();
+      instances.push(this);
+    }
+    addEventListener(type, fn) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(fn);
+      this.listeners.set(type, list);
+    }
+    emit(type, ev = {}) {
+      for (const fn of this.listeners.get(type) ?? []) fn(ev);
+    }
+    open() {
+      this.readyState = FakeWebSocket.OPEN;
+      this.emit("open");
+    }
+    send(data) {
+      this.sent.push(data);
+    }
+    close() {
+      this.readyState = 3;
+      this.emit("close");
+    }
+  }
+
+  const states = [];
+  const messages = [];
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  const ws = createRpcWebSocket({
+    url: "wss://example.com/v1/ws",
+    encode: (msg) => enc.encode(msg),
+    decode: (bytes) => dec.decode(bytes),
+    authToken: async () => "jwt.abc_123",
+    initialReconnectDelayMs: 15,
+    maxReconnectDelayMs: 40,
+    WebSocket: FakeWebSocket,
+    onStateChange: (s) => states.push(s),
+    onMessage: (m) => messages.push(m),
+  });
+
+  ws.connect();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(instances.length, 1);
+  assert.equal(instances[0].url, "wss://example.com/v1/ws");
+  assert.deepEqual(instances[0].protocols, ["gapp", "gapp.auth.jwt.abc_123"]);
+  assert.equal(instances[0].binaryType, "arraybuffer");
+
+  instances[0].open();
+  ws.send("hello-proto");
+  assert.equal(dec.decode(instances[0].sent[0]), "hello-proto");
+
+  instances[0].emit("message", { data: enc.encode("server-push").buffer });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(messages, ["server-push"]);
+
+  // Unexpected close triggers reconnect
+  instances[0].close();
+  assert.equal(ws.state(), "reconnecting");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(instances.length, 2);
+
+  // Intentional close stops reconnecting cleanly
+  ws.close();
+  assert.equal(ws.state(), "closed");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(instances.length, 2);
 });
 
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {

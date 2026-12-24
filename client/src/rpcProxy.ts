@@ -1,5 +1,5 @@
 import type { StoreRegistry } from "./registry";
-import { withTransportSignal, type RpcCallOptions } from "./rpcTransport";
+import type { RpcCallOptions } from "./rpcTransport";
 
 export type RpcProxyOptions = {
   registry: StoreRegistry;
@@ -99,13 +99,9 @@ export function createRpcProxy<T extends object>(
     });
 
     try {
-      const invokeOriginal = () =>
-        mergedCallOptions !== undefined
-          ? original.call(target, request, mergedCallOptions)
-          : original.call(target, request);
-      const response = await (effectiveSignal
-        ? withTransportSignal(effectiveSignal, invokeOriginal)
-        : invokeOriginal());
+      const response = await (mergedCallOptions !== undefined
+        ? original.call(target, request, mergedCallOptions)
+        : original.call(target, request));
 
       if (effectiveSignal?.aborted) {
         return response;

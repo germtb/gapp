@@ -59,7 +59,7 @@ jobs:
         run: go test -tags parity -v -run TestGoRust .
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 

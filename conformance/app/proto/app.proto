@@ -97,6 +97,25 @@ message SlowRequest {
   uint32 delay_ms = 1;
 }
 
+message MatchClientEvent {
+  oneof payload {
+    uint64 ping_ts = 1;
+    string play_card_id = 2;
+  }
+}
+
+message MatchReward {
+  bool won = 1;
+  Profile profile = 2;
+}
+
+message MatchServerEvent {
+  oneof payload {
+    uint64 pong_ts = 1;
+    MatchReward reward = 2;
+  }
+}
+
 service Account {
   rpc Bootstrap(Device) returns (Session);
   rpc Register(Credentials) returns (Session);

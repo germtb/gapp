@@ -21,8 +21,7 @@ type TSCodegenConfig struct {
 }
 
 type SwiftCodegenConfig struct {
-	Options      []string `json:"options,omitempty"`      // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
-	Identifiable bool     `json:"identifiable,omitempty"` // emit `extension <Msg>: Identifiable {}` for messages with scalar `id`
+	Options []string `json:"options,omitempty"` // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
 }
 
 type RustCodegenConfig struct {

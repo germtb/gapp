@@ -2,6 +2,7 @@ pub mod auth;
 pub mod error;
 pub mod preload;
 pub mod rpc;
+pub mod ws;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use axum::extract::Request;
 use axum::response::Response;
 use axum::routing::{any, get};
 use http::{HeaderValue, Method, header};
+use prost::Message;
 use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
@@ -31,6 +33,10 @@ pub use preload::{
 pub use rpc::{
     CorsConfig, Dispatcher, Middleware, Observer, RawHandler, RpcContext, RpcEvent, RpcSource,
     UNKNOWN_RPC_METHOD,
+};
+pub use ws::{
+    DEFAULT_WS_MAX_MESSAGE_BYTES, DEFAULT_WS_PING_INTERVAL, WS_AUTH_PREFIX, WS_SUBPROTOCOL,
+    WsConfig, WsConn, WsError, WsReceiver, WsSender, ws_bearer_token, ws_route,
 };
 
 /// Cache-Control policy for mounted static asset directories.
@@ -117,9 +123,27 @@ impl GappApp {
         self
     }
 
-    /// Merges an existing Axum `Router` (WebSocket upgrades, custom HTTP endpoints, operational routes).
+    /// Merges an existing Axum `Router` (custom HTTP endpoints, operational routes).
     pub fn merge(mut self, router: Router) -> Self {
         self.extra_routers.push(router);
+        self
+    }
+
+    /// Mounts a typed binary-protobuf WebSocket endpoint at `path` (e.g. `"/v1/ws"`).
+    pub fn ws<In, Out, F, Fut>(
+        mut self,
+        path: impl Into<String>,
+        config: WsConfig,
+        handler: F,
+    ) -> Self
+    where
+        In: Message + Default + 'static,
+        Out: Message + 'static,
+        F: Fn(WsConn<In, Out>) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.extra_routers
+            .push(Router::new().route(&path.into(), ws_route(config, handler)));
         self
     }
 

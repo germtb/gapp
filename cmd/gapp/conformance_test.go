@@ -547,7 +547,7 @@ service Decks {
 		t.Fatalf("Rust extern_path not applied:\n%s", rustSvc)
 	}
 
-	swiftSvc := codegen.GenerateSwiftService(req, []string{"decks.proto"}, codegen.SwiftOptions{Identifiable: true})
+	swiftSvc := codegen.GenerateSwiftService(req, []string{"decks.proto"})
 	if strings.Contains(swiftSvc, "Cards_Deck") {
 		t.Fatalf("Swift codegen ignored option swift_prefix = \"\":\n%s", swiftSvc)
 	}

@@ -279,9 +279,7 @@ func RunCodegen(args []string) error {
 					printErr("Swift codegen", err.Error())
 					return fmt.Errorf("writing Swift output: %w", err)
 				}
-				svcSwift := codegen.GenerateSwiftService(req, protoFiles, codegen.SwiftOptions{
-					Identifiable: layout.Codegen.Swift.Identifiable,
-				})
+				svcSwift := codegen.GenerateSwiftService(req, protoFiles)
 				if _, err := codegen.WriteFileIfChanged(filepath.Join(swiftOut, "GappService.swift"), []byte(svcSwift)); err != nil {
 					printErr("Swift service codegen", err.Error())
 					return err

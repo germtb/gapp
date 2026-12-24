@@ -357,6 +357,53 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/rpc", d)
 	mux.Handle("/rpc/", d)
+	mux.Handle("/ws/match", gapp.HandleWs[generated.MatchClientEvent, *generated.MatchServerEvent](
+		gapp.WsConfig{
+			Auth: func(r *http.Request) (context.Context, error) {
+				tok := gapp.WsBearerToken(r)
+				if tok == "" {
+					return nil, gapp.ErrUnauthenticated("missing websocket token")
+				}
+				state.mu.Lock()
+				uid := state.tokens[tok]
+				state.mu.Unlock()
+				if uid == "" {
+					return nil, gapp.ErrUnauthenticated("invalid websocket token")
+				}
+				return context.WithValue(r.Context(), authUserKey{}, [2]string{uid, tok}), nil
+			},
+		},
+		func(ctx context.Context, conn *gapp.WsConn[generated.MatchClientEvent, *generated.MatchServerEvent, *generated.MatchClientEvent]) {
+			for {
+				msg, err := conn.Recv(ctx)
+				if err != nil {
+					return
+				}
+				switch p := msg.Payload.(type) {
+				case *generated.MatchClientEvent_PingTs:
+					_ = conn.Send(ctx, &generated.MatchServerEvent{
+						Payload: &generated.MatchServerEvent_PongTs{PongTs: p.PingTs},
+					})
+				case *generated.MatchClientEvent_PlayCardId:
+					state.mu.Lock()
+					u, _, uErr := state.requireUserLocked(ctx)
+					var prof *generated.Profile
+					if uErr == nil {
+						u.scrap += 50
+						prof = state.profileLocked(u)
+					}
+					state.mu.Unlock()
+					if prof != nil {
+						_ = conn.Send(ctx, &generated.MatchServerEvent{
+							Payload: &generated.MatchServerEvent_Reward{
+								Reward: &generated.MatchReward{Won: true, Profile: prof},
+							},
+						})
+					}
+				}
+			}
+		},
+	))
 	mux.HandleFunc("/debug/observed", func(w http.ResponseWriter, _ *http.Request) {
 		state.mu.Lock()
 		out := append([]string(nil), state.observed...)

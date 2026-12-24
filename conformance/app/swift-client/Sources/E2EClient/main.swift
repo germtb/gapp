@@ -37,6 +37,26 @@ final class TokenBox: @unchecked Sendable {
     }
 }
 
+#if !canImport(FoundationNetworking)
+final class WsResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Cards_MatchServerEvent] = []
+    func append(_ msg: Cards_MatchServerEvent) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        items.append(msg)
+        return items.count
+    }
+    func count() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return items.count
+    }
+    func all() -> [Cards_MatchServerEvent] {
+        lock.lock(); defer { lock.unlock() }
+        return items
+    }
+}
+#endif
+
 @main
 struct E2EClient {
     static func main() async {
@@ -255,6 +275,50 @@ struct E2EClient {
                 invalidProtoCode = err.code.rawValue
             }
             expect(invalidProtoStatus == 400 && invalidProtoCode == "VALIDATION_ERROR", "invalid protobuf error mismatch")
+
+            // Verify generated SwiftUI Identifiable conformance compiles & works directly
+            func requireIdentifiable<T: Identifiable>(_ item: T) -> T.ID { item.id }
+            expect(requireIdentifiable(saved1.deck) == "d-1", "Identifiable id mismatch")
+
+            // D. Typed binary-protobuf WebSocket (Authorization header auth, zero URL token, embedded Cards_Profile!)
+            #if !canImport(FoundationNetworking)
+            let wsURLString = baseURL.absoluteString.replacingOccurrences(of: "http://", with: "ws://") + "/ws/match"
+            let ws = GappWebSocket<Cards_MatchServerEvent, Cards_MatchClientEvent>(
+                url: URL(string: wsURLString)!,
+                tokenProvider: { box.getToken() },
+                reconnect: false
+            )
+            let wsBox = WsResultBox()
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                ws.connect(
+                    onMessage: { msg in
+                        let count = wsBox.append(msg)
+                        if count == 2 {
+                            ws.close()
+                            cont.resume()
+                        }
+                    },
+                    onStateChange: { st in
+                        if st == .open {
+                            Task {
+                                try? await ws.send(.with { $0.pingTs = 12345 })
+                                try? await ws.send(.with { $0.playCardID = "brass_bolt" })
+                            }
+                        }
+                    },
+                    onError: { err in
+                        if wsBox.count() < 2 {
+                            ws.close()
+                            cont.resume(throwing: err)
+                        }
+                    }
+                )
+            }
+            let wsEvents = wsBox.all()
+            expect(wsEvents.count == 2, "expected 2 WS events")
+            expect(wsEvents[0].pongTs == 12345, "WS pong mismatch")
+            expect(wsEvents[1].reward.won && wsEvents[1].reward.profile.scrap == 650, "WS reward profile mismatch")
+            #endif
 
             // Emit identical canonical JSON summary (UTF-16 code unit count matches JS string .length)
             let summary: [String: Any] = [

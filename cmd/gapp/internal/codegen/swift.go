@@ -10,19 +10,9 @@ import (
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
-// SwiftOptions configures optional Swift service codegen conveniences.
-type SwiftOptions struct {
-	// Identifiable emits `extension <Msg>: Identifiable {}` for top-level messages with a scalar/string `id` field.
-	Identifiable bool
-}
-
-// GenerateSwiftService generates GappService.swift with typed Sendable async client structs for all unary services.
-func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []string, opts ...SwiftOptions) string {
-	var opt SwiftOptions
-	if len(opts) > 0 {
-		opt = opts[0]
-	}
-
+// GenerateSwiftService generates GappService.swift with typed Sendable async client structs
+// and SwiftUI Identifiable conformances for top-level messages with a scalar/string `id` field.
+func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []string) string {
 	targetSet := make(map[string]struct{}, len(protoFiles))
 	for _, f := range protoFiles {
 		targetSet[f] = struct{}{}
@@ -49,15 +39,13 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		if _, ok := targetSet[fd.GetName()]; !ok {
 			continue
 		}
-		if opt.Identifiable {
-			prefix := swiftFilePrefix(fd)
-			for _, m := range fd.MessageType {
-				if hasSwiftIdentifiableID(fd, m) {
-					name := prefix + m.GetName()
-					if _, dup := seenIdentifiable[name]; !dup {
-						seenIdentifiable[name] = struct{}{}
-						identifiableTypes = append(identifiableTypes, name)
-					}
+		prefix := swiftFilePrefix(fd)
+		for _, m := range fd.MessageType {
+			if hasSwiftIdentifiableID(fd, m) {
+				name := prefix + m.GetName()
+				if _, dup := seenIdentifiable[name]; !dup {
+					seenIdentifiable[name] = struct{}{}
+					identifiableTypes = append(identifiableTypes, name)
 				}
 			}
 		}

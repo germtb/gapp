@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   createRpcProxy,
   createRpcTransport,
+  createRpcWebSocket,
   RpcError,
   RpcErrorCode,
   Store,
@@ -13,6 +14,8 @@ import {
   CollectionClientImpl,
   DecksClientImpl,
   LeagueClientImpl,
+  MatchClientEvent,
+  MatchServerEvent,
   SealedClientImpl,
   type Account,
   type Deck,
@@ -245,6 +248,47 @@ const badProtoRes = await fetch(`${baseUrl}/rpc/cards.Decks/SaveDeck`, {
 assert.equal(badProtoRes.status, 400);
 const badProtoBody = (await badProtoRes.json()) as { code: string };
 assert.equal(badProtoBody.code, "VALIDATION_ERROR");
+
+// D. Typed binary-protobuf WebSocket (subprotocol auth, zero URL token, embedded Profile!)
+const wsUrl = baseUrl.replace(/^http/, "ws") + "/ws/match";
+// Unauthenticated upgrade MUST fail with 401 before switching protocols
+const unauthWsRes = await fetch(`${baseUrl}/ws/match`);
+assert.equal(unauthWsRes.status, 401);
+
+const wsMessages: MatchServerEvent[] = [];
+await new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("WebSocket E2E timed out")), 5000);
+  const ws = createRpcWebSocket<MatchServerEvent, MatchClientEvent>({
+    url: wsUrl,
+    encode: (m) => MatchClientEvent.encode(m).finish(),
+    decode: (b) => MatchServerEvent.decode(b),
+    authToken: () => token,
+    reconnect: false,
+    onStateChange: (st) => {
+      if (st === "open") {
+        ws.send({ pingTs: 12345 });
+        ws.send({ playCardId: "brass_bolt" });
+      }
+    },
+    onMessage: (msg) => {
+      wsMessages.push(msg);
+      if (wsMessages.length === 2) {
+        clearTimeout(timer);
+        ws.close();
+        resolve();
+      }
+    },
+    onError: (err) => {
+      clearTimeout(timer);
+      ws.close();
+      reject(err);
+    },
+  });
+  ws.connect();
+});
+assert.equal(wsMessages[0]?.pongTs, 12345);
+assert.equal(wsMessages[1]?.reward?.won, true);
+assert.equal(wsMessages[1]?.reward?.profile?.scrap, 650);
 
 // Canonical summary for cross-matrix equality assertion
 console.log(
