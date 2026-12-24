@@ -125,60 +125,66 @@ export type LinkProps = Omit<
   router?: Router<any>;
 };
 
-export function Link({
-  to,
-  replace,
-  state,
-  activeClassName,
-  exact,
-  router: explicitRouter,
-  className,
-  onClick,
-  target,
-  download,
-  ...rest
-}: LinkProps) {
-  const router = useRouter(explicitRouter);
-  const active = useIsActive(to, { exact }, router);
+export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
+  function Link(
+    {
+      to,
+      replace,
+      state,
+      activeClassName,
+      exact,
+      router: explicitRouter,
+      className,
+      onClick,
+      target,
+      download,
+      ...rest
+    },
+    ref,
+  ) {
+    const router = useRouter(explicitRouter);
+    const active = useIsActive(to, { exact }, router);
 
-  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-    onClick?.(e);
-    if (
-      e.defaultPrevented ||
-      e.button !== 0 ||
-      e.metaKey ||
-      e.ctrlKey ||
-      e.shiftKey ||
-      e.altKey ||
-      (target && target !== "_self") ||
-      download !== undefined
-    ) {
-      return;
-    }
-    e.preventDefault();
-    void router.navigate(to, { replace, state });
-  };
+    const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(e);
+      if (
+        e.defaultPrevented ||
+        e.button !== 0 ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey ||
+        (target && target !== "_self") ||
+        download !== undefined
+      ) {
+        return;
+      }
+      e.preventDefault();
+      void router.navigate(to, { replace, state });
+    };
 
-  const mergedClass =
-    active && activeClassName
-      ? className
-        ? `${className} ${activeClassName}`
-        : activeClassName
-      : className;
+    const mergedClass =
+      active && activeClassName
+        ? className
+          ? `${className} ${activeClassName}`
+          : activeClassName
+        : className;
 
-  return (
-    <a
-      {...rest}
-      href={to}
-      target={target}
-      download={download}
-      className={mergedClass}
-      aria-current={active ? "page" : undefined}
-      data-active={active ? "true" : undefined}
-      onClick={handleClick}
-    />
-  );
-}
+    return (
+      <a
+        {...rest}
+        ref={ref}
+        href={to}
+        target={target}
+        download={download}
+        className={mergedClass}
+        aria-current={active ? "page" : undefined}
+        data-active={active ? "true" : undefined}
+        onClick={handleClick}
+      />
+    );
+  },
+);
 
 export function Redirect({
   to,
