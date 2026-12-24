@@ -20,18 +20,22 @@ final class GappClientTests: XCTestCase {
         XCTAssertEqual(err.details["id"], "42")
     }
 
-    func testEndToEndDeadlineCoversSlowAndHungTokenProvider() async throws {
-        // 50ms timeout must fire BEFORE a 300ms async tokenProvider resolves
-        let slowClient = GappClient(
-            baseURL: URL(string: "http://127.0.0.1:1")!,
-            tokenProvider: {
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                return "tok"
+    func testEndToEndDeadlineCoversNonCooperativeCallbackProvider() async throws {
+        // Non-cooperative DispatchQueue continuation (400ms) must settle at ~50ms on BOTH timeout AND cancel
+        let callbackProvider: @Sendable () async -> String? = {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 0.40) {
+                    continuation.resume(returning: "late-token")
+                }
             }
+        }
+        let client = GappClient(
+            baseURL: URL(string: "http://127.0.0.1:1")!,
+            tokenProvider: callbackProvider
         )
         let start = Date()
         do {
-            let _: Google_Protobuf_StringValue = try await slowClient.call(
+            let _: Google_Protobuf_StringValue = try await client.call(
                 "Echo",
                 request: Google_Protobuf_StringValue(),
                 options: .init(timeout: 0.05)
@@ -39,14 +43,15 @@ final class GappClientTests: XCTestCase {
             XCTFail("expected timeout")
         } catch let urlErr as URLError {
             XCTAssertEqual(urlErr.code, .timedOut)
-            XCTAssertLessThan(Date().timeIntervalSince(start), 0.25)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 0.20)
         } catch {
             XCTFail("expected URLError(.timedOut), got \(error)")
         }
 
-        // Caller Task cancellation must settle immediately during slow tokenProvider
+        // Caller Task cancellation settles immediately against non-cooperative callback provider
+        let cancelStart = Date()
         let task = Task {
-            let _: Google_Protobuf_StringValue = try await slowClient.call(
+            let _: Google_Protobuf_StringValue = try await client.call(
                 "Echo",
                 request: Google_Protobuf_StringValue(),
                 options: .init(timeout: 5)
@@ -58,9 +63,9 @@ final class GappClientTests: XCTestCase {
             _ = try await task.value
             XCTFail("expected cancellation")
         } catch is CancellationError {
-            // Expected
+            XCTAssertLessThan(Date().timeIntervalSince(cancelStart), 0.20)
         } catch let urlErr as URLError where urlErr.code == .cancelled {
-            // Also valid
+            XCTAssertLessThan(Date().timeIntervalSince(cancelStart), 0.20)
         } catch {
             XCTFail("expected cancellation error, got \(error)")
         }
@@ -147,18 +152,22 @@ private final class LockedList<T>: @unchecked Sendable {
 }
 
 final class GappWebSocketTests: XCTestCase {
-    func testHandshakeTimeoutOnHungTokenProvider() async throws {
+    func testHandshakeTimeoutOnNonCooperativeTokenProvider() async throws {
         let errs = LockedList<Error>()
         let states = LockedList<GappWebSocketState>()
         let closedExp = expectation(description: "closed after handshake timeout")
 
+        let start = Date()
         let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
             url: URL(string: "ws://127.0.0.1:1/ws")!,
             tokenProvider: {
-                try await Task.sleep(nanoseconds: 5_000_000_000)
-                return "never"
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 0.40) {
+                        continuation.resume(returning: "late-token")
+                    }
+                }
             },
-            handshakeTimeout: 0.08,
+            handshakeTimeout: 0.05,
             reconnect: false
         )
         ws.connect(
@@ -169,7 +178,8 @@ final class GappWebSocketTests: XCTestCase {
             },
             onError: { err in _ = errs.append(err) }
         )
-        await fulfillment(of: [closedExp], timeout: 2.0)
+        await fulfillment(of: [closedExp], timeout: 1.5)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.20)
         XCTAssertEqual(ws.state, .closed)
         XCTAssertFalse(errs.all().isEmpty)
         ws.close()

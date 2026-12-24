@@ -77,7 +77,7 @@ public final class GappClient: @unchecked Sendable {
         let effectiveTimeout = options.timeout ?? defaultTimeout
         let endpoint = makeEndpointURL(method: method)
 
-        let (data, response): (Data, URLResponse) = try await withDeadline(effectiveTimeout) {
+        let (data, response): (Data, URLResponse) = try await gappWithDeadline(effectiveTimeout) {
             try Task.checkCancellation()
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
@@ -126,30 +126,6 @@ public final class GappClient: @unchecked Sendable {
         }
 
         return data
-    }
-
-    private func withDeadline<T: Sendable>(
-        _ seconds: TimeInterval,
-        operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        guard seconds > 0 else {
-            return try await operation()
-        }
-        return try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
-            }
-            group.addTask {
-                let ns = UInt64(max(1, seconds * 1_000_000_000))
-                try await Task.sleep(nanoseconds: ns)
-                throw URLError(.timedOut)
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else {
-                throw CancellationError()
-            }
-            return first
-        }
     }
 
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {

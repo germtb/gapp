@@ -36,6 +36,7 @@ public final class GappWebSocket<
     private var task: URLSessionWebSocketTask?
     private var loopTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    private var pingTaskGen: UInt64 = 0
     private var currentState: GappWebSocketState = .closed
 
     public init(
@@ -88,9 +89,10 @@ public final class GappWebSocket<
             var hasOpenedOnce = false
 
             while !Task.isCancelled && self.isCurrent(gen) {
-                let req: URLRequest
+                // Single absolute handshake deadline covering headers, tokenProvider, upgrade, and initial ping
+                let ws: URLSessionWebSocketTask
                 do {
-                    req = try await self.withDeadline(self.handshakeTimeout) {
+                    ws = try await gappWithDeadline(self.handshakeTimeout) {
                         try Task.checkCancellation()
                         var r = URLRequest(url: self.url)
                         r.setValue("gapp", forHTTPHeaderField: "Sec-WebSocket-Protocol")
@@ -106,31 +108,30 @@ public final class GappWebSocket<
                             r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                         }
                         try Task.checkCancellation()
-                        return r
+                        guard self.isCurrent(gen) else { throw CancellationError() }
+
+                        let socket = self.session.webSocketTask(with: r)
+                        self.setActiveTask(socket, gen: gen)
+                        socket.resume()
+                        do {
+                            try await withTaskCancellationHandler {
+                                try await Self.rawSendPing(socket)
+                            } onCancel: {
+                                socket.cancel(with: .goingAway, reason: nil)
+                            }
+                            return socket
+                        } catch {
+                            let httpStatus = (socket.response as? HTTPURLResponse)?.statusCode
+                            socket.cancel(with: .goingAway, reason: nil)
+                            self.clearActiveTask(socket)
+                            throw HandshakeFailure(underlying: error, httpStatus: httpStatus)
+                        }
                     }
                 } catch {
-                    if self.isCurrent(gen) { onError?(error) }
-                    if !self.canRetry(attempt: attempt, gen: gen) { break }
-                    self.updateState(.reconnecting, gen: gen, notify: onStateChange)
-                    await self.sleepBackoff(attempt: attempt)
-                    attempt += 1
-                    continue
-                }
-
-                if Task.isCancelled || !self.isCurrent(gen) { break }
-
-                let ws = self.session.webSocketTask(with: req)
-                self.setActiveTask(ws, gen: gen)
-                ws.resume()
-
-                // Verify upgrade succeeded within handshakeTimeout before marking open
-                do {
-                    try await self.sendPingWithDeadline(ws, timeout: self.handshakeTimeout)
-                } catch {
-                    let httpStatus = (ws.response as? HTTPURLResponse)?.statusCode
-                    ws.cancel(with: .goingAway, reason: nil)
-                    self.clearActiveTask(ws)
-                    if self.isCurrent(gen) { onError?(error) }
+                    let failure = error as? HandshakeFailure
+                    let underlying = failure?.underlying ?? error
+                    let httpStatus = failure?.httpStatus
+                    if self.isCurrent(gen) { onError?(underlying) }
                     // Auth rejections (401/403) during upgrade are terminal — do not spin forever
                     if httpStatus == 401 || httpStatus == 403 || !self.canRetry(attempt: attempt, gen: gen) {
                         break
@@ -143,6 +144,7 @@ public final class GappWebSocket<
 
                 guard self.isCurrent(gen) else {
                     ws.cancel(with: .normalClosure, reason: nil)
+                    self.clearActiveTask(ws)
                     break
                 }
 
@@ -186,7 +188,7 @@ public final class GappWebSocket<
                     }
                 }
 
-                self.stopPinging()
+                self.stopPinging(gen: gen)
                 let closeCode = ws.closeCode
                 self.clearActiveTask(ws)
 
@@ -245,6 +247,7 @@ public final class GappWebSocket<
         loopTask = nil
         let ping = pingTask
         pingTask = nil
+        pingTaskGen = 0
         currentState = .closed
         lock.unlock()
 
@@ -276,6 +279,7 @@ public final class GappWebSocket<
         loopTask = nil
         let oldPing = pingTask
         pingTask = nil
+        pingTaskGen = 0
         lock.unlock()
 
         oldPing?.cancel()
@@ -353,48 +357,53 @@ public final class GappWebSocket<
             }
         }
         lock.lock()
-        pingTask?.cancel()
-        pingTask = p
-        lock.unlock()
+        if generation == gen {
+            let old = pingTask
+            pingTask = p
+            pingTaskGen = gen
+            lock.unlock()
+            old?.cancel()
+        } else {
+            lock.unlock()
+            p.cancel()
+        }
     }
 
-    private func stopPinging() {
+    private func stopPinging(gen: UInt64) {
         lock.lock()
+        guard pingTaskGen == gen else {
+            lock.unlock()
+            return
+        }
         let p = pingTask
         pingTask = nil
+        pingTaskGen = 0
         lock.unlock()
         p?.cancel()
     }
 
     private func sendPingWithDeadline(_ ws: URLSessionWebSocketTask, timeout: TimeInterval) async throws {
-        try await withDeadline(timeout) {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                ws.sendPing { err in
-                    if let err { cont.resume(throwing: err) }
-                    else { cont.resume() }
-                }
+        try await gappWithDeadline(timeout) {
+            try await withTaskCancellationHandler {
+                try await Self.rawSendPing(ws)
+            } onCancel: {
+                ws.cancel(with: .goingAway, reason: nil)
             }
         }
     }
 
-    private func withDeadline<T: Sendable>(
-        _ seconds: TimeInterval,
-        operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        guard seconds > 0 else { return try await operation() }
-        return try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                let ns = UInt64(max(1, seconds * 1_000_000_000))
-                try await Task.sleep(nanoseconds: ns)
-                throw URLError(.timedOut)
+    private static func rawSendPing(_ ws: URLSessionWebSocketTask) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            ws.sendPing { err in
+                if let err { cont.resume(throwing: err) }
+                else { cont.resume() }
             }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else {
-                throw CancellationError()
-            }
-            return first
         }
     }
+}
+
+private struct HandshakeFailure: Error {
+    let underlying: Error
+    let httpStatus: Int?
 }
 #endif

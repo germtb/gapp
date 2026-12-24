@@ -191,10 +191,23 @@ export function createRpcWebSocket<In, Out>(
 
   const openSocket = async (seq: number) => {
     let timedOut = false;
-    const armHandshakeTimeout = () => {
-      if (handshakeTimeoutMs <= 0) return;
-      handshakeTimer = setTimeout(() => {
-        handshakeTimer = null;
+    let localHandshakeTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearLocalHandshake = () => {
+      if (localHandshakeTimer !== null) {
+        clearTimeout(localHandshakeTimer);
+        if (handshakeTimer === localHandshakeTimer) {
+          handshakeTimer = null;
+        }
+        localHandshakeTimer = null;
+      }
+    };
+
+    if (handshakeTimeoutMs > 0) {
+      localHandshakeTimer = setTimeout(() => {
+        if (handshakeTimer === localHandshakeTimer) {
+          handshakeTimer = null;
+        }
+        localHandshakeTimer = null;
         if (!isCurrent(seq)) return;
         timedOut = true;
         const staleWs = socket;
@@ -209,17 +222,22 @@ export function createRpcWebSocket<In, Out>(
         config.onError?.(err);
         scheduleReconnectOrClose(seq);
       }, handshakeTimeoutMs);
-    };
-
-    armHandshakeTimeout();
+      handshakeTimer = localHandshakeTimer;
+    }
 
     let ws: WebSocket;
     try {
       const token = config.authToken ? await config.authToken() : undefined;
-      if (!isCurrent(seq) || timedOut) return;
+      if (!isCurrent(seq) || timedOut) {
+        clearLocalHandshake();
+        return;
+      }
 
       const url = getUrl();
-      if (!isCurrent(seq) || timedOut) return;
+      if (!isCurrent(seq) || timedOut) {
+        clearLocalHandshake();
+        return;
+      }
 
       const protocols =
         token && token.length > 0
@@ -230,10 +248,7 @@ export function createRpcWebSocket<In, Out>(
       ws.binaryType = "arraybuffer";
       socket = ws;
     } catch (rawErr) {
-      if (handshakeTimer !== null) {
-        clearTimeout(handshakeTimer);
-        handshakeTimer = null;
-      }
+      clearLocalHandshake();
       if (!isCurrent(seq) || timedOut) return;
       config.onError?.(toError(rawErr));
       scheduleReconnectOrClose(seq);
@@ -241,11 +256,8 @@ export function createRpcWebSocket<In, Out>(
     }
 
     ws.addEventListener("open", () => {
+      clearLocalHandshake();
       if (!isCurrent(seq) || socket !== ws || timedOut) return;
-      if (handshakeTimer !== null) {
-        clearTimeout(handshakeTimer);
-        handshakeTimer = null;
-      }
       const reconnected = hasOpenedOnce;
       hasOpenedOnce = true;
       attempt = 0;
@@ -272,12 +284,9 @@ export function createRpcWebSocket<In, Out>(
     });
 
     ws.addEventListener("close", (ev: CloseEvent) => {
+      clearLocalHandshake();
       if (socket === ws) {
         socket = null;
-      }
-      if (handshakeTimer !== null && seq === connectSeq) {
-        clearTimeout(handshakeTimer);
-        handshakeTimer = null;
       }
       if (!isCurrent(seq) || timedOut) return;
       const closeInfo: WsCloseInfo = {

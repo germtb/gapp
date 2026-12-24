@@ -1357,6 +1357,59 @@ test("createRpcWebSocket handles startup failures, generation replacement, hands
   assert.equal(ws4.state(), "closed");
   assert.deepEqual(timeoutErrs, ["TimeoutError"]);
   assert.equal(created.length, 0);
+
+  // 5. Stale provider rejection after BOTH manual reconnect AND automatic retry must NOT cancel newer handshake deadline
+  {
+    const pendingRejects = [];
+    const errors = [];
+    const states = [];
+    const wsManual = createRpcWebSocket({
+      url: "ws://127.0.0.1:1",
+      authToken: () => new Promise((_, reject) => pendingRejects.push(reject)),
+      encode: (m) => m,
+      decode: (b) => b,
+      WebSocket: MockWS,
+      handshakeTimeoutMs: 30,
+      reconnect: false,
+      onError: (e) => errors.push(e.name),
+      onStateChange: (s) => states.push(s),
+    });
+    wsManual.connect();
+    wsManual.connect();
+    pendingRejects[0](new Error("old request lost"));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(wsManual.state(), "closed");
+    assert.deepEqual(errors, ["TimeoutError"]);
+    assert.deepEqual(states, ["connecting", "closed"]);
+    wsManual.close();
+  }
+
+  {
+    const pendingRejects = [];
+    const errors = [];
+    const wsAuto = createRpcWebSocket({
+      url: "ws://127.0.0.1:1",
+      authToken: () => new Promise((_, reject) => pendingRejects.push(reject)),
+      encode: (m) => m,
+      decode: (b) => b,
+      WebSocket: MockWS,
+      handshakeTimeoutMs: 25,
+      initialReconnectDelayMs: 10,
+      maxReconnectDelayMs: 10,
+      maxReconnectAttempts: 1,
+      onError: (e) => errors.push(e.name),
+    });
+    wsAuto.connect();
+    // Wait for attempt #1 to time out and automatic retry #2 to start
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(pendingRejects.length, 2);
+    // Reject attempt #1's stale provider while attempt #2's handshake deadline is armed
+    pendingRejects[0](new Error("stale retry #1 reject"));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(wsAuto.state(), "closed");
+    assert.deepEqual(errors, ["TimeoutError", "TimeoutError"]);
+    wsAuto.close();
+  }
 });
 
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
