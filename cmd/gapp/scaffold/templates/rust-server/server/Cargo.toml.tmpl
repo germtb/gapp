@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
-<<if .GappRustPath>>gapp = { path = "<<.GappRustPath>>" }<<else>>gapp = { git = "https://github.com/germtb/gapp", tag = "v0.3.2" }<<end>>
+<<if .GappRustPath>>gapp = { path = "<<.GappRustPath>>" }<<else>>gapp = { git = "https://github.com/germtb/gapp", tag = "v0.3.3" }<<end>>
 prost = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 

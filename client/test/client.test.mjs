@@ -235,11 +235,15 @@ test("createRpcTransport sends POST /rpc/<Method>, supports methodInPath: false 
     return new Response(new Uint8Array([1, 2]));
   };
   try {
-    await createRpcTransport({ url: "/rpc" }).request("app.Svc", "GetItems", new Uint8Array());
+    await createRpcTransport({
+      url: "/rpc",
+      headers: () => ({ Authorization: "Bearer tok-1" }),
+    }).request("app.Svc", "GetItems", new Uint8Array());
     await createRpcTransport({ url: "/rpc/auth", methodInPath: false, timeoutMs: 0 }).request("auth.Svc", "Login", new Uint8Array());
 
     assert.equal(seen[0].url, "/rpc/GetItems");
     assert.equal(seen[0].headers["X-Rpc-Method"], undefined);
+    assert.equal(seen[0].headers["Authorization"], "Bearer tok-1");
     assert.equal(seen[0].hasSignal, true);
     assert.equal(seen[1].url, "/rpc/auth");
     assert.equal(seen[1].headers["X-Rpc-Method"], "Login");

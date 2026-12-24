@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import SwiftProtobuf
 
 /// Per-call overrides for `GappClient.call` (e.g. shorter bootstrap timeout or skipping auth on login).
@@ -22,7 +25,7 @@ public struct GappCallOptions: Sendable {
 }
 
 /// Unary protobuf RPC client for Go and Rust gapp servers (`POST /rpc/<Method>`).
-public final class GappClient: Sendable {
+public final class GappClient: @unchecked Sendable {
     public let baseURL: URL
     public let rpcPath: String
     public let methodInPath: Bool
@@ -101,7 +104,7 @@ public final class GappClient: Sendable {
             req.setValue(service, forHTTPHeaderField: "X-Rpc-Service")
         }
 
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await performRequest(req)
         guard let http = response as? HTTPURLResponse else {
             throw GappRpcError(
                 code: .unknown("INVALID_RESPONSE"),
@@ -119,6 +122,29 @@ public final class GappClient: Sendable {
         }
 
         return data
+    }
+
+    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        #if canImport(FoundationNetworking)
+        try await withCheckedThrowingContinuation { continuation in
+            let task = session.dataTask(with: request) { data, response, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let data, let response {
+                    continuation.resume(returning: (data, response))
+                } else {
+                    continuation.resume(throwing: GappRpcError(
+                        code: .unknown("INVALID_RESPONSE"),
+                        message: "Empty response",
+                        httpStatus: 0
+                    ))
+                }
+            }
+            task.resume()
+        }
+        #else
+        try await session.data(for: request)
+        #endif
     }
 
     private func makeEndpointURL(method: String) -> URL {

@@ -5,6 +5,7 @@ export type RpcTransportConfig = {
   credentials?: RequestCredentials; // default: "include"
   methodInPath?: boolean; // default: true -> POST <url>/<method>
   timeoutMs?: number; // default: 30000 (0 disables timeout)
+  headers?: Record<string, string> | (() => Record<string, string>);
 };
 
 // Minimal unary Rpc interface expected by ts-proto generated clients.
@@ -18,6 +19,12 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
   const credentials = config.credentials ?? "include";
   const methodInPath = config.methodInPath ?? true;
   const timeoutMs = config.timeoutMs ?? 30_000;
+  const getExtraHeaders =
+    typeof config.headers === "function"
+      ? config.headers
+      : config.headers
+        ? () => config.headers as Record<string, string>
+        : null;
 
   return {
     async request(service, method, data) {
@@ -25,6 +32,7 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
       const endpoint = methodInPath ? `${base}/${method}` : base;
 
       const headers: Record<string, string> = {
+        ...(getExtraHeaders ? getExtraHeaders() : {}),
         "Content-Type": "application/x-protobuf",
       };
       if (!methodInPath) {
