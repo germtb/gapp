@@ -13,11 +13,13 @@ import (
 
 func RunCodegen(args []string) error {
 	fs := flag.NewFlagSet("codegen", flag.ContinueOnError)
+	backendFlag := fs.String("backend", "", "Server backend: go or rust (auto-detected if empty)")
 	protoFlag := fs.String("proto", "proto", "Proto directory or file path")
 	goOutFlag := fs.String("go-out", "server/generated", "Go output directory")
+	rustOutFlag := fs.String("rust-out", "server/src/generated", "Rust output directory")
 	tsOutFlag := fs.String("ts-out", "client/src/generated", "TypeScript output directory")
 	routesDirFlag := fs.String("routes-dir", "client/src/routes", "Routes directory for preload config")
-	preloadOutFlag := fs.String("preload-out", "server/generated/preload_routes.go", "Preload config output path")
+	preloadOutFlag := fs.String("preload-out", "", "Preload config output path (auto-detected per backend)")
 	forceFlag := fs.Bool("force", false, "Force codegen even if proto hasn't changed")
 	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes config, skip proto compilation")
 
@@ -25,12 +27,38 @@ func RunCodegen(args []string) error {
 		return err
 	}
 
+	protoPath := *protoFlag
+	protoDir := protoPath
+	if info, err := os.Stat(protoPath); err == nil && !info.IsDir() {
+		protoDir = filepath.Dir(protoPath)
+	}
+	projectDir := filepath.Dir(protoDir)
+	if filepath.Base(protoDir) != "proto" {
+		projectDir = "."
+	}
+
+	backend := *backendFlag
+	if backend == "" {
+		if isRustProject(projectDir) {
+			backend = "rust"
+		} else {
+			backend = "go"
+		}
+	}
+
 	routesDir := *routesDirFlag
 	preloadOut := *preloadOutFlag
+	if preloadOut == "" {
+		if backend == "rust" {
+			preloadOut = filepath.Join(projectDir, "server", "src", "generated", "preload_routes.rs")
+		} else {
+			preloadOut = filepath.Join(projectDir, "server", "generated", "preload_routes.go")
+		}
+	}
 
 	if !*preloadOnlyFlag {
-		protoPath := *protoFlag
 		goOut := *goOutFlag
+		rustOut := *rustOutFlag
 		tsOut := *tsOutFlag
 
 		info, err := os.Stat(protoPath)
@@ -39,10 +67,8 @@ func RunCodegen(args []string) error {
 			return fmt.Errorf("proto path not found: %s", protoPath)
 		}
 
-		var protoDir string
 		var protoFiles []string
 		if info.IsDir() {
-			protoDir = protoPath
 			protoFiles, err = codegen.FindProtoFiles(protoDir)
 			if err != nil {
 				printErr("Scanning proto directory", err.Error())
@@ -53,20 +79,22 @@ func RunCodegen(args []string) error {
 				return fmt.Errorf("no .proto files found in %s", protoDir)
 			}
 		} else {
-			protoDir = filepath.Dir(protoPath)
 			protoFiles = []string{filepath.Base(protoPath)}
 		}
 
-		projectDir := filepath.Dir(protoDir)
-		if filepath.Base(protoDir) != "proto" {
-			projectDir = "."
-		}
-
 		outputsExist := fileExists(filepath.Join(tsOut, "preload.ts"))
+		if backend == "rust" {
+			if !fileExists(filepath.Join(rustOut, "mod.rs")) || !fileExists(filepath.Join(rustOut, "service.rs")) {
+				outputsExist = false
+			}
+		}
 		for _, pf := range protoFiles {
 			base := strings.TrimSuffix(pf, ".proto")
-			if !fileExists(filepath.Join(goOut, filepath.FromSlash(base)+".pb.go")) ||
-				!fileExists(filepath.Join(tsOut, filepath.FromSlash(base)+".ts")) {
+			if !fileExists(filepath.Join(tsOut, filepath.FromSlash(base)+".ts")) {
+				outputsExist = false
+				break
+			}
+			if backend == "go" && !fileExists(filepath.Join(goOut, filepath.FromSlash(base)+".pb.go")) {
 				outputsExist = false
 				break
 			}
@@ -84,9 +112,6 @@ func RunCodegen(args []string) error {
 		}
 
 		if protoChanged {
-			if err := os.MkdirAll(goOut, 0755); err != nil {
-				return err
-			}
 			if err := os.MkdirAll(tsOut, 0755); err != nil {
 				return err
 			}
@@ -99,43 +124,61 @@ func RunCodegen(args []string) error {
 			}
 			printOK("Proto compilation")
 
-			// Step 2: Generate Go structs + typed gapp service interfaces
-			goResp, err := codegen.RunGoPlugin(req, "paths=source_relative")
-			if err != nil {
-				printErr("Go codegen", err.Error())
-				return fmt.Errorf("Go codegen failed: %w", err)
-			}
-			goWritten, err := codegen.WriteResponse(goResp, goOut)
-			if err != nil {
-				printErr("Go codegen", err.Error())
-				return fmt.Errorf("writing Go output: %w", err)
-			}
-
-			goKeep := make(map[string]struct{}, len(goWritten)+len(protoFiles)+1)
-			for _, f := range goWritten {
-				goKeep[filepath.ToSlash(f)] = struct{}{}
-			}
-			if preloadOut != "" {
-				if rel, err := filepath.Rel(goOut, preloadOut); err == nil {
-					goKeep[filepath.ToSlash(rel)] = struct{}{}
+			// Step 2: Backend server codegen (Go or Rust)
+			if backend == "rust" {
+				if err := os.MkdirAll(rustOut, 0755); err != nil {
+					return err
 				}
-			}
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "mod.rs"), []byte(codegen.GenerateRustMod(req, protoFiles))); err != nil {
+					printErr("Rust codegen", err.Error())
+					return err
+				}
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "service.rs"), []byte(codegen.GenerateRustService(req, protoFiles))); err != nil {
+					printErr("Rust codegen", err.Error())
+					return err
+				}
+				printOK("Rust codegen → " + rustOut)
+			} else {
+				if err := os.MkdirAll(goOut, 0755); err != nil {
+					return err
+				}
+				goResp, err := codegen.RunGoPlugin(req, "paths=source_relative")
+				if err != nil {
+					printErr("Go codegen", err.Error())
+					return fmt.Errorf("Go codegen failed: %w", err)
+				}
+				goWritten, err := codegen.WriteResponse(goResp, goOut)
+				if err != nil {
+					printErr("Go codegen", err.Error())
+					return fmt.Errorf("writing Go output: %w", err)
+				}
 
-			goPkg := filepath.Base(goOut)
-			for _, pf := range protoFiles {
-				if svcGo := codegen.GenerateServiceGo(req, pf, goPkg); svcGo != "" {
-					base := strings.TrimSuffix(filepath.FromSlash(pf), ".proto")
-					svcRel := filepath.ToSlash(base + "_gapp.pb.go")
-					svcPath := filepath.Join(goOut, filepath.FromSlash(svcRel))
-					if _, err := codegen.WriteFileIfChanged(svcPath, []byte(svcGo)); err != nil {
-						printErr("Go service interface codegen", err.Error())
-						return fmt.Errorf("writing %s: %w", svcPath, err)
+				goKeep := make(map[string]struct{}, len(goWritten)+len(protoFiles)+1)
+				for _, f := range goWritten {
+					goKeep[filepath.ToSlash(f)] = struct{}{}
+				}
+				if preloadOut != "" {
+					if rel, err := filepath.Rel(goOut, preloadOut); err == nil {
+						goKeep[filepath.ToSlash(rel)] = struct{}{}
 					}
-					goKeep[svcRel] = struct{}{}
 				}
+
+				goPkg := filepath.Base(goOut)
+				for _, pf := range protoFiles {
+					if svcGo := codegen.GenerateServiceGo(req, pf, goPkg); svcGo != "" {
+						base := strings.TrimSuffix(filepath.FromSlash(pf), ".proto")
+						svcRel := filepath.ToSlash(base + "_gapp.pb.go")
+						svcPath := filepath.Join(goOut, filepath.FromSlash(svcRel))
+						if _, err := codegen.WriteFileIfChanged(svcPath, []byte(svcGo)); err != nil {
+							printErr("Go service interface codegen", err.Error())
+							return fmt.Errorf("writing %s: %w", svcPath, err)
+						}
+						goKeep[svcRel] = struct{}{}
+					}
+				}
+				_ = codegen.CleanStaleGenerated(goOut, []string{".pb.go"}, goKeep)
+				printOK("Go codegen → " + goOut)
 			}
-			_ = codegen.CleanStaleGenerated(goOut, []string{".pb.go"}, goKeep)
-			printOK("Go codegen → " + goOut)
 
 			// Step 3: Generate TypeScript code via protoc-gen-ts_proto (binary-only)
 			tsPlugin, err := findTsProtoPlugin(tsOut, projectDir)
@@ -189,10 +232,15 @@ func RunCodegen(args []string) error {
 				return fmt.Errorf("preload config generation failed: %w", err)
 			}
 
-			pkgName := filepath.Base(filepath.Dir(preloadOut))
-			goCode := codegen.GeneratePreloadGo(routes, pkgName)
+			var outCode string
+			if backend == "rust" {
+				outCode = codegen.GeneratePreloadRust(routes)
+			} else {
+				pkgName := filepath.Base(filepath.Dir(preloadOut))
+				outCode = codegen.GeneratePreloadGo(routes, pkgName)
+			}
 
-			changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(goCode))
+			changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(outCode))
 			if err != nil {
 				printErr("Preload config", err.Error())
 				return fmt.Errorf("writing preload config: %w", err)

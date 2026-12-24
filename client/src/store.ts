@@ -41,6 +41,15 @@ export abstract class Store<
   }
 
   /** @internal */
+  applyRpcBatch(events: RpcResult[]): void {
+    let next = this.state;
+    for (let i = 0; i < events.length; i++) {
+      next = this.reduceRpc(next, events[i]!);
+    }
+    this.setState(next);
+  }
+
+  /** @internal */
   applySendRpc(event: RpcRequest): void {
     this.setState(this.reduceSendRpc(this.state, event));
   }

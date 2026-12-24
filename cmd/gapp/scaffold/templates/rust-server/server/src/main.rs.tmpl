@@ -1,0 +1,76 @@
+mod generated;
+
+use std::sync::{Arc, Mutex};
+
+use gapp::{Dispatcher, PreloadEngine, PreloadEngineConfig, RpcContext, RpcError, listen_and_serve, router};
+use generated as pb;
+use generated::service::{AppServiceServer, build_preload_request, register_app_service};
+
+struct AppState {
+    items: Vec<pb::Item>,
+    next_id: u64,
+}
+
+struct App {
+    state: Mutex<AppState>,
+}
+
+impl AppServiceServer for App {
+    async fn get_items(
+        &self,
+        _ctx: RpcContext,
+        _req: pb::GetItemsRequest,
+    ) -> Result<pb::GetItemsResponse, RpcError> {
+        let state = self.state.lock().unwrap();
+        Ok(pb::GetItemsResponse {
+            items: state.items.clone(),
+        })
+    }
+
+    async fn create_item(
+        &self,
+        _ctx: RpcContext,
+        req: pb::CreateItemRequest,
+    ) -> Result<pb::CreateItemResponse, RpcError> {
+        let mut state = self.state.lock().unwrap();
+        state.next_id += 1;
+        let item = pb::Item {
+            id: state.next_id.to_string(),
+            title: req.title,
+            completed: false,
+        };
+        state.items.push(item.clone());
+        Ok(pb::CreateItemResponse { item: Some(item) })
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
+    let app = Arc::new(App {
+        state: Mutex::new(AppState {
+            items: Vec::new(),
+            next_id: 0,
+        }),
+    });
+
+    let mut dispatcher = Dispatcher::new();
+    register_app_service(&mut dispatcher, app);
+    let dispatcher = dispatcher.into_shared();
+
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        routes: pb::preload_routes::route_preloads(),
+        dispatcher: Some(Arc::clone(&dispatcher)),
+        build_request: Some(Arc::new(build_preload_request)),
+        app_name: "<<.Name>>".to_string(),
+        ..Default::default()
+    });
+
+    let http_app = router(dispatcher, preload, "public/assets");
+    let addr = format!("0.0.0.0:{port}");
+    println!("Server starting at http://localhost:{port}");
+    if let Err(err) = listen_and_serve(&addr, http_app).await {
+        eprintln!("Server error: {err}");
+        std::process::exit(1);
+    }
+}

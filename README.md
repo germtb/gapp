@@ -1,6 +1,6 @@
 # gapp
 
-Full-stack Go + TypeScript framework with protobuf RPC, code generation, and binary preloading.
+Full-stack Go/Rust + TypeScript framework with protobuf RPC, code generation, and binary preloading.
 
 ## Features
 
@@ -17,8 +17,9 @@ Full-stack Go + TypeScript framework with protobuf RPC, code generation, and bin
 # Install the CLI
 go install github.com/germtb/gapp/cmd/gapp@latest
 
-# Create a new project
+# Create a new project (Go or Rust backend)
 gapp init myapp --framework react -y
+gapp init myrustapp --backend rust --framework react -y
 
 # Start development
 cd myapp
@@ -46,16 +47,17 @@ myapp/
 | Package | Description |
 |---------|-------------|
 | `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, gzip, static assets, auth |
+| `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`) — wire-identical to Go |
 | `@gapp/client` | Client runtime — stores, RPC transport, router, binary preloading (zero runtime deps) |
-| `@gapp/react` | React bindings — `useStore`, `useCurrentRoute` |
+| `@gapp/react` | React bindings — `useStore`, `useCurrentRoute`, `useIsNavigating` |
 
 ## CLI Commands
 
 | Command | Description |
 |---------|-------------|
-| `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--module`, `-y`) |
-| `gapp codegen` | Generate Go + TypeScript from `proto/` (`--proto`, `--preload-only`, `--force`) |
-| `gapp run [path]` | Start Go server + Vite dev server with hot reload (`-p`/`--port`) |
+| `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--backend go\|rust`, `--module`, `-y`) |
+| `gapp codegen` | Generate Go/Rust + TypeScript from `proto/` (`--proto`, `--backend`, `--preload-only`, `--force`) |
+| `gapp run [path]` | Start Go or Rust server + Vite dev server with hot reload (`-p`/`--port`) |
 | `gapp build [path]` | Build single production binary + assets (`-o`) |
 
 ## Deployment

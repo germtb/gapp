@@ -20,13 +20,22 @@ const (
 	FrameworkVanilla Framework = "vanilla"
 )
 
+type Backend string
+
+const (
+	BackendGo   Backend = "go"
+	BackendRust Backend = "rust"
+)
+
 type ProjectConfig struct {
 	Name           string
 	Module         string
 	Framework      Framework
+	Backend        Backend
 	GappClientPath string // absolute path to @gapp/client (dev checkouts only)
 	GappReactPath  string // absolute path to @gapp/react (dev checkouts only)
 	GappServerPath string // absolute path to gapp Go module (dev checkouts only)
+	GappRustPath   string // absolute path to gapp Rust crate (dev checkouts only)
 }
 
 type templateFile struct {
@@ -34,13 +43,23 @@ type templateFile struct {
 	dst string
 }
 
-var sharedFiles = []templateFile{
+var sharedClientFiles = []templateFile{
 	{"proto/service.proto", "proto/service.proto"},
-	{"server/go.mod.tmpl", "server/go.mod"},
-	{"server/main.go.tmpl", "server/main.go"},
 	{"client/src/rpc.ts.tmpl", "client/src/rpc.ts"},
 	{"client/src/rpcTypes.ts.tmpl", "client/src/rpcTypes.ts"},
 	{"client/src/stores/ItemStore.ts.tmpl", "client/src/stores/ItemStore.ts"},
+}
+
+var goServerFiles = []templateFile{
+	{"server/go.mod.tmpl", "server/go.mod"},
+	{"server/main.go.tmpl", "server/main.go"},
+	{"Dockerfile.tmpl", "Dockerfile"},
+}
+
+var rustServerFiles = []templateFile{
+	{"server/Cargo.toml.tmpl", "server/Cargo.toml"},
+	{"server/build.rs.tmpl", "server/build.rs"},
+	{"server/src/main.rs.tmpl", "server/src/main.rs"},
 	{"Dockerfile.tmpl", "Dockerfile"},
 }
 
@@ -62,21 +81,30 @@ var vanillaFiles = []templateFile{
 	{"client/src/routes/HomeRoute.ts.tmpl", "client/src/routes/HomeRoute.ts"},
 }
 
-func filesForFramework(fw Framework) []struct {
+func filesForConfig(config ProjectConfig) []struct {
 	prefix string
 	files  []templateFile
 } {
 	fwFiles := reactFiles
 	fwPrefix := "react"
-	if fw == FrameworkVanilla {
+	if config.Framework == FrameworkVanilla {
 		fwFiles = vanillaFiles
 		fwPrefix = "vanilla"
 	}
+
+	srvPrefix := "shared"
+	srvFiles := goServerFiles
+	if config.Backend == BackendRust {
+		srvPrefix = "rust-server"
+		srvFiles = rustServerFiles
+	}
+
 	return []struct {
 		prefix string
 		files  []templateFile
 	}{
-		{"shared", sharedFiles},
+		{"shared", sharedClientFiles},
+		{srvPrefix, srvFiles},
 		{fwPrefix, fwFiles},
 	}
 }
@@ -86,10 +114,18 @@ func Generate(config ProjectConfig, dir string) ([]string, error) {
 	if config.Framework == "" {
 		config.Framework = FrameworkReact
 	}
+	if config.Backend == "" {
+		config.Backend = BackendGo
+	}
+
+	serverGenDir := filepath.Join(dir, "server", "generated")
+	if config.Backend == BackendRust {
+		serverGenDir = filepath.Join(dir, "server", "src", "generated")
+	}
 
 	for _, d := range []string{
 		dir,
-		filepath.Join(dir, "server", "generated"),
+		serverGenDir,
 		filepath.Join(dir, "client", "src", "generated"),
 	} {
 		if err := os.MkdirAll(d, 0755); err != nil {
@@ -98,7 +134,7 @@ func Generate(config ProjectConfig, dir string) ([]string, error) {
 	}
 
 	var created []string
-	for _, group := range filesForFramework(config.Framework) {
+	for _, group := range filesForConfig(config) {
 		for _, f := range group.files {
 			outPath := filepath.Join(dir, f.dst)
 			if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {

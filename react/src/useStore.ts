@@ -1,14 +1,46 @@
 import { useRef, useSyncExternalStore } from "react";
 import type { Store } from "@gapp/client";
 
+// Shallow equality comparator for derived object/array selectors (prevents redundant re-renders).
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!;
+    if (
+      !Object.prototype.hasOwnProperty.call(b, k) ||
+      !Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useStore<State>(store: Store<State, any, any, any>): State;
 export function useStore<State, Selection>(
   store: Store<State, any, any, any>,
   selector: (state: State) => Selection,
+  isEqual?: (a: Selection, b: Selection) => boolean,
 ): Selection;
 export function useStore<State, Selection = State>(
   store: Store<State, any, any, any>,
   selector?: (state: State) => Selection,
+  isEqual: (a: Selection, b: Selection) => boolean = Object.is,
 ): Selection {
   const cacheRef = useRef<{
     store: Store<State, any, any, any>;
@@ -28,9 +60,14 @@ export function useStore<State, Selection = State>(
     ) {
       return cached.selection;
     }
-    const selection = (selector ? selector(state) : state) as Selection;
-    cacheRef.current = { store, state, selector, selection };
-    return selection;
+    const next = (selector ? selector(state) : state) as Selection;
+    if (cached && cached.store === store && isEqual(cached.selection, next)) {
+      cached.state = state;
+      cached.selector = selector;
+      return cached.selection;
+    }
+    cacheRef.current = { store, state, selector, selection: next };
+    return next;
   };
 
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);

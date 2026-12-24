@@ -1,24 +1,33 @@
 export function createCallbackSet<T>() {
-  const set = new Set<(args: T) => void>();
+  const set = new Set<{ fn: (args: T) => void }>();
+  let snapshot: Array<{ fn: (args: T) => void }> | null = null;
 
   function add(callback: (args: T) => void) {
-    const reference = (args: T) => callback(args);
-
-    set.add(reference);
+    const entry = { fn: callback };
+    set.add(entry);
+    snapshot = null;
 
     return () => {
-      set.delete(reference);
+      if (set.delete(entry)) {
+        snapshot = null;
+      }
     };
   }
 
   function call(args: T) {
-    // We need to do a copy because if any thing adds to the set during the call, it would cause an infinite loop
-    const copy = Array.from(set);
-    copy.forEach((callback) => callback(args));
+    if (set.size === 0) return;
+    if (!snapshot) {
+      snapshot = Array.from(set);
+    }
+    const list = snapshot;
+    for (let i = 0; i < list.length; i++) {
+      list[i]!.fn(args);
+    }
   }
 
   function clear() {
     set.clear();
+    snapshot = null;
   }
 
   return { add, call, clear };

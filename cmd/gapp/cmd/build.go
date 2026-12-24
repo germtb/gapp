@@ -41,10 +41,11 @@ func RunBuild(args []string) error {
 
 	serverDir := filepath.Join(projectDir, "server")
 	clientDir := filepath.Join(projectDir, "client")
+	rustBackend := isRustProject(projectDir)
 
-	if !fileExists(filepath.Join(serverDir, "main.go")) {
-		printErr("Validate project", "server/main.go not found in "+projectDir)
-		return fmt.Errorf("not a gapp project (server/main.go not found in %s)", projectDir)
+	if !rustBackend && !fileExists(filepath.Join(serverDir, "main.go")) {
+		printErr("Validate project", "server/main.go or server/Cargo.toml not found in "+projectDir)
+		return fmt.Errorf("not a gapp project (server entrypoint not found in %s)", projectDir)
 	}
 	if !fileExists(filepath.Join(clientDir, "package.json")) {
 		printErr("Validate project", "client/package.json not found in "+projectDir)
@@ -86,16 +87,40 @@ func RunBuild(args []string) error {
 	}
 	printOK("Build client (npm run build)")
 
-	// Step 2: go build in server/
+	// Step 2: Build server (Go or Rust)
 	serverBin := filepath.Join(tmpDir, "server")
-	goCmd := exec.Command("go", "build", "-o", serverBin, ".")
-	goCmd.Dir = serverDir
-	if out, err := goCmd.CombinedOutput(); err != nil {
-		cleanup()
-		printErr("Build server (go build)", strings.TrimSpace(string(out)))
-		return fmt.Errorf("server build failed: %w", err)
+	if rustBackend {
+		cargoCmd := exec.Command("cargo", "build", "--release")
+		cargoCmd.Dir = serverDir
+		if out, err := cargoCmd.CombinedOutput(); err != nil {
+			cleanup()
+			printErr("Build server (cargo build --release)", strings.TrimSpace(string(out)))
+			return fmt.Errorf("server build failed: %w", err)
+		}
+		crateName, err := readCargoPackageName(filepath.Join(serverDir, "Cargo.toml"))
+		if err != nil {
+			cleanup()
+			printErr("Locate Rust binary", err.Error())
+			return err
+		}
+		builtBin := filepath.Join(serverDir, "target", "release", crateName)
+		if err := copyFile(builtBin, serverBin); err != nil {
+			cleanup()
+			printErr("Copy Rust server binary", err.Error())
+			return err
+		}
+		_ = os.Chmod(serverBin, 0755)
+		printOK("Build server (cargo build --release)")
+	} else {
+		goCmd := exec.Command("go", "build", "-o", serverBin, ".")
+		goCmd.Dir = serverDir
+		if out, err := goCmd.CombinedOutput(); err != nil {
+			cleanup()
+			printErr("Build server (go build)", strings.TrimSpace(string(out)))
+			return fmt.Errorf("server build failed: %w", err)
+		}
+		printOK("Build server (go build)")
 	}
-	printOK("Build server (go build)")
 
 	// Step 3: Copy server/public/ → tmpDir/public/
 	if err := copyDir(filepath.Join(serverDir, "public"), filepath.Join(tmpDir, "public")); err != nil {
@@ -132,6 +157,30 @@ func RunBuild(args []string) error {
 	fmt.Printf("%s  Run with:%s\n", colorDim, colorReset)
 	fmt.Printf("%s    cd %s && ./server%s\n", colorDim, outputDir, colorReset)
 	return nil
+}
+
+func readCargoPackageName(cargoToml string) (string, error) {
+	data, err := os.ReadFile(cargoToml)
+	if err != nil {
+		return "", err
+	}
+	inPackage := false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "[") {
+			inPackage = line == "[package]"
+			continue
+		}
+		if inPackage && strings.HasPrefix(line, "name") {
+			if _, val, ok := strings.Cut(line, "="); ok {
+				name := strings.Trim(strings.TrimSpace(val), `"'`)
+				if name != "" {
+					return name, nil
+				}
+			}
+		}
+	}
+	return "", fmt.Errorf("package name not found in %s", cargoToml)
 }
 
 func copyDir(src, dst string) error {

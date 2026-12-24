@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Router, Store } from "@gapp/client";
-import { useStore, useCurrentRoute, useIsNavigating } from "../dist/index.js";
+import { useStore, shallowEqual, useCurrentRoute, useIsNavigating } from "../dist/index.js";
+
+test("shallowEqual compares primitives, arrays, and plain objects", () => {
+  assert.equal(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "x" }), true);
+  assert.equal(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "y" }), false);
+  assert.equal(shallowEqual({ a: 1 }, { a: 1, b: 2 }), false);
+  assert.equal(shallowEqual([1, 2, 3], [1, 2, 3]), true);
+  assert.equal(shallowEqual([1, 2], [1, 2, 3]), false);
+  assert.equal(shallowEqual(NaN, NaN), true);
+  assert.equal(shallowEqual(null, {}), false);
+});
 
 test("useStore reads store state and selector closures", () => {
   class ItemStore extends Store {

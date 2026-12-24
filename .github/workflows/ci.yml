@@ -42,3 +42,18 @@ jobs:
 
       - name: Test packages
         run: npm test
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Check Rust crate
+        run: cd rust && cargo check --all-targets
+
+      - name: Go <-> Rust wire parity, differential fuzz & metamorphic tests
+        run: go test -tags parity -v -run TestGoRust .

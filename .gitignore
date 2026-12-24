@@ -5,6 +5,8 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+rust/target/
+rust/Cargo.lock
 
 # Gapp dev artifacts
 .gapp/

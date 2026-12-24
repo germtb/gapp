@@ -2,6 +2,7 @@ import type { DecodedRpc } from "./store";
 
 type RegisteredStore = {
   applyRpc(event: any): void;
+  applyRpcBatch(events: any[]): void;
   applySendRpc(event: any): void;
 };
 
@@ -30,12 +31,14 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   }
 
   hydrate(decoded: DecodedRpc[]): void {
-    for (const event of decoded) {
-      this.dispatchRpc({
-        method: event.method,
-        request: event.request,
-        result: { ok: true, value: event.response },
-      } as RpcEvent);
+    if (decoded.length === 0) return;
+    const events = decoded.map((event) => ({
+      method: event.method,
+      request: event.request,
+      result: { ok: true, value: event.response },
+    }));
+    for (const store of this.stores) {
+      store.applyRpcBatch(events);
     }
   }
 }

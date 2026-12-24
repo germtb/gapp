@@ -61,14 +61,17 @@ Commands:
 Init Options:
   --module <path>          Go module path (default: project name)
   --framework react|vanilla  Client framework (default: react)
+  --backend go|rust        Server backend (default: go)
   -y                       Skip confirmation, use defaults
 
 Codegen Options:
+  --backend go|rust      Server backend (auto-detected if omitted)
   --proto <dir|file>     Proto directory or file (default: proto)
   --go-out <dir>         Go output directory (default: server/generated)
+  --rust-out <dir>       Rust output directory (default: server/src/generated)
   --ts-out <dir>         TypeScript output directory (default: client/src/generated)
   --routes-dir <dir>     Routes directory (default: client/src/routes)
-  --preload-out <path>   Preload config output (default: server/generated/preload_routes.go)
+  --preload-out <path>   Preload config output (auto-detected per backend)
   --preload-only         Only regenerate preload routes config
   --force                Force codegen even if proto hasn't changed
 

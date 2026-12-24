@@ -68,10 +68,11 @@ func RunRun(args []string) error {
 
 	serverDir := filepath.Join(projectDir, "server")
 	clientDir := filepath.Join(projectDir, "client")
+	rustBackend := isRustProject(projectDir)
 
-	if !fileExists(filepath.Join(serverDir, "main.go")) {
-		printErr("Not a gapp project (server/main.go not found in "+projectDir+")", "")
-		return fmt.Errorf("server/main.go not found in %s", projectDir)
+	if !rustBackend && !fileExists(filepath.Join(serverDir, "main.go")) {
+		printErr("Not a gapp project (server/main.go or server/Cargo.toml not found in "+projectDir+")", "")
+		return fmt.Errorf("server entrypoint not found in %s", projectDir)
 	}
 
 	var printMu sync.Mutex
@@ -159,14 +160,19 @@ func RunRun(args []string) error {
 	var clientProc *managedProc
 
 	startServer := func() {
-		logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: go run . (%s, port %s)", serverDir, port))
-		serverProc = startProc("server", colorGreen, "go", []string{"run", "."}, serverDir, serverEnv)
+		if rustBackend {
+			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: cargo run (%s, port %s)", serverDir, port))
+			serverProc = startProc("server", colorGreen, "cargo", []string{"run"}, serverDir, serverEnv)
+		} else {
+			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: go run . (%s, port %s)", serverDir, port))
+			serverProc = startProc("server", colorGreen, "go", []string{"run", "."}, serverDir, serverEnv)
+		}
 	}
 
 	restartServer := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		logPrefix("gapp", colorCyan, "Go file change detected, restarting server...")
+		logPrefix("gapp", colorCyan, "Server file change detected, restarting server...")
 		stopProcessGroup(serverProc)
 		startServer()
 	}
@@ -178,11 +184,22 @@ func RunRun(args []string) error {
 	clientProc = startProc("client", colorYellow, viteName, viteArgs, clientDir, clientEnv)
 	mu.Unlock()
 
-	goWatcher, err := WatchGoFiles(serverDir, 300*time.Millisecond, restartServer)
-	if err != nil {
-		logPrefix("gapp", colorYellow, "Go watcher failed: "+err.Error())
+	var srvWatcherErr error
+	if rustBackend {
+		srvWatcher, err := WatchRustFiles(serverDir, 400*time.Millisecond, restartServer)
+		srvWatcherErr = err
+		if srvWatcher != nil {
+			defer srvWatcher.Close()
+		}
 	} else {
-		defer goWatcher.Close()
+		srvWatcher, err := WatchGoFiles(serverDir, 300*time.Millisecond, restartServer)
+		srvWatcherErr = err
+		if srvWatcher != nil {
+			defer srvWatcher.Close()
+		}
+	}
+	if srvWatcherErr != nil {
+		logPrefix("gapp", colorYellow, "Server watcher failed: "+srvWatcherErr.Error())
 	}
 
 	if fileExists(protoDir) {

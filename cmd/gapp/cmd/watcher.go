@@ -21,6 +21,16 @@ func WatchGoFiles(dir string, debounce time.Duration, onChange func()) (*fsnotif
 	)
 }
 
+// WatchRustFiles recursively watches .rs files under dir/src and calls onChange after debouncing.
+func WatchRustFiles(dir string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+	return watchFiles(
+		[]string{filepath.Join(dir, "src")},
+		func(name string) bool { return strings.HasSuffix(name, ".rs") },
+		debounce,
+		onChange,
+	)
+}
+
 // WatchCodegenFiles recursively watches .proto files in protoDir and .ts/.tsx files in routesDir.
 func WatchCodegenFiles(protoDir, routesDir string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	return watchFiles(
@@ -50,7 +60,7 @@ func watchFiles(dirs []string, match func(string) bool, debounce time.Duration, 
 				return nil
 			}
 			name := d.Name()
-			if (strings.HasPrefix(name, ".") && name != ".") || name == "vendor" || name == "node_modules" {
+			if (strings.HasPrefix(name, ".") && name != ".") || name == "vendor" || name == "node_modules" || name == "target" {
 				return filepath.SkipDir
 			}
 			return watcher.Add(path)

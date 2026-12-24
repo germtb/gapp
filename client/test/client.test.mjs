@@ -213,8 +213,14 @@ test("Store, StoreRegistry, createRpcProxy: dispatch, hydrate, unregister, stabl
   await assert.rejects(() => rpc.Inc({ n: 6, fail: true }), /boom/);
   assert.equal(store.getState().error, "boom");
 
-  registry.hydrate([{ method: "Inc", request: {}, response: { n: 99 } }]);
+  registry.hydrate([
+    { method: "Inc", request: {}, response: { n: 50 } },
+    { method: "Inc", request: {}, response: { n: 75 } },
+    { method: "Inc", request: {}, response: { n: 99 } },
+  ]);
   assert.equal(store.getState().count, 99);
+  // Batched hydrate notifies listeners once for all 3 entries (previous states.length was 4: send+ok, send+err)
+  assert.equal(states.length, 5);
 
   registry.unregister(store);
   await rpc.Inc({ n: 100 });
@@ -257,6 +263,38 @@ test("decodeAllPreloaded decodes binary batch zero-copy and clears global", asyn
     assert.deepEqual(out, [{ method: "Echo", request: "req", response: "res" }]);
     assert.equal(globalThis.window.__PRELOAD__, undefined);
   } finally {
+    delete globalThis.window;
+  }
+});
+
+test("decodeAllPreloaded fuzz: malformed/truncated binary batches never crash or OOM", async () => {
+  let seed = 1337;
+  const nextByte = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) >>> 24) & 0xff;
+  const decode = (bytes) => bytes.length;
+
+  const edgeCases = [
+    new ArrayBuffer(0),
+    new Uint8Array([0xff, 0xff, 0xff, 0xff]).buffer,
+    new Uint8Array([0, 0, 0, 4, 65, 66]).buffer,
+    new Uint8Array([0, 0, 0, 1, 65, 0xff, 0xff, 0xff, 0xff]).buffer,
+  ];
+  for (let i = 0; i < 200; i++) {
+    const len = nextByte() % 64;
+    const arr = new Uint8Array(len);
+    for (let j = 0; j < len; j++) arr[j] = nextByte();
+    edgeCases.push(arr.buffer);
+  }
+
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    for (const buf of edgeCases) {
+      globalThis.window = { __PRELOAD__: Promise.resolve(buf) };
+      const res = await decodeAllPreloaded({ A: decode }, { A: decode });
+      assert.ok(Array.isArray(res));
+    }
+  } finally {
+    console.warn = origWarn;
     delete globalThis.window;
   }
 });
