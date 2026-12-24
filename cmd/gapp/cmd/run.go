@@ -66,13 +66,19 @@ func RunRun(args []string) error {
 		port = "8080"
 	}
 
-	serverDir := filepath.Join(projectDir, "server")
-	clientDir := filepath.Join(projectDir, "client")
-	rustBackend := isRustProject(projectDir)
+	layout, err := loadProjectLayout(projectDir)
+	if err != nil {
+		printErr("Config", err.Error())
+		return err
+	}
+
+	serverDir := layout.ServerDir
+	clientDir := layout.ClientDir
+	rustBackend := layout.Backend == "rust"
 
 	if !rustBackend && !fileExists(filepath.Join(serverDir, "main.go")) {
-		printErr("Not a gapp project (server/main.go or server/Cargo.toml not found in "+projectDir+")", "")
-		return fmt.Errorf("server entrypoint not found in %s", projectDir)
+		printErr("Not a gapp project (server entrypoint not found in "+serverDir+")", "")
+		return fmt.Errorf("server entrypoint not found in %s", serverDir)
 	}
 
 	var printMu sync.Mutex
@@ -83,8 +89,8 @@ func RunRun(args []string) error {
 	}
 
 	// Run initial codegen synchronously so generated files exist before starting server & vite
-	protoDir := filepath.Join(projectDir, "proto")
-	routesDir := filepath.Join(projectDir, "client", "src", "routes")
+	protoDir := layout.Proto
+	routesDir := layout.RoutesDir
 	if fileExists(protoDir) {
 		logPrefix("gapp", colorCyan, "Running initial codegen...")
 		if err := RunCodegen(codegenArgsForProject(projectDir)); err != nil {
@@ -161,8 +167,9 @@ func RunRun(args []string) error {
 
 	startServer := func() {
 		if rustBackend {
-			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: cargo run (%s, port %s)", serverDir, port))
-			serverProc = startProc("server", colorGreen, "cargo", []string{"run"}, serverDir, serverEnv)
+			cargoArgs := cargoCommandArgs([]string{"run"}, layout.CargoPackage, layout.CargoBin)
+			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: cargo %s (%s, port %s)", strings.Join(cargoArgs, " "), serverDir, port))
+			serverProc = startProc("server", colorGreen, "cargo", cargoArgs, serverDir, serverEnv)
 		} else {
 			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: go run . (%s, port %s)", serverDir, port))
 			serverProc = startProc("server", colorGreen, "go", []string{"run", "."}, serverDir, serverEnv)

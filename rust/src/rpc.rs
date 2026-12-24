@@ -37,6 +37,7 @@ pub struct CorsConfig {
 /// Routes unary protobuf RPC calls through middleware with CSRF, CORS, body limit, and panic recovery.
 pub struct Dispatcher {
     handlers: HashMap<String, RawHandler>,
+    short_index: HashMap<String, Option<String>>, // short -> Some(unique_full) | None (ambiguous)
     middlewares: Vec<Middleware>,
     cors: Option<CorsConfig>,
     max_body_bytes: usize,
@@ -52,9 +53,25 @@ impl Dispatcher {
     pub fn new() -> Self {
         Self {
             handlers: HashMap::new(),
+            short_index: HashMap::new(),
             middlewares: Vec::new(),
             cors: None,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+        }
+    }
+
+    fn index_method(&mut self, key: &str) {
+        if let Some((_, short)) = key.rsplit_once('/') {
+            let short = short.to_string();
+            match self.short_index.get(&short) {
+                None => {
+                    self.short_index.insert(short, Some(key.to_string()));
+                }
+                Some(Some(prev)) if prev == key => {}
+                _ => {
+                    self.short_index.insert(short, None); // ambiguous across services
+                }
+            }
         }
     }
 
@@ -94,12 +111,16 @@ impl Dispatcher {
                 Ok(Bytes::from(out))
             })
         });
-        self.handlers.insert(method.into(), raw);
+        let key = method.into();
+        self.index_method(&key);
+        self.handlers.insert(key, raw);
     }
 
     /// Registers a raw bytes handler.
     pub fn handle_raw(&mut self, method: impl Into<String>, handler: RawHandler) {
-        self.handlers.insert(method.into(), handler);
+        let key = method.into();
+        self.index_method(&key);
+        self.handlers.insert(key, handler);
     }
 
     /// Appends middleware (first added = outermost).
@@ -112,10 +133,22 @@ impl Dispatcher {
         Arc::new(self)
     }
 
-    /// Executes an RPC through the full middleware chain (used by both `/rpc/*` and `PreloadEngine`).
+    /// Executes an RPC through the full middleware chain with fresh extensions.
     pub async fn invoke(
         self: &Arc<Self>,
         headers: HeaderMap,
+        method: String,
+        body: Bytes,
+    ) -> Result<Bytes, RpcError> {
+        self.invoke_with_extensions(headers, Extensions::new(), method, body)
+            .await
+    }
+
+    /// Executes an RPC through the full middleware chain, preserving incoming HTTP extensions.
+    pub async fn invoke_with_extensions(
+        self: &Arc<Self>,
+        headers: HeaderMap,
+        extensions: Extensions,
         method: String,
         body: Bytes,
     ) -> Result<Bytes, RpcError> {
@@ -131,7 +164,7 @@ impl Dispatcher {
         let ctx = RpcContext {
             method,
             headers,
-            extensions: Extensions::new(),
+            extensions,
         };
 
         match AssertUnwindSafe(chain(ctx, body)).catch_unwind().await {
@@ -148,7 +181,8 @@ impl Dispatcher {
     }
 
     fn lookup(&self, headers: &HeaderMap, method: &str) -> Option<&RawHandler> {
-        if let Some(svc) = headers.get("x-rpc-service").and_then(|v| v.to_str().ok())
+        if !method.contains('/')
+            && let Some(svc) = headers.get("x-rpc-service").and_then(|v| v.to_str().ok())
             && !svc.is_empty()
             && let Some(h) = self.handlers.get(&format!("{svc}/{method}"))
         {
@@ -156,6 +190,12 @@ impl Dispatcher {
         }
         if let Some(h) = self.handlers.get(method) {
             return Some(h);
+        }
+        if !method.contains('/') {
+            if let Some(Some(full)) = self.short_index.get(method) {
+                return self.handlers.get(full);
+            }
+            return None;
         }
         if let Some((_, short)) = method.rsplit_once('/') {
             return self.handlers.get(short);
@@ -218,7 +258,10 @@ impl Dispatcher {
             }
         };
 
-        match self.invoke(parts.headers, method, body_bytes).await {
+        match self
+            .invoke_with_extensions(parts.headers, parts.extensions, method, body_bytes)
+            .await
+        {
             Ok(resp_bytes) => {
                 let mut resp = Response::new(Body::from(resp_bytes));
                 *resp.status_mut() = StatusCode::OK;

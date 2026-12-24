@@ -189,6 +189,7 @@ async fn main() {
                 rpcs: vec![],
             },
         ],
+        ..Default::default()
     });
 
     let app = router(dispatcher, preload, assets_dir);

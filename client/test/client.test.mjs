@@ -227,30 +227,201 @@ test("Store, StoreRegistry, createRpcProxy: dispatch, hydrate, unregister, stabl
   assert.equal(store.getState().count, 99);
 });
 
-test("createRpcTransport sends POST /rpc/<Method>, supports methodInPath: false and timeoutMs", async () => {
+test("createRpcTransport sends POST /rpc/<Service>/<Method>, supports methodInPath: false, headers, injectable fetch, onUnauthorized", async () => {
   const seen = [];
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
+  let unauthCount = 0;
+  const mockFetch = async (url, init) => {
     seen.push({ url, headers: init.headers, hasSignal: Boolean(init.signal) });
+    if (String(url).includes("Protected")) {
+      return new Response(
+        JSON.stringify({ code: "UNAUTHENTICATED", message: "expired" }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    }
     return new Response(new Uint8Array([1, 2]));
   };
-  try {
-    await createRpcTransport({
-      url: "/rpc",
-      headers: () => ({ Authorization: "Bearer tok-1" }),
-    }).request("app.Svc", "GetItems", new Uint8Array());
-    await createRpcTransport({ url: "/rpc/auth", methodInPath: false, timeoutMs: 0 }).request("auth.Svc", "Login", new Uint8Array());
 
-    assert.equal(seen[0].url, "/rpc/GetItems");
-    assert.equal(seen[0].headers["X-Rpc-Method"], undefined);
-    assert.equal(seen[0].headers["Authorization"], "Bearer tok-1");
-    assert.equal(seen[0].hasSignal, true);
-    assert.equal(seen[1].url, "/rpc/auth");
-    assert.equal(seen[1].headers["X-Rpc-Method"], "Login");
-    assert.equal(seen[1].hasSignal, false);
-  } finally {
-    globalThis.fetch = origFetch;
+  const t1 = createRpcTransport({
+    url: "/rpc",
+    fetch: mockFetch,
+    headers: async () => ({ Authorization: "Bearer tok-1" }),
+    onUnauthorized: () => { unauthCount++; },
+  });
+  await t1.request("app.Svc", "GetItems", new Uint8Array());
+  await assert.rejects(() => t1.request("app.Svc", "Protected", new Uint8Array()));
+
+  await createRpcTransport({
+    url: "/rpc/auth",
+    fetch: mockFetch,
+    methodInPath: false,
+    timeoutMs: 0,
+  }).request("auth.Svc", "Login", new Uint8Array());
+
+  assert.equal(seen[0].url, "/rpc/app.Svc/GetItems");
+  assert.equal(seen[0].headers["X-Rpc-Method"], undefined);
+  assert.equal(seen[0].headers["Authorization"], "Bearer tok-1");
+  assert.equal(seen[0].hasSignal, true);
+  assert.equal(unauthCount, 1);
+  assert.equal(seen[2].url, "/rpc/auth");
+  assert.equal(seen[2].headers["X-Rpc-Method"], "Login");
+  assert.equal(seen[2].hasSignal, false);
+});
+
+test("Router: history state, entry key, back/forward, repeated query params, selective revalidation & multi-service", async () => {
+  const calls = [];
+  const registry = new StoreRegistry();
+
+  class EventStore extends Store {
+    reduceRpc(state, ev) {
+      if (ev.result.ok) {
+        return { ...state, last: `${ev.fullMethod}:${ev.result.value}` };
+      }
+      return state;
+    }
   }
+  const store = registry.register(new EventStore({ last: "" }));
+
+  const leagueClient = createRpcProxy(
+    {
+      service: "cards.League",
+      async GetActive() {
+        calls.push("cards.League/GetActive");
+        return "league-1";
+      },
+    },
+    { registry },
+  );
+  const sealedClient = createRpcProxy(
+    {
+      service: "cards.Sealed",
+      async GetActive() {
+        calls.push("cards.Sealed/GetActive");
+        return "sealed-1";
+      },
+    },
+    { registry },
+  );
+  const deckClient = createRpcProxy(
+    {
+      service: "cards.Decks",
+      async GetDeck(req) {
+        calls.push(`GetDeck:${req.id}`);
+        return `deck-${req.id}`;
+      },
+    },
+    { registry },
+  );
+
+  const home = { path: "/", factory: () => ({ name: "home" }) };
+  const editDeck = {
+    path: "/decks/edit/:id",
+    factory: (p) => ({
+      name: "edit",
+      id: p.id,
+      rpcs: [{ method: "cards.Decks/GetDeck", params: { id: ":id" } }],
+    }),
+  };
+  const league = {
+    path: "/league",
+    factory: () => ({
+      name: "league",
+      rpcs: [{ method: "cards.League/GetActive" }],
+    }),
+  };
+  const sealed = {
+    path: "/sealed",
+    factory: () => ({
+      name: "sealed",
+      rpcs: [{ method: "cards.Sealed/GetActive" }],
+    }),
+  };
+
+  const router = new Router([home, editDeck, league, sealed], {
+    rpc: {
+      "cards.League": leagueClient,
+      "cards.Sealed": sealedClient,
+      "cards.Decks": deckClient,
+    },
+  });
+
+  // Push with typed state
+  const draftState = { draftTitle: "Clockwork Aggro" };
+  await router.navigate("/decks/edit/123", { state: draftState });
+  const editKey = router.location().key;
+  assert.deepEqual(router.state(), draftState);
+  assert.deepEqual(calls, ["GetDeck:123"]);
+
+  // Query-only update with repeated params preserves history state, entry key, AND does NOT re-fetch GetDeck!
+  await router.updateSearchParams({
+    school: ["clockwork", "voltaic"],
+    type: "unit",
+  });
+  assert.equal(router.location().key, editKey);
+  assert.deepEqual(router.state(), draftState);
+  assert.deepEqual(router.searchParams().getAll("school"), ["clockwork", "voltaic"]);
+  assert.equal(router.searchParams().get("type"), "unit");
+  assert.deepEqual(calls, ["GetDeck:123"]); // selective revalidation skipped unchanged RPC!
+
+  // Update & delete individual query params preserving unrelated params
+  await router.updateSearchParams({ type: null, rarity: "rare" });
+  assert.deepEqual(router.searchParams().getAll("school"), ["clockwork", "voltaic"]);
+  assert.equal(router.searchParams().get("type"), null);
+  assert.equal(router.searchParams().get("rarity"), "rare");
+
+  // Explicit revalidate forces re-fetch
+  await router.revalidate();
+  assert.deepEqual(calls, ["GetDeck:123", "GetDeck:123"]);
+
+  // Multi-service same method name dispatches cleanly without collision
+  await router.navigate("/league");
+  assert.equal(store.getState().last, "cards.League/GetActive:league-1");
+  await router.navigate("/sealed");
+  assert.equal(store.getState().last, "cards.Sealed/GetActive:sealed-1");
+
+  // History back() restores previous URL, key, and state
+  router.go(-2);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(router.location().pathname, "/decks/edit/123");
+  assert.equal(router.location().key, editKey);
+  assert.deepEqual(router.state(), draftState);
+
+  router.cleanup();
+});
+
+test("createRpcProxy latestOnly suppresses stale out-of-order responses from overwriting store", async () => {
+  const resolvers = [];
+  const registry = new StoreRegistry();
+  class SearchStore extends Store {
+    reduceRpc(state, ev) {
+      if (ev.method === "Search" && ev.result.ok) {
+        return { query: ev.result.value };
+      }
+      return state;
+    }
+  }
+  const store = registry.register(new SearchStore({ query: "" }));
+  const rpc = createRpcProxy(
+    {
+      service: "cards.Catalog",
+      Search(req) {
+        return new Promise((resolve) => resolvers.push(() => resolve(req.q)));
+      },
+    },
+    { registry, latestOnly: true },
+  );
+
+  const p1 = rpc.Search({ q: "stale-first" });
+  const p2 = rpc.Search({ q: "fresh-second" });
+
+  // Second finishes before first
+  resolvers[1]();
+  await p2;
+  assert.equal(store.getState().query, "fresh-second");
+
+  // First finishes late -> must NOT overwrite fresh-second
+  resolvers[0]();
+  await p1;
+  assert.equal(store.getState().query, "fresh-second");
 });
 
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {

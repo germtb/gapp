@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Router, Store } from "@gapp/client";
-import { useStore, shallowEqual, useCurrentRoute, useIsNavigating } from "../dist/index.js";
+import {
+  useStore,
+  shallowEqual,
+  useCurrentRoute,
+  useIsNavigating,
+  RouterProvider,
+  Link,
+  RouteView,
+  useParams,
+  useSearchParams,
+  useIsActive,
+} from "../dist/index.js";
 
 test("shallowEqual compares primitives, arrays, and plain objects", () => {
   assert.equal(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "x" }), true);
@@ -81,5 +92,48 @@ test("useCurrentRoute and useIsNavigating reflect route and pending state", asyn
 
   await router.navigate("/missing");
   assert.equal(renderToStaticMarkup(React.createElement(Page)), "<div>404:idle</div>");
+  router.cleanup();
+});
+
+test("RouterProvider, Link, RouteView, useParams, useSearchParams, useIsActive", async () => {
+  function DeckView() {
+    const params = useParams();
+    const [sp] = useSearchParams();
+    const active = useIsActive("/decks");
+    return React.createElement(
+      "section",
+      null,
+      `${params.id}:${sp.getAll("school").join("+")}:${active}`,
+      React.createElement(Link, { to: "/decks/edit/9", activeClassName: "on" }, "Edit"),
+    );
+  }
+
+  const router = new Router([
+    { path: "/", factory: () => ({ component: () => React.createElement("p", null, "home") }) },
+    { path: "/decks/edit/:id", factory: () => ({ component: DeckView }) },
+  ]);
+
+  await router.navigate("/decks/edit/9?school=clockwork&school=voltaic");
+  const html = renderToStaticMarkup(
+    React.createElement(
+      RouterProvider,
+      { router },
+      React.createElement(RouteView, { notFound: React.createElement("p", null, "nf") }),
+    ),
+  );
+  assert.ok(html.includes("9:clockwork+voltaic:true"), html);
+  assert.ok(html.includes('href="/decks/edit/9"'), html);
+  assert.ok(html.includes('aria-current="page"'), html);
+  assert.ok(html.includes('class="on"'), html);
+
+  await router.navigate("/unknown");
+  const nf = renderToStaticMarkup(
+    React.createElement(
+      RouterProvider,
+      { router },
+      React.createElement(RouteView, { notFound: React.createElement("p", null, "nf") }),
+    ),
+  );
+  assert.equal(nf, "<p>nf</p>");
   router.cleanup();
 });

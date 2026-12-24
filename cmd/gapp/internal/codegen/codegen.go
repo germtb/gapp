@@ -175,8 +175,38 @@ func parseGoPackage(goPkg string) (importPath, alias string) {
 	return importPath, alias
 }
 
+// qualifiedRPCName returns "<pkg>.<Service>/<Method>" (or "<Service>/<Method>" when package is empty).
+func qualifiedRPCName(pkg, service, method string) string {
+	if pkg != "" {
+		return pkg + "." + service + "/" + method
+	}
+	return service + "/" + method
+}
+
+// StreamingRPCs lists all client/server/bidi streaming RPCs found in protoFiles so codegen can warn cleanly.
+func StreamingRPCs(req *pluginpb.CodeGeneratorRequest, protoFiles []string) []string {
+	targetSet := make(map[string]struct{}, len(protoFiles))
+	for _, f := range protoFiles {
+		targetSet[f] = struct{}{}
+	}
+	var out []string
+	for _, fd := range req.ProtoFile {
+		if _, ok := targetSet[fd.GetName()]; !ok {
+			continue
+		}
+		for _, svc := range fd.Service {
+			for _, m := range svc.Method {
+				if m.GetClientStreaming() || m.GetServerStreaming() {
+					out = append(out, qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName()))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // GenerateServiceGo generates typed Go server interfaces and Dispatcher registration helpers for services in protoFile.
-// Resolves cross-package message imports (e.g. google.protobuf.Empty -> emptypb.Empty).
+// Registers service-qualified RPC keys ("<pkg>.<Service>/<Method>") and resolves cross-package message imports.
 func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageName string) string {
 	var svcFD *descriptorpb.FileDescriptorProto
 	var services []*descriptorpb.ServiceDescriptorProto
@@ -216,9 +246,8 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 		return defAlias + "." + short
 	}
 
-	// Pre-resolve types so imports are collected before emitting header
 	type resolvedMethod struct {
-		name, inType, outType string
+		name, qualified, inType, outType string
 	}
 	type resolvedService struct {
 		name    string
@@ -232,9 +261,10 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 				continue
 			}
 			rs.methods = append(rs.methods, resolvedMethod{
-				name:    m.GetName(),
-				inType:  resolveGoType(m.GetInputType()),
-				outType: resolveGoType(m.GetOutputType()),
+				name:      m.GetName(),
+				qualified: qualifiedRPCName(svcFD.GetPackage(), svc.GetName(), m.GetName()),
+				inType:    resolveGoType(m.GetInputType()),
+				outType:   resolveGoType(m.GetOutputType()),
 			})
 		}
 		resolved = append(resolved, rs)
@@ -275,7 +305,7 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 
 		b.WriteString(fmt.Sprintf("func Register%s(d *gapp.Dispatcher, srv %sServer) {\n", svc.name, svc.name))
 		for _, m := range svc.methods {
-			b.WriteString(fmt.Sprintf("\tgapp.Handle(d, %q, srv.%s)\n", m.name, m.name))
+			b.WriteString(fmt.Sprintf("\tgapp.Handle(d, %q, srv.%s)\n", m.qualified, m.name))
 		}
 		b.WriteString("}\n")
 	}
@@ -284,6 +314,7 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 }
 
 // GeneratePreloadTS generates client/src/generated/preload.ts decoders and typed RpcMethod union for all unary RPCs.
+// Always emits service-qualified keys ("pkg.Service/Method") plus short aliases only when unambiguous (prevents TS1117).
 func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string) string {
 	targetSet := make(map[string]struct{}, len(protoFiles))
 	for _, f := range protoFiles {
@@ -293,10 +324,11 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	msgFiles := indexMessageFiles(req)
 
 	type unaryRPC struct {
-		method, reqType, respType string
+		shortName, qualified, reqType, respType string
 	}
 
 	var rpcs []unaryRPC
+	shortCounts := make(map[string]int)
 	importsByModule := make(map[string]map[string]struct{})
 	var moduleOrder []string
 
@@ -326,11 +358,14 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				}
 				reqType := addImport(fd.GetName(), m.GetInputType())
 				respType := addImport(fd.GetName(), m.GetOutputType())
+				qName := qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName())
 				rpcs = append(rpcs, unaryRPC{
-					method:   m.GetName(),
-					reqType:  reqType,
-					respType: respType,
+					shortName: m.GetName(),
+					qualified: qName,
+					reqType:   reqType,
+					respType:  respType,
 				})
+				shortCounts[m.GetName()]++
 			}
 		}
 	}
@@ -355,7 +390,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	if len(rpcs) > 0 {
 		var methodLiterals []string
 		for _, r := range rpcs {
-			methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.method))
+			methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.qualified))
+			if shortCounts[r.shortName] == 1 {
+				methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.shortName))
+			}
 		}
 		b.WriteString("\nexport type RpcMethod = " + strings.Join(methodLiterals, " | ") + ";\n")
 	} else {
@@ -365,11 +403,17 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 
 	b.WriteString("\nconst requestDecoders: DecoderMap = {\n")
 	for _, r := range rpcs {
-		b.WriteString(fmt.Sprintf("  %s: (bytes) => %s.decode(bytes),\n", r.method, r.reqType))
+		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.reqType))
+		if shortCounts[r.shortName] == 1 {
+			b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.shortName, r.reqType))
+		}
 	}
 	b.WriteString("};\n\nconst responseDecoders: DecoderMap = {\n")
 	for _, r := range rpcs {
-		b.WriteString(fmt.Sprintf("  %s: (bytes) => %s.decode(bytes),\n", r.method, r.respType))
+		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.respType))
+		if shortCounts[r.shortName] == 1 {
+			b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.shortName, r.respType))
+		}
 	}
 	b.WriteString("};\n\nexport function decodePreloaded() {\n")
 	b.WriteString("  return decodeAllPreloaded(requestDecoders, responseDecoders);\n")

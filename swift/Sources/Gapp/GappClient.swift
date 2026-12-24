@@ -79,7 +79,7 @@ public final class GappClient: @unchecked Sendable {
         body: Data = Data(),
         options: GappCallOptions = .init()
     ) async throws -> Data {
-        let endpoint = makeEndpointURL(method: method)
+        let endpoint = makeEndpointURL(service: options.service, method: method)
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
         req.timeoutInterval = options.timeout ?? defaultTimeout
@@ -147,13 +147,16 @@ public final class GappClient: @unchecked Sendable {
         #endif
     }
 
-    private func makeEndpointURL(method: String) -> URL {
+    private func makeEndpointURL(service: String?, method: String) -> URL {
         let trimmedBase = rpcPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var url = baseURL
         if !trimmedBase.isEmpty {
             url = url.appendingPathComponent(trimmedBase)
         }
         if methodInPath {
+            if let service, !service.isEmpty, !method.contains("/") {
+                url = url.appendingPathComponent(service)
+            }
             url = url.appendingPathComponent(method)
         }
         return url

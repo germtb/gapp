@@ -22,8 +22,9 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		outType   string
 	}
 	type swiftService struct {
-		name    string
-		methods []swiftMethod
+		name        string
+		fullService string
+		methods     []swiftMethod
 	}
 
 	var services []swiftService
@@ -32,7 +33,11 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			continue
 		}
 		for _, svc := range fd.Service {
-			ss := swiftService{name: svc.GetName()}
+			fullSvc := svc.GetName()
+			if pkg := fd.GetPackage(); pkg != "" {
+				fullSvc = pkg + "." + svc.GetName()
+			}
+			ss := swiftService{name: svc.GetName(), fullService: fullSvc}
 			for _, m := range svc.Method {
 				if m.GetClientStreaming() || m.GetServerStreaming() {
 					continue
@@ -67,7 +72,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 				"\n    public func %s(\n        _ request: %s = .init(),\n        options: GappCallOptions = .init()\n    ) async throws -> %s {\n",
 				m.swiftName, m.inType, m.outType,
 			))
-			b.WriteString(fmt.Sprintf("        try await client.call(%q, request: request, options: options)\n", m.protoName))
+			b.WriteString(fmt.Sprintf("        var opts = options\n        if opts.service == nil { opts.service = %q }\n", svc.fullService))
+			b.WriteString(fmt.Sprintf("        return try await client.call(%q, request: request, options: opts)\n", m.protoName))
 			b.WriteString("    }\n")
 		}
 		b.WriteString("}\n")

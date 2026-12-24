@@ -5,17 +5,26 @@ type MethodNames<T> = {
 }[keyof T] &
   string;
 
-type RequestType<T> = T extends (req: infer R) => any ? R : never;
+type RequestType<T> = T extends (req: infer R, ...rest: any[]) => any ? R : never;
 
-type ResponseType<T> = T extends (req: any) => Promise<infer R> ? R : never;
+type ResponseType<T> = T extends (req: any, ...rest: any[]) => Promise<infer R>
+  ? R
+  : never;
 
-export type RpcRequestFromService<T> = {
-  [K in MethodNames<T>]: { method: K; request: RequestType<T[K]> };
+export type RpcRequestFromService<T, S extends string = string> = {
+  [K in MethodNames<T>]: {
+    service?: S;
+    method: K;
+    fullMethod?: string;
+    request: RequestType<T[K]>;
+  };
 }[MethodNames<T>];
 
-export type RpcResultFromService<T> = {
+export type RpcResultFromService<T, S extends string = string> = {
   [K in MethodNames<T>]: {
+    service?: S;
     method: K;
+    fullMethod?: string;
     request: RequestType<T[K]>;
     result: Result<ResponseType<T[K]>, Error>;
   };

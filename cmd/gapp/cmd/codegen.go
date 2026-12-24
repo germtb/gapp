@@ -13,13 +13,14 @@ import (
 
 func RunCodegen(args []string) error {
 	fs := flag.NewFlagSet("codegen", flag.ContinueOnError)
+	projectFlag := fs.String("project", ".", "Project root directory (reads gapp.json if present)")
 	backendFlag := fs.String("backend", "", "Server backend: go or rust (auto-detected if empty)")
-	protoFlag := fs.String("proto", "proto", "Proto directory or file path")
-	goOutFlag := fs.String("go-out", "server/generated", "Go output directory")
-	rustOutFlag := fs.String("rust-out", "server/src/generated", "Rust output directory")
-	tsOutFlag := fs.String("ts-out", "client/src/generated", "TypeScript output directory")
+	protoFlag := fs.String("proto", "", "Proto directory or file path")
+	goOutFlag := fs.String("go-out", "", "Go output directory")
+	rustOutFlag := fs.String("rust-out", "", "Rust output directory")
+	tsOutFlag := fs.String("ts-out", "", "TypeScript output directory")
 	swiftOutFlag := fs.String("swift-out", "", "Optional Swift output directory (runs protoc-gen-swift + GappService.swift)")
-	routesDirFlag := fs.String("routes-dir", "client/src/routes", "Routes directory for preload config")
+	routesDirFlag := fs.String("routes-dir", "", "Routes directory for preload config")
 	preloadOutFlag := fs.String("preload-out", "", "Preload config output path (auto-detected per backend)")
 	forceFlag := fs.Bool("force", false, "Force codegen even if proto hasn't changed")
 	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes config, skip proto compilation")
@@ -28,41 +29,69 @@ func RunCodegen(args []string) error {
 		return err
 	}
 
-	protoPath := *protoFlag
+	setFlags := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+
+	layout, err := loadProjectLayout(*projectFlag)
+	if err != nil {
+		printErr("Config", err.Error())
+		return err
+	}
+
+	backend := layout.Backend
+	if setFlags["backend"] {
+		backend = *backendFlag
+	}
+	protoPath := layout.Proto
+	if setFlags["proto"] {
+		protoPath = *protoFlag
+	}
+	goOut := layout.GoOut
+	if setFlags["go-out"] {
+		goOut = *goOutFlag
+	}
+	rustOut := layout.RustOut
+	if setFlags["rust-out"] {
+		rustOut = *rustOutFlag
+	}
+	tsOut := layout.TSOut
+	if setFlags["ts-out"] {
+		tsOut = *tsOutFlag
+	}
+	swiftOut := layout.SwiftOut
+	if setFlags["swift-out"] {
+		swiftOut = *swiftOutFlag
+	}
+	routesDir := layout.RoutesDir
+	if setFlags["routes-dir"] {
+		routesDir = *routesDirFlag
+	}
+
+	preloadOut := layout.PreloadOut
+	if setFlags["preload-out"] {
+		preloadOut = *preloadOutFlag
+	} else if setFlags["rust-out"] && backend == "rust" {
+		preloadOut = filepath.Join(rustOut, "preload_routes.rs")
+	} else if setFlags["go-out"] && backend == "go" {
+		preloadOut = filepath.Join(goOut, "preload_routes.go")
+	} else if setFlags["backend"] {
+		if backend == "rust" {
+			preloadOut = filepath.Join(rustOut, "preload_routes.rs")
+		} else {
+			preloadOut = filepath.Join(goOut, "preload_routes.go")
+		}
+	}
+
 	protoDir := protoPath
 	if info, err := os.Stat(protoPath); err == nil && !info.IsDir() {
 		protoDir = filepath.Dir(protoPath)
 	}
-	projectDir := filepath.Dir(protoDir)
-	if filepath.Base(protoDir) != "proto" {
-		projectDir = "."
-	}
-
-	backend := *backendFlag
-	if backend == "" {
-		if isRustProject(projectDir) {
-			backend = "rust"
-		} else {
-			backend = "go"
-		}
-	}
-
-	routesDir := *routesDirFlag
-	preloadOut := *preloadOutFlag
-	if preloadOut == "" {
-		if backend == "rust" {
-			preloadOut = filepath.Join(projectDir, "server", "src", "generated", "preload_routes.rs")
-		} else {
-			preloadOut = filepath.Join(projectDir, "server", "generated", "preload_routes.go")
-		}
+	projectDir := layout.ProjectDir
+	if !setFlags["project"] && filepath.Base(protoDir) == "proto" {
+		projectDir = filepath.Dir(protoDir)
 	}
 
 	if !*preloadOnlyFlag {
-		goOut := *goOutFlag
-		rustOut := *rustOutFlag
-		tsOut := *tsOutFlag
-		swiftOut := *swiftOutFlag
-
 		info, err := os.Stat(protoPath)
 		if err != nil {
 			printErr("Proto path: "+protoPath, "not found")
@@ -127,6 +156,9 @@ func RunCodegen(args []string) error {
 				printErr("Proto compilation", err.Error())
 				return fmt.Errorf("proto compilation failed: %w", err)
 			}
+			for _, streamMethod := range codegen.StreamingRPCs(req, protoFiles) {
+				printWarn("Skipping streaming RPC " + streamMethod + " (gapp codegen supports unary RPCs only)")
+			}
 			printOK("Proto compilation")
 
 			// Step 2: Backend server codegen (Go or Rust)
@@ -186,7 +218,7 @@ func RunCodegen(args []string) error {
 			}
 
 			// Step 3: Generate TypeScript code via protoc-gen-ts_proto (binary-only)
-			tsPlugin, err := findTsProtoPlugin(tsOut, projectDir)
+			tsPlugin, err := findTsProtoPlugin(tsOut, projectDir, layout.ClientDir)
 			if err != nil {
 				printErr("TypeScript codegen", err.Error())
 				return err
@@ -262,36 +294,40 @@ func RunCodegen(args []string) error {
 		}
 	}
 
-	// Step 4: Regenerate server preload routes config (writes only if changed)
-	if routesDir != "" && preloadOut != "" {
-		if _, err := os.Stat(routesDir); err == nil {
-			routes, err := codegen.ScanRoutes(routesDir)
-			if err != nil {
-				printErr("Preload config", err.Error())
-				return fmt.Errorf("preload config generation failed: %w", err)
+	// Step 4: Always emit a valid preload routes file (even if routesDir does not exist)
+	if preloadOut != "" {
+		var routes []codegen.RoutePreload
+		if routesDir != "" {
+			if _, err := os.Stat(routesDir); err == nil {
+				var err error
+				routes, err = codegen.ScanRoutes(routesDir)
+				if err != nil {
+					printErr("Preload config", err.Error())
+					return fmt.Errorf("preload config generation failed: %w", err)
+				}
 			}
+		}
 
-			var outCode string
-			if backend == "rust" {
-				outCode = codegen.GeneratePreloadRust(routes)
-			} else {
-				pkgName := filepath.Base(filepath.Dir(preloadOut))
-				outCode = codegen.GeneratePreloadGo(routes, pkgName)
-			}
+		var outCode string
+		if backend == "rust" {
+			outCode = codegen.GeneratePreloadRust(routes)
+		} else {
+			pkgName := filepath.Base(filepath.Dir(preloadOut))
+			outCode = codegen.GeneratePreloadGo(routes, pkgName)
+		}
 
-			changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(outCode))
-			if err != nil {
-				printErr("Preload config", err.Error())
-				return fmt.Errorf("writing preload config: %w", err)
-			}
-			switch {
-			case !changed:
-				printOK("Preload config unchanged")
-			case len(routes) == 0:
-				printOK("Preload config → " + preloadOut + " (no preloaded routes)")
-			default:
-				printOK("Preload config → " + preloadOut)
-			}
+		changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(outCode))
+		if err != nil {
+			printErr("Preload config", err.Error())
+			return fmt.Errorf("writing preload config: %w", err)
+		}
+		switch {
+		case !changed:
+			printOK("Preload config unchanged")
+		case len(routes) == 0:
+			printOK("Preload config → " + preloadOut + " (no preloaded routes)")
+		default:
+			printOK("Preload config → " + preloadOut)
 		}
 	}
 
@@ -303,9 +339,15 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-func findTsProtoPlugin(tsOutDir, projectDir string) (string, error) {
+func findTsProtoPlugin(tsOutDir, projectDir, clientDir string) (string, error) {
+	candidates := []string{}
+	if clientDir != "" {
+		candidates = append(candidates, filepath.Join(clientDir, "node_modules", ".bin", "protoc-gen-ts_proto"))
+	}
 	if projectDir != "" {
-		candidate := filepath.Join(projectDir, "client", "node_modules", ".bin", "protoc-gen-ts_proto")
+		candidates = append(candidates, filepath.Join(projectDir, "client", "node_modules", ".bin", "protoc-gen-ts_proto"))
+	}
+	for _, candidate := range candidates {
 		if fileExists(candidate) {
 			return filepath.Abs(candidate)
 		}
@@ -329,5 +371,5 @@ func findTsProtoPlugin(tsOutDir, projectDir string) (string, error) {
 	if path, err := exec.LookPath("protoc-gen-ts_proto"); err == nil {
 		return path, nil
 	}
-	return "", fmt.Errorf("protoc-gen-ts_proto not found. Run: cd client && npm install")
+	return "", fmt.Errorf("protoc-gen-ts_proto not found. Run: npm install in your client directory")
 }

@@ -95,27 +95,35 @@ type PageMeta struct {
 
 // PreloadEngineConfig configures a PreloadEngine.
 type PreloadEngineConfig struct {
-	Routes       []RouteSpec
-	Dispatcher   *Dispatcher
-	BuildRequest func(method string, params map[string]string) (proto.Message, error)
-	HeadFunc     func(r *http.Request, pattern string, params map[string]string) PageMeta
-	ManifestPath string // defaults to "public/.vite/manifest.json"
-	PublicDir    string // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
-	AppName      string // defaults to APP_NAME env or "App"
+	Routes         []RouteSpec
+	Dispatcher     *Dispatcher
+	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
+	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
+	ManifestPath   string   // defaults to "public/.vite/manifest.json"
+	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
+	AppName        string   // defaults to APP_NAME env or "App"
+	Viewport       string   // defaults to "width=device-width, initial-scale=1.0"
+	ExtraHead      string   // optional raw HTML appended inside <head> (favicons, fonts, preload hints)
+	SkipPrefixes   []string // extra path prefixes excluded from SPA HTML fallback
+	AllowedMethods []string // optional allowlist of read-only RPC methods permitted during preload
 }
 
 // PreloadEngine handles route-based binary RPC preloading and early-flushed HTML serving.
 type PreloadEngine struct {
-	routes       []compiledRoute
-	dispatcher   *Dispatcher
-	buildRequest func(method string, params map[string]string) (proto.Message, error)
-	headFunc     func(r *http.Request, pattern string, params map[string]string) PageMeta
-	appName      string
-	assets       assets
-	headPrefix   []byte
-	headSuffix   []byte
-	staticHTML   []byte
-	staticFiles  map[string]string // "/favicon.ico" -> "public/favicon.ico"
+	routes         []compiledRoute
+	dispatcher     *Dispatcher
+	buildRequest   func(method string, params map[string]string) (proto.Message, error)
+	headFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
+	appName        string
+	viewport       string
+	extraHead      string
+	skipPrefixes   []string
+	allowedMethods map[string]struct{}
+	assets         assets
+	headPrefix     []byte
+	headSuffix     []byte
+	staticHTML     []byte
+	staticFiles    map[string]string // "/favicon.ico" -> "public/favicon.ico"
 
 	mu      sync.Mutex
 	pending map[string]*pendingPreload
@@ -138,9 +146,21 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 	if appName == "" {
 		appName = "App"
 	}
+	viewport := config.Viewport
+	if viewport == "" {
+		viewport = "width=device-width, initial-scale=1.0"
+	}
+
+	var allowed map[string]struct{}
+	if len(config.AllowedMethods) > 0 {
+		allowed = make(map[string]struct{}, len(config.AllowedMethods))
+		for _, m := range config.AllowedMethods {
+			allowed[m] = struct{}{}
+		}
+	}
 
 	a := loadAssetsFromManifest(manifestPath)
-	prefix, suffix := buildHTMLShell(PageMeta{Title: appName, Description: appName}, a)
+	prefix, suffix := buildHTMLShell(PageMeta{Title: appName, Description: appName}, a, viewport, config.ExtraHead)
 	staticHTML := make([]byte, len(prefix)+len(suffix))
 	copy(staticHTML, prefix)
 	copy(staticHTML[len(prefix):], suffix)
@@ -153,17 +173,21 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 	}
 
 	return &PreloadEngine{
-		routes:       compiled,
-		dispatcher:   config.Dispatcher,
-		buildRequest: config.BuildRequest,
-		headFunc:     config.HeadFunc,
-		appName:      appName,
-		assets:       a,
-		headPrefix:   prefix,
-		headSuffix:   suffix,
-		staticHTML:   staticHTML,
-		staticFiles:  indexRootStaticFiles(publicDir),
-		pending:      make(map[string]*pendingPreload),
+		routes:         compiled,
+		dispatcher:     config.Dispatcher,
+		buildRequest:   config.BuildRequest,
+		headFunc:       config.HeadFunc,
+		appName:        appName,
+		viewport:       viewport,
+		extraHead:      config.ExtraHead,
+		skipPrefixes:   slices.Clone(config.SkipPrefixes),
+		allowedMethods: allowed,
+		assets:         a,
+		headPrefix:     prefix,
+		headSuffix:     suffix,
+		staticHTML:     staticHTML,
+		staticFiles:    indexRootStaticFiles(publicDir),
+		pending:        make(map[string]*pendingPreload),
 	}
 }
 
@@ -203,12 +227,14 @@ func compileRoute(spec RouteSpec) compiledRoute {
 	return compiledRoute{spec: spec, segments: segs, hasParams: hasParams}
 }
 
-func appendHeadPrefix(dst []byte, meta PageMeta, a assets) []byte {
+func appendHeadPrefix(dst []byte, meta PageMeta, a assets, viewport, extraHead string) []byte {
 	title := html.EscapeString(meta.Title)
 	desc := html.EscapeString(meta.Description)
 	js := html.EscapeString(a.JS)
 
-	dst = append(dst, `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>`...)
+	dst = append(dst, `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="`...)
+	dst = append(dst, html.EscapeString(viewport)...)
+	dst = append(dst, `" /><title>`...)
 	dst = append(dst, title...)
 	dst = append(dst, `</title>`...)
 	if desc != "" {
@@ -230,6 +256,9 @@ func appendHeadPrefix(dst []byte, meta PageMeta, a assets) []byte {
 		dst = append(dst, html.EscapeString(meta.Canonical)...)
 		dst = append(dst, `">`...)
 	}
+	if extraHead != "" {
+		dst = append(dst, extraHead...)
+	}
 	dst = append(dst, `<link rel="modulepreload" crossorigin href="`...)
 	dst = append(dst, js...)
 	dst = append(dst, `">`...)
@@ -241,8 +270,8 @@ func appendHeadPrefix(dst []byte, meta PageMeta, a assets) []byte {
 	return dst
 }
 
-func buildHTMLShell(meta PageMeta, a assets) (prefix, suffix []byte) {
-	prefix = appendHeadPrefix(make([]byte, 0, 512), meta, a)
+func buildHTMLShell(meta PageMeta, a assets, viewport, extraHead string) (prefix, suffix []byte) {
+	prefix = appendHeadPrefix(make([]byte, 0, 512), meta, a, viewport, extraHead)
 	suffix = []byte(`<script type="module" crossorigin src="` + html.EscapeString(a.JS) + `"></script></head><body><div id="root"></div></body></html>`)
 	return prefix, suffix
 }
@@ -279,6 +308,12 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		strings.HasPrefix(r.URL.Path, "/__preload") {
 		http.NotFound(w, r)
 		return
+	}
+	for _, pref := range p.skipPrefixes {
+		if strings.HasPrefix(r.URL.Path, pref) {
+			http.NotFound(w, r)
+			return
+		}
 	}
 
 	if len(p.staticFiles) > 0 {
@@ -325,7 +360,7 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		if meta.Description == "" {
 			meta.Description = meta.Title
 		}
-		buf = appendHeadPrefix(buf, meta, p.assets)
+		buf = appendHeadPrefix(buf, meta, p.assets, p.viewport, p.extraHead)
 	} else {
 		buf = append(buf, p.headPrefix...)
 	}
@@ -521,7 +556,25 @@ func (p *PreloadEngine) runSpec(r *http.Request, spec RpcSpec, routeParams map[s
 	return preloadedEntry{method: spec.Method, req: reqBytes, resp: respBytes}, true
 }
 
+func (p *PreloadEngine) isPreloadAllowed(method string) bool {
+	if len(p.allowedMethods) == 0 {
+		return true
+	}
+	if _, ok := p.allowedMethods[method]; ok {
+		return true
+	}
+	if idx := strings.LastIndexByte(method, '/'); idx != -1 {
+		_, ok := p.allowedMethods[method[idx+1:]]
+		return ok
+	}
+	return false
+}
+
 func (p *PreloadEngine) buildSpecRequest(spec RpcSpec, routeParams map[string]string, routeQuery string) ([]byte, bool) {
+	if !p.isPreloadAllowed(spec.Method) {
+		slog.Debug("Preload: method not in AllowedMethods", "method", spec.Method)
+		return nil, false
+	}
 	rpcParams, ok := substituteParams(spec.Params, routeParams, routeQuery)
 	if !ok {
 		slog.Debug("Preload: skipping unsubstituted params", "method", spec.Method)

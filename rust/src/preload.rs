@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use http::{Extensions, HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::Deserialize;
 use tokio::sync::watch;
@@ -59,14 +59,21 @@ pub type BuildRequestFn =
 pub type HeadFn =
     Arc<dyn Fn(&HeaderMap, &str, &HashMap<String, String>) -> PageMeta + Send + Sync>;
 
+pub type ExtendContextFn = Arc<dyn Fn(&HeaderMap, &mut Extensions) + Send + Sync>;
+
 pub struct PreloadEngineConfig {
     pub routes: Vec<RouteSpec>,
     pub dispatcher: Option<Arc<Dispatcher>>,
     pub build_request: Option<BuildRequestFn>,
     pub head_func: Option<HeadFn>,
+    pub extend_context: Option<ExtendContextFn>,
     pub manifest_path: String,
     pub public_dir: String,
     pub app_name: String,
+    pub viewport: String,
+    pub extra_head: String,
+    pub skip_prefixes: Vec<String>,
+    pub allowed_methods: Option<HashSet<String>>,
 }
 
 impl Default for PreloadEngineConfig {
@@ -76,9 +83,14 @@ impl Default for PreloadEngineConfig {
             dispatcher: None,
             build_request: None,
             head_func: None,
+            extend_context: None,
             manifest_path: "public/.vite/manifest.json".to_string(),
             public_dir: "public".to_string(),
             app_name: String::new(),
+            viewport: "width=device-width, initial-scale=1.0".to_string(),
+            extra_head: String::new(),
+            skip_prefixes: Vec::new(),
+            allowed_methods: None,
         }
     }
 }
@@ -114,7 +126,12 @@ pub struct PreloadEngine {
     dispatcher: Option<Arc<Dispatcher>>,
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
+    extend_context: Option<ExtendContextFn>,
     app_name: String,
+    viewport: String,
+    extra_head: String,
+    skip_prefixes: Vec<String>,
+    allowed_methods: Option<HashSet<String>>,
     assets: Assets,
     head_prefix: Vec<u8>,
     head_suffix: Vec<u8>,
@@ -140,6 +157,11 @@ impl PreloadEngine {
         } else {
             std::env::var("APP_NAME").unwrap_or_else(|_| "App".to_string())
         };
+        let viewport = if config.viewport.is_empty() {
+            "width=device-width, initial-scale=1.0".to_string()
+        } else {
+            config.viewport
+        };
 
         let assets = load_assets_from_manifest(&manifest_path);
         let default_meta = PageMeta {
@@ -147,7 +169,8 @@ impl PreloadEngine {
             description: app_name.clone(),
             ..Default::default()
         };
-        let (head_prefix, head_suffix) = build_html_shell(&default_meta, &assets);
+        let (head_prefix, head_suffix) =
+            build_html_shell(&default_meta, &assets, &viewport, &config.extra_head);
         let mut static_html = Vec::with_capacity(head_prefix.len() + head_suffix.len());
         static_html.extend_from_slice(&head_prefix);
         static_html.extend_from_slice(&head_suffix);
@@ -161,7 +184,12 @@ impl PreloadEngine {
             dispatcher: config.dispatcher,
             build_request: config.build_request,
             head_func: config.head_func,
+            extend_context: config.extend_context,
             app_name,
+            viewport,
+            extra_head: config.extra_head,
+            skip_prefixes: config.skip_prefixes,
+            allowed_methods: config.allowed_methods,
             assets,
             head_prefix,
             head_suffix,
@@ -174,7 +202,10 @@ impl PreloadEngine {
     /// Serves root static files from `public/` or flushes the HTML shell with in-flight binary preloads.
     pub async fn serve_html(self: Arc<Self>, req: Request<Body>) -> Response {
         let path = req.uri().path();
-        if path.starts_with("/assets/") || path.starts_with("/rpc") || path.starts_with("/__preload")
+        if path.starts_with("/assets/")
+            || path.starts_with("/rpc")
+            || path.starts_with("/__preload")
+            || self.skip_prefixes.iter().any(|p| path.starts_with(p))
         {
             return StatusCode::NOT_FOUND.into_response();
         }
@@ -220,7 +251,7 @@ impl PreloadEngine {
             if meta.description.is_empty() {
                 meta.description = meta.title.clone();
             }
-            append_head_prefix(&mut buf, &meta, &self.assets);
+            append_head_prefix(&mut buf, &meta, &self.assets, &self.viewport, &self.extra_head);
         } else {
             buf.extend_from_slice(&self.head_prefix);
         }
@@ -387,6 +418,19 @@ impl PreloadEngine {
         encode_preloaded_batch(&entries)
     }
 
+    fn is_preload_allowed(&self, method: &str) -> bool {
+        let Some(allowed) = &self.allowed_methods else {
+            return true;
+        };
+        if allowed.contains(method) {
+            return true;
+        }
+        if let Some((_, short)) = method.rsplit_once('/') {
+            return allowed.contains(short);
+        }
+        false
+    }
+
     async fn run_spec(
         &self,
         dispatcher: &Arc<Dispatcher>,
@@ -395,6 +439,9 @@ impl PreloadEngine {
         route_params: &HashMap<String, String>,
         route_query: &str,
     ) -> Option<PreloadedEntry> {
+        if !self.is_preload_allowed(&spec.method) {
+            return None;
+        }
         let rpc_params = substitute_params(&spec.params, route_params, route_query)?;
         let req_bytes = if rpc_params.is_empty() {
             Bytes::new()
@@ -403,8 +450,13 @@ impl PreloadEngine {
             builder(&spec.method, &rpc_params).ok()?
         };
 
+        let mut ext = Extensions::new();
+        if let Some(extend) = &self.extend_context {
+            extend(headers, &mut ext);
+        }
+
         let resp_bytes = dispatcher
-            .invoke(headers.clone(), spec.method.clone(), req_bytes.clone())
+            .invoke_with_extensions(headers.clone(), ext, spec.method.clone(), req_bytes.clone())
             .await
             .ok()?;
 
@@ -563,12 +615,22 @@ fn html_escape(s: &str) -> String {
     out
 }
 
-fn append_head_prefix(dst: &mut Vec<u8>, meta: &PageMeta, assets: &Assets) {
+fn append_head_prefix(
+    dst: &mut Vec<u8>,
+    meta: &PageMeta,
+    assets: &Assets,
+    viewport: &str,
+    extra_head: &str,
+) {
     let title = html_escape(&meta.title);
     let desc = html_escape(&meta.description);
     let js = html_escape(&assets.js);
 
-    dst.extend_from_slice(br#"<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>"#);
+    dst.extend_from_slice(
+        br#"<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content=""#,
+    );
+    dst.extend_from_slice(html_escape(viewport).as_bytes());
+    dst.extend_from_slice(br#"" /><title>"#);
     dst.extend_from_slice(title.as_bytes());
     dst.extend_from_slice(b"</title>");
     if !desc.is_empty() {
@@ -590,6 +652,9 @@ fn append_head_prefix(dst: &mut Vec<u8>, meta: &PageMeta, assets: &Assets) {
         dst.extend_from_slice(html_escape(&meta.canonical).as_bytes());
         dst.extend_from_slice(br#"">"#);
     }
+    if !extra_head.is_empty() {
+        dst.extend_from_slice(extra_head.as_bytes());
+    }
     dst.extend_from_slice(br#"<link rel="modulepreload" crossorigin href=""#);
     dst.extend_from_slice(js.as_bytes());
     dst.extend_from_slice(br#"">"#);
@@ -600,9 +665,14 @@ fn append_head_prefix(dst: &mut Vec<u8>, meta: &PageMeta, assets: &Assets) {
     }
 }
 
-fn build_html_shell(meta: &PageMeta, assets: &Assets) -> (Vec<u8>, Vec<u8>) {
+fn build_html_shell(
+    meta: &PageMeta,
+    assets: &Assets,
+    viewport: &str,
+    extra_head: &str,
+) -> (Vec<u8>, Vec<u8>) {
     let mut prefix = Vec::with_capacity(512);
-    append_head_prefix(&mut prefix, meta, assets);
+    append_head_prefix(&mut prefix, meta, assets, viewport, extra_head);
     let suffix = format!(
         r#"<script type="module" crossorigin src="{}"></script></head><body><div id="root"></div></body></html>"#,
         html_escape(&assets.js)

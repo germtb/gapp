@@ -173,28 +173,8 @@ func RunInit(args []string) error {
 	return nil
 }
 
-func isRustProject(projectDir string) bool {
-	return fileExists(filepath.Join(projectDir, "server", "Cargo.toml"))
-}
-
 func codegenArgsForProject(projectDir string) []string {
-	if isRustProject(projectDir) {
-		return []string{
-			"--backend", "rust",
-			"--proto", filepath.Join(projectDir, "proto"),
-			"--rust-out", filepath.Join(projectDir, "server", "src", "generated"),
-			"--ts-out", filepath.Join(projectDir, "client", "src", "generated"),
-			"--routes-dir", filepath.Join(projectDir, "client", "src", "routes"),
-			"--preload-out", filepath.Join(projectDir, "server", "src", "generated", "preload_routes.rs"),
-		}
-	}
-	return []string{
-		"--proto", filepath.Join(projectDir, "proto"),
-		"--go-out", filepath.Join(projectDir, "server", "generated"),
-		"--ts-out", filepath.Join(projectDir, "client", "src", "generated"),
-		"--routes-dir", filepath.Join(projectDir, "client", "src", "routes"),
-		"--preload-out", filepath.Join(projectDir, "server", "generated", "preload_routes.go"),
-	}
+	return []string{"--project", projectDir}
 }
 
 // resolveGappPackages walks up from the running binary to detect a local gapp dev checkout.
