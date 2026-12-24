@@ -9,26 +9,22 @@ public struct GappCallOptions: Sendable {
     public var timeout: TimeInterval?
     public var skipAuth: Bool
     public var headers: [String: String]
-    public var service: String?
 
     public init(
         timeout: TimeInterval? = nil,
         skipAuth: Bool = false,
-        headers: [String: String] = [:],
-        service: String? = nil
+        headers: [String: String] = [:]
     ) {
         self.timeout = timeout
         self.skipAuth = skipAuth
         self.headers = headers
-        self.service = service
     }
 }
 
-/// Unary protobuf RPC client for Go and Rust gapp servers (`POST /rpc/<Method>`).
+/// Unary protobuf RPC client for Go and Rust gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
 public final class GappClient: @unchecked Sendable {
     public let baseURL: URL
     public let rpcPath: String
-    public let methodInPath: Bool
     public let defaultTimeout: TimeInterval
 
     private let session: URLSession
@@ -39,7 +35,6 @@ public final class GappClient: @unchecked Sendable {
     public init(
         baseURL: URL,
         rpcPath: String = "/rpc",
-        methodInPath: Bool = true,
         defaultTimeout: TimeInterval = 15,
         session: URLSession? = nil,
         tokenProvider: (@Sendable () async -> String?)? = nil,
@@ -48,7 +43,6 @@ public final class GappClient: @unchecked Sendable {
     ) {
         self.baseURL = baseURL
         self.rpcPath = rpcPath
-        self.methodInPath = methodInPath
         self.defaultTimeout = defaultTimeout
         if let session {
             self.session = session
@@ -62,7 +56,7 @@ public final class GappClient: @unchecked Sendable {
         self.onUnauthorized = onUnauthorized
     }
 
-    /// Calls a typed unary protobuf RPC method and decodes the response message.
+    /// Calls a typed unary protobuf RPC method (e.g. `"cards.Decks/SaveDeck"`) and decodes the response message.
     public func call<Req: SwiftProtobuf.Message, Resp: SwiftProtobuf.Message>(
         _ method: String,
         request: Req,
@@ -74,37 +68,47 @@ public final class GappClient: @unchecked Sendable {
     }
 
     /// Sends raw serialized protobuf bytes to an RPC method and returns raw response bytes.
+    /// The timeout covers the entire call, including async `defaultHeaders` and `tokenProvider`.
     public func callRaw(
         _ method: String,
         body: Data = Data(),
         options: GappCallOptions = .init()
     ) async throws -> Data {
-        let endpoint = makeEndpointURL(service: options.service, method: method)
-        var req = URLRequest(url: endpoint)
-        req.httpMethod = "POST"
-        req.timeoutInterval = options.timeout ?? defaultTimeout
-        req.httpBody = body
+        let effectiveTimeout = options.timeout ?? defaultTimeout
+        let endpoint = makeEndpointURL(method: method)
 
-        if let defaultHeaders {
-            for (k, v) in await defaultHeaders() {
+        let (data, response): (Data, URLResponse) = try await withDeadline(effectiveTimeout) {
+            try Task.checkCancellation()
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            if effectiveTimeout > 0 {
+                req.timeoutInterval = effectiveTimeout
+            }
+            req.httpBody = body
+
+            if let defaultHeaders = self.defaultHeaders {
+                for (k, v) in await defaultHeaders() {
+                    if options.skipAuth && k.lowercased() == "authorization" { continue }
+                    req.setValue(v, forHTTPHeaderField: k)
+                }
+            }
+            try Task.checkCancellation()
+
+            if !options.skipAuth, let tokenProvider = self.tokenProvider,
+               let token = await tokenProvider(), !token.isEmpty
+            {
+                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+            try Task.checkCancellation()
+
+            for (k, v) in options.headers {
                 req.setValue(v, forHTTPHeaderField: k)
             }
-        }
-        for (k, v) in options.headers {
-            req.setValue(v, forHTTPHeaderField: k)
-        }
-        if !options.skipAuth, let tokenProvider, let token = await tokenProvider(), !token.isEmpty {
-            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        req.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
-        if !methodInPath {
-            req.setValue(method, forHTTPHeaderField: "X-Rpc-Method")
-        }
-        if let service = options.service, !service.isEmpty {
-            req.setValue(service, forHTTPHeaderField: "X-Rpc-Service")
+            req.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+
+            return try await self.performRequest(req)
         }
 
-        let (data, response) = try await performRequest(req)
         guard let http = response as? HTTPURLResponse else {
             throw GappRpcError(
                 code: .unknown("INVALID_RESPONSE"),
@@ -122,6 +126,30 @@ public final class GappClient: @unchecked Sendable {
         }
 
         return data
+    }
+
+    private func withDeadline<T: Sendable>(
+        _ seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard seconds > 0 else {
+            return try await operation()
+        }
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                let ns = UInt64(max(1, seconds * 1_000_000_000))
+                try await Task.sleep(nanoseconds: ns)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw CancellationError()
+            }
+            return first
+        }
     }
 
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -153,29 +181,31 @@ public final class GappClient: @unchecked Sendable {
         #endif
     }
 
-    private func makeEndpointURL(service: String?, method: String) -> URL {
+    private func makeEndpointURL(method: String) -> URL {
         let trimmedBase = rpcPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var url = baseURL
         if !trimmedBase.isEmpty {
             url = url.appendingPathComponent(trimmedBase)
         }
-        if methodInPath {
-            if let service, !service.isEmpty, !method.contains("/") {
-                url = url.appendingPathComponent(service)
-            }
-            url = url.appendingPathComponent(method)
+        for part in method.split(separator: "/") {
+            url = url.appendingPathComponent(String(part))
         }
         return url
     }
 
+    private struct ErrorEnvelope: Decodable {
+        let code: String?
+        let message: String?
+        let details: [String: String]?
+    }
+
     private func parseError(data: Data, response: HTTPURLResponse) -> GappRpcError {
-        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
-        if contentType.contains("application/json"),
-           let env = try? JSONDecoder().decode(GappErrorEnvelope.self, from: data)
+        if let env = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
+           let rawCode = env.code
         {
             return GappRpcError(
-                code: GappErrorCode(rawValue: env.code ?? "UNKNOWN"),
-                message: env.message ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode),
+                code: GappErrorCode(rawValue: rawCode),
+                message: env.message ?? "RPC failed (\(response.statusCode))",
                 httpStatus: response.statusCode,
                 details: env.details ?? [:]
             )

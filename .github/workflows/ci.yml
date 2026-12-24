@@ -52,8 +52,8 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Test Rust crate
-        run: cd rust && cargo test
+      - name: Test Rust crate and gapp-build
+        run: (cd rust && cargo test) && (cd rust/gapp-build && cargo check)
 
       - name: Go <-> Rust wire parity, differential fuzz & metamorphic tests
         run: go test -tags parity -v -run TestGoRust .
@@ -80,3 +80,15 @@ jobs:
 
       - name: Run full 4-cell generated E2E conformance matrix (Go/Rust × TS/Swift)
         run: go test -tags parity -v -run TestCrossLanguageE2EConformance .
+
+  swift-apple:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Run native Apple Swift client & WebSocket lifecycle tests
+        run: swift test && go test -tags parity -v -run TestAppleSwiftWebSocketLifecycle .

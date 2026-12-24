@@ -10,46 +10,59 @@ public enum GappWebSocketState: Sendable, Equatable {
 }
 
 #if !canImport(FoundationNetworking)
-/// Typed binary-protobuf WebSocket client using native `URLSessionWebSocketTask`.
-/// Authenticates via `Authorization: Bearer <token>` on the upgrade request (never in the URL).
+/// Typed binary-protobuf WebSocket client over `URLSessionWebSocketTask`.
+/// Authenticates via `Authorization: Bearer <token>` on the upgrade request (never in the URL),
+/// enforces handshake + heartbeat deadlines, jittered reconnect budgets, and strict generation isolation.
 public final class GappWebSocket<
     In: SwiftProtobuf.Message & Sendable,
     Out: SwiftProtobuf.Message & Sendable
 >: @unchecked Sendable {
     public let url: URL
+    public let handshakeTimeout: TimeInterval
     public let pingInterval: TimeInterval
+    public let pingTimeout: TimeInterval
     public let reconnect: Bool
+    public let maxReconnectAttempts: Int?
     public let initialReconnectDelay: TimeInterval
     public let maxReconnectDelay: TimeInterval
 
     private let session: URLSession
-    private let tokenProvider: (@Sendable () async -> String?)?
-    private let headersProvider: (@Sendable () async -> [String: String])?
+    private let tokenProvider: (@Sendable () async throws -> String?)?
+    private let headersProvider: (@Sendable () async throws -> [String: String])?
+    private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
 
     private let lock = NSLock()
+    private var generation: UInt64 = 0
     private var task: URLSessionWebSocketTask?
     private var loopTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
-    private var intentionalClose = false
     private var currentState: GappWebSocketState = .closed
 
     public init(
         url: URL,
-        tokenProvider: (@Sendable () async -> String?)? = nil,
-        headers: (@Sendable () async -> [String: String])? = nil,
+        tokenProvider: (@Sendable () async throws -> String?)? = nil,
+        headers: (@Sendable () async throws -> [String: String])? = nil,
+        handshakeTimeout: TimeInterval = 10,
         pingInterval: TimeInterval = 15,
+        pingTimeout: TimeInterval = 4,
         reconnect: Bool = true,
+        maxReconnectAttempts: Int? = nil,
         initialReconnectDelay: TimeInterval = 0.5,
         maxReconnectDelay: TimeInterval = 15,
+        shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared
     ) {
         self.url = url
         self.tokenProvider = tokenProvider
         self.headersProvider = headers
+        self.handshakeTimeout = handshakeTimeout
         self.pingInterval = pingInterval
+        self.pingTimeout = pingTimeout
         self.reconnect = reconnect
+        self.maxReconnectAttempts = maxReconnectAttempts
         self.initialReconnectDelay = initialReconnectDelay
         self.maxReconnectDelay = maxReconnectDelay
+        self.shouldReconnectClose = shouldReconnect
         self.session = session
     }
 
@@ -61,68 +74,97 @@ public final class GappWebSocket<
 
     public func connect(
         onMessage: @escaping @Sendable (In) -> Void,
+        onOpen: (@Sendable (Bool) -> Void)? = nil,
+        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
         onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
         onError: (@Sendable (Error) -> Void)? = nil
     ) {
-        close()
-        lock.lock()
-        intentionalClose = false
-        currentState = .connecting
-        lock.unlock()
-        onStateChange?(.connecting)
+        let gen = beginGeneration()
+        updateState(.connecting, gen: gen, notify: onStateChange)
 
         let runner = Task { [weak self] in
             guard let self else { return }
             var attempt = 0
-            while !Task.isCancelled {
-                if self.isClosedIntentionally() { break }
+            var hasOpenedOnce = false
 
-                var req = URLRequest(url: self.url)
-                req.setValue("gapp", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-                if let headersProvider = self.headersProvider {
-                    for (k, v) in await headersProvider() {
-                        req.setValue(v, forHTTPHeaderField: k)
-                    }
-                }
-                if let tokenProvider = self.tokenProvider, let token = await tokenProvider(), !token.isEmpty {
-                    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                }
-
-                if Task.isCancelled || self.isClosedIntentionally() { break }
-
-                let ws = self.session.webSocketTask(with: req)
-                self.setActiveTask(ws)
-                ws.resume()
-
-                // Verify handshake succeeded with an initial ping before marking open
+            while !Task.isCancelled && self.isCurrent(gen) {
+                let req: URLRequest
                 do {
-                    try await self.sendPing(ws)
+                    req = try await self.withDeadline(self.handshakeTimeout) {
+                        try Task.checkCancellation()
+                        var r = URLRequest(url: self.url)
+                        r.setValue("gapp", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+                        if let headersProvider = self.headersProvider {
+                            for (k, v) in try await headersProvider() {
+                                r.setValue(v, forHTTPHeaderField: k)
+                            }
+                        }
+                        try Task.checkCancellation()
+                        if let tokenProvider = self.tokenProvider,
+                           let token = try await tokenProvider(), !token.isEmpty
+                        {
+                            r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                        }
+                        try Task.checkCancellation()
+                        return r
+                    }
                 } catch {
-                    ws.cancel(with: .goingAway, reason: nil)
-                    self.clearActiveTask(ifSameAs: ws)
-                    onError?(error)
-                    if !self.reconnect || self.isClosedIntentionally() { break }
-                    self.updateState(.reconnecting, notify: onStateChange)
-                    let delay = min(self.maxReconnectDelay, self.initialReconnectDelay * pow(2.0, Double(attempt)))
+                    if self.isCurrent(gen) { onError?(error) }
+                    if !self.canRetry(attempt: attempt, gen: gen) { break }
+                    self.updateState(.reconnecting, gen: gen, notify: onStateChange)
+                    await self.sleepBackoff(attempt: attempt)
                     attempt += 1
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                     continue
                 }
 
-                attempt = 0
-                self.updateState(.open, notify: onStateChange)
-                self.startPinging(ws)
+                if Task.isCancelled || !self.isCurrent(gen) { break }
 
-                while !Task.isCancelled && !self.isClosedIntentionally() {
+                let ws = self.session.webSocketTask(with: req)
+                self.setActiveTask(ws, gen: gen)
+                ws.resume()
+
+                // Verify upgrade succeeded within handshakeTimeout before marking open
+                do {
+                    try await self.sendPingWithDeadline(ws, timeout: self.handshakeTimeout)
+                } catch {
+                    let httpStatus = (ws.response as? HTTPURLResponse)?.statusCode
+                    ws.cancel(with: .goingAway, reason: nil)
+                    self.clearActiveTask(ws)
+                    if self.isCurrent(gen) { onError?(error) }
+                    // Auth rejections (401/403) during upgrade are terminal — do not spin forever
+                    if httpStatus == 401 || httpStatus == 403 || !self.canRetry(attempt: attempt, gen: gen) {
+                        break
+                    }
+                    self.updateState(.reconnecting, gen: gen, notify: onStateChange)
+                    await self.sleepBackoff(attempt: attempt)
+                    attempt += 1
+                    continue
+                }
+
+                guard self.isCurrent(gen) else {
+                    ws.cancel(with: .normalClosure, reason: nil)
+                    break
+                }
+
+                let reconnected = hasOpenedOnce
+                hasOpenedOnce = true
+                attempt = 0
+                self.updateState(.open, gen: gen, notify: onStateChange)
+                onOpen?(reconnected)
+                self.startPinging(ws, gen: gen)
+
+                var receivedClose = false
+                while !Task.isCancelled && self.isCurrent(gen) {
                     do {
                         let frame = try await ws.receive()
+                        guard self.isCurrent(gen) else { break }
                         switch frame {
                         case let .data(data):
                             do {
                                 let msg = try In(serializedBytes: data)
-                                onMessage(msg)
+                                if self.isCurrent(gen) { onMessage(msg) }
                             } catch {
-                                onError?(error)
+                                if self.isCurrent(gen) { onError?(error) }
                             }
                         case .string:
                             continue
@@ -130,26 +172,45 @@ public final class GappWebSocket<
                             continue
                         }
                     } catch {
-                        if !self.isClosedIntentionally() {
-                            onError?(error)
+                        if self.isCurrent(gen) {
+                            let code = ws.closeCode
+                            let reason = ws.closeReason.flatMap { String(data: $0, encoding: .utf8) }
+                            if code != .invalid {
+                                receivedClose = true
+                                onClose?(code, reason)
+                            } else {
+                                onError?(error)
+                            }
                         }
                         break
                     }
                 }
 
                 self.stopPinging()
-                self.clearActiveTask(ifSameAs: ws)
-                if !self.reconnect || self.isClosedIntentionally() { break }
-                self.updateState(.reconnecting, notify: onStateChange)
-                let delay = min(self.maxReconnectDelay, self.initialReconnectDelay * pow(2.0, Double(attempt)))
+                let closeCode = ws.closeCode
+                self.clearActiveTask(ws)
+
+                guard self.isCurrent(gen) else { break }
+                let allowReconnect = receivedClose
+                    ? (self.shouldReconnectClose?(closeCode) ?? Self.isDefaultRetryable(closeCode))
+                    : true
+                if !allowReconnect || !self.canRetry(attempt: attempt, gen: gen) {
+                    break
+                }
+                self.updateState(.reconnecting, gen: gen, notify: onStateChange)
+                await self.sleepBackoff(attempt: attempt)
                 attempt += 1
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
-            self.updateState(.closed, notify: onStateChange)
+
+            self.updateState(.closed, gen: gen, notify: onStateChange)
         }
 
         lock.lock()
-        loopTask = runner
+        if generation == gen {
+            loopTask = runner
+        } else {
+            runner.cancel()
+        }
         lock.unlock()
     }
 
@@ -161,9 +222,23 @@ public final class GappWebSocket<
         try await ws.send(.data(data))
     }
 
+    /// Probes the active connection with a `pingTimeout` deadline (useful on foreground resume or network change).
+    public func probe() {
+        guard let ws = activeTask() else { return }
+        let timeout = pingTimeout > 0 ? pingTimeout : 4
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.sendPingWithDeadline(ws, timeout: timeout)
+            } catch {
+                ws.cancel(with: .goingAway, reason: nil)
+            }
+        }
+    }
+
     public func close(code: URLSessionWebSocketTask.CloseCode = .normalClosure) {
         lock.lock()
-        intentionalClose = true
+        generation &+= 1
         let ws = task
         task = nil
         let loop = loopTask
@@ -178,10 +253,53 @@ public final class GappWebSocket<
         ws?.cancel(with: code, reason: nil)
     }
 
-    private func isClosedIntentionally() -> Bool {
+    private static func isDefaultRetryable(_ code: URLSessionWebSocketTask.CloseCode) -> Bool {
+        switch code {
+        case .normalClosure, .policyViolation:
+            return false
+        default:
+            let raw = code.rawValue
+            if raw == 4401 || raw == 4403 || (4000 ... 4099).contains(raw) {
+                return false
+            }
+            return true
+        }
+    }
+
+    private func beginGeneration() -> UInt64 {
+        lock.lock()
+        generation &+= 1
+        let gen = generation
+        let oldWs = task
+        task = nil
+        let oldLoop = loopTask
+        loopTask = nil
+        let oldPing = pingTask
+        pingTask = nil
+        lock.unlock()
+
+        oldPing?.cancel()
+        oldLoop?.cancel()
+        oldWs?.cancel(with: .normalClosure, reason: nil)
+        return gen
+    }
+
+    private func isCurrent(_ gen: UInt64) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return intentionalClose
+        return generation == gen
+    }
+
+    private func canRetry(attempt: Int, gen: UInt64) -> Bool {
+        guard reconnect && isCurrent(gen) else { return false }
+        if let max = maxReconnectAttempts, attempt >= max { return false }
+        return true
+    }
+
+    private func sleepBackoff(attempt: Int) async {
+        let cap = min(maxReconnectDelay, initialReconnectDelay * pow(2.0, Double(attempt)))
+        let jittered = max(0.01, cap * (0.5 + Double.random(in: 0.0 ... 0.5)))
+        try? await Task.sleep(nanoseconds: UInt64(jittered * 1_000_000_000))
     }
 
     private func activeTask() -> URLSessionWebSocketTask? {
@@ -190,35 +308,44 @@ public final class GappWebSocket<
         return task
     }
 
-    private func setActiveTask(_ ws: URLSessionWebSocketTask) {
+    private func setActiveTask(_ ws: URLSessionWebSocketTask, gen: UInt64) {
         lock.lock()
-        task = ws
+        if generation == gen { task = ws }
         lock.unlock()
     }
 
-    private func clearActiveTask(ifSameAs ws: URLSessionWebSocketTask) {
+    private func clearActiveTask(_ ws: URLSessionWebSocketTask) {
         lock.lock()
         if task === ws { task = nil }
         lock.unlock()
     }
 
-    private func updateState(_ next: GappWebSocketState, notify: (@Sendable (GappWebSocketState) -> Void)?) {
+    private func updateState(
+        _ next: GappWebSocketState,
+        gen: UInt64,
+        notify: (@Sendable (GappWebSocketState) -> Void)?
+    ) {
         lock.lock()
+        guard generation == gen else {
+            lock.unlock()
+            return
+        }
         let changed = currentState != next
         currentState = next
         lock.unlock()
         if changed { notify?(next) }
     }
 
-    private func startPinging(_ ws: URLSessionWebSocketTask) {
+    private func startPinging(_ ws: URLSessionWebSocketTask, gen: UInt64) {
         guard pingInterval > 0 else { return }
         let intervalNs = UInt64(pingInterval * 1_000_000_000)
+        let deadline = pingTimeout > 0 ? pingTimeout : 4
         let p = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: intervalNs)
-                guard let self, !Task.isCancelled, !self.isClosedIntentionally() else { break }
+                guard let self, !Task.isCancelled, self.isCurrent(gen) else { break }
                 do {
-                    try await self.sendPing(ws)
+                    try await self.sendPingWithDeadline(ws, timeout: deadline)
                 } catch {
                     ws.cancel(with: .goingAway, reason: nil)
                     break
@@ -239,15 +366,34 @@ public final class GappWebSocket<
         p?.cancel()
     }
 
-    private func sendPing(_ ws: URLSessionWebSocketTask) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            ws.sendPing { err in
-                if let err {
-                    cont.resume(throwing: err)
-                } else {
-                    cont.resume()
+    private func sendPingWithDeadline(_ ws: URLSessionWebSocketTask, timeout: TimeInterval) async throws {
+        try await withDeadline(timeout) {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                ws.sendPing { err in
+                    if let err { cont.resume(throwing: err) }
+                    else { cont.resume() }
                 }
             }
+        }
+    }
+
+    private func withDeadline<T: Sendable>(
+        _ seconds: TimeInterval,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard seconds > 0 else { return try await operation() }
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                let ns = UInt64(max(1, seconds * 1_000_000_000))
+                try await Task.sleep(nanoseconds: ns)
+                throw URLError(.timedOut)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw CancellationError()
+            }
+            return first
         }
     }
 }

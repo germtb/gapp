@@ -115,17 +115,13 @@ message FilterResponse {
 		t.Fatalf("CompileProtos: %v", err)
 	}
 
-	// Verify TS preload.ts has NO duplicate short key `GetActive` (would cause TS1117!)
+	// Verify TS preload.ts emits ONLY canonical service-qualified keys (no ambiguous short keys)
 	preloadTS := codegen.GeneratePreloadTS(req, files...)
-	if !strings.Contains(preloadTS, `"cards.League/GetActive":`) || !strings.Contains(preloadTS, `"cards.Sealed/GetActive":`) {
+	if !strings.Contains(preloadTS, `"cards.League/GetActive":`) || !strings.Contains(preloadTS, `"cards.Sealed/GetActive":`) || !strings.Contains(preloadTS, `"cards.Collection/Craft":`) {
 		t.Fatalf("preload.ts missing qualified keys:\n%s", preloadTS)
 	}
-	if strings.Contains(preloadTS, `"GetActive":`) {
-		t.Fatalf("preload.ts emitted ambiguous short key GetActive (TS1117):\n%s", preloadTS)
-	}
-	// Unambiguous method `Craft` gets both qualified and short keys
-	if !strings.Contains(preloadTS, `"cards.Collection/Craft":`) || !strings.Contains(preloadTS, `"Craft":`) {
-		t.Fatalf("preload.ts missing Craft keys:\n%s", preloadTS)
+	if strings.Contains(preloadTS, `"GetActive":`) || strings.Contains(preloadTS, `"Craft":`) {
+		t.Fatalf("preload.ts emitted legacy short key:\n%s", preloadTS)
 	}
 
 	// Verify Go server codegen compiles cleanly
@@ -547,7 +543,10 @@ service Decks {
 		t.Fatalf("Rust extern_path not applied:\n%s", rustSvc)
 	}
 
-	swiftSvc := codegen.GenerateSwiftService(req, []string{"decks.proto"})
+	swiftSvc, err := codegen.GenerateSwiftService(req, []string{"decks.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(swiftSvc, "Cards_Deck") {
 		t.Fatalf("Swift codegen ignored option swift_prefix = \"\":\n%s", swiftSvc)
 	}
@@ -556,6 +555,434 @@ service Decks {
 	}
 	if strings.Contains(swiftSvc, "extension Empty: Identifiable") {
 		t.Fatalf("Swift codegen emitted Identifiable for message without id field:\n%s", swiftSvc)
+	}
+}
+
+// TestCodegenRustNestedCrossPackages verifies Prost nested module tree across parent, sibling, and deep packages.
+func TestCodegenRustNestedCrossPackages(t *testing.T) {
+	if _, err := exec.LookPath("cargo"); err != nil {
+		t.Skip("cargo not in PATH")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rustCratePath := filepath.Join(repoRoot, "rust")
+
+	work := t.TempDir()
+	protoDir := filepath.Join(work, "proto")
+	serverDir := filepath.Join(work, "server")
+	rustGenDir := filepath.Join(serverDir, "src", "generated")
+	for _, d := range []string{protoDir, rustGenDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Parent package `cards`, sibling `cards.models`, deep child `cards.models.v2`, sibling `cards.services`, and external `other`
+	_ = os.WriteFile(filepath.Join(protoDir, "root.proto"), []byte(`syntax = "proto3";
+package cards;
+message Envelope { string id = 1; }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "decks.proto"), []byte(`syntax = "proto3";
+package cards.models;
+import "root.proto";
+message Deck {
+  string id = 1;
+  cards.Envelope env = 2;
+}
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "v2.proto"), []byte(`syntax = "proto3";
+package cards.models.v2;
+import "decks.proto";
+message DeckV2 {
+  cards.models.Deck base = 1;
+  uint32 revision = 2;
+}
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "other.proto"), []byte(`syntax = "proto3";
+package other;
+message Tag { string label = 1; }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "library.proto"), []byte(`syntax = "proto3";
+package cards.services;
+import "decks.proto";
+import "v2.proto";
+import "other.proto";
+
+message Decks {
+  repeated cards.models.Deck decks = 1;
+  cards.models.v2.DeckV2 latest = 2;
+  other.Tag tag = 3;
+}
+
+service Library {
+  rpc Save(cards.models.Deck) returns (Decks);
+  rpc Upgrade(cards.models.v2.DeckV2) returns (other.Tag);
+}
+`), 0644)
+
+	files, err := codegen.FindProtoFiles(protoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := codegen.CompileProtos(protoDir, files)
+	if err != nil {
+		t.Fatalf("CompileProtos: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(rustGenDir, "mod.rs"), []byte(codegen.GenerateRustMod(req, files)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "service.rs"), []byte(codegen.GenerateRustService(req, files)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "preload_routes.rs"), []byte(codegen.GeneratePreloadRust(nil)), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "Cargo.toml"), []byte(`[package]
+name = "nested-pkg-check"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1"
+gapp = { path = "`+rustCratePath+`" }
+prost = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[build-dependencies]
+prost-build = "0.13"
+protox = "0.8"
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "build.rs"), []byte(`use std::fs;
+use std::path::PathBuf;
+fn main() {
+    let proto_dir = PathBuf::from("../proto");
+    let mut protos: Vec<PathBuf> = fs::read_dir(&proto_dir).unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("proto"))
+        .collect();
+    protos.sort();
+    let fds = protox::compile(&protos, [&proto_dir]).unwrap();
+    prost_build::Config::new().compile_fds(fds).unwrap();
+}
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "src", "main.rs"), []byte(`mod generated;
+
+use std::sync::Arc;
+use gapp::{Dispatcher, RpcContext, RpcError};
+use generated::{cards, other, service};
+
+struct LibImpl;
+
+impl service::LibraryServer for LibImpl {
+    async fn save(
+        &self,
+        _ctx: RpcContext,
+        req: cards::models::Deck,
+    ) -> Result<cards::services::Decks, RpcError> {
+        Ok(cards::services::Decks {
+            decks: vec![req],
+            latest: None,
+            tag: Some(other::Tag { label: "ok".into() }),
+        })
+    }
+
+    async fn upgrade(
+        &self,
+        _ctx: RpcContext,
+        req: cards::models::v2::DeckV2,
+    ) -> Result<other::Tag, RpcError> {
+        Ok(other::Tag { label: format!("v{}", req.revision) })
+    }
+}
+
+fn main() {
+    let mut d = Dispatcher::new();
+    service::register_library(&mut d, Arc::new(LibImpl));
+}
+`), 0644)
+
+	cargoCheck := exec.Command("cargo", "check")
+	cargoCheck.Dir = serverDir
+	cargoCheck.Env = append(os.Environ(), "RUSTFLAGS=-D warnings")
+	if out, err := cargoCheck.CombinedOutput(); err != nil {
+		t.Fatalf("Nested cross-package Rust check failed:\n%s", out)
+	}
+}
+
+// TestCodegenSwiftVisibilityAndIdentityFields verifies Visibility=Public/Internal/Package and identityFields validation.
+func TestCodegenSwiftVisibilityAndIdentityFields(t *testing.T) {
+	work := t.TempDir()
+	protoSrc := `syntax = "proto3";
+package cards;
+
+message Deck {
+  string id = 1;
+  string name = 2;
+}
+message MatchSummary {
+  string match_id = 1;
+  uint32 turns = 2;
+}
+message MasteryMilestoneView {
+  uint32 level = 1;
+}
+message Container {
+  repeated string ids = 1;
+}
+service Arena {
+  rpc GetSummary(Deck) returns (MatchSummary);
+}
+`
+	if err := os.WriteFile(filepath.Join(work, "arena.proto"), []byte(protoSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+	req, err := codegen.CompileProtos(work, []string{"arena.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Validation errors on bad identityFields
+	if _, err := codegen.GenerateSwiftService(req, []string{"arena.proto"}, codegen.SwiftOptions{
+		IdentityFields: map[string]string{"cards.NoSuchMessage": "id"},
+	}); err == nil {
+		t.Fatal("expected error for unknown message in identityFields")
+	}
+	if _, err := codegen.GenerateSwiftService(req, []string{"arena.proto"}, codegen.SwiftOptions{
+		IdentityFields: map[string]string{"cards.MatchSummary": "missing_field"},
+	}); err == nil {
+		t.Fatal("expected error for unknown field in identityFields")
+	}
+	if _, err := codegen.GenerateSwiftService(req, []string{"arena.proto"}, codegen.SwiftOptions{
+		IdentityFields: map[string]string{"cards.Container": "ids"},
+	}); err == nil {
+		t.Fatal("expected error for repeated field in identityFields")
+	}
+
+	// Real Swift compilation across all 3 visibility levels when swift + protoc-gen-swift are available
+	if _, err := exec.LookPath("swift"); err != nil {
+		t.Skip("swift not in PATH")
+	}
+	repoRoot, _ := filepath.Abs(filepath.Join("..", ".."))
+	protocGenSwift, err := exec.LookPath("protoc-gen-swift")
+	if err != nil {
+		build := exec.Command("swift", "build", "--product", "protoc-gen-swift")
+		build.Dir = repoRoot
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("swift build protoc-gen-swift failed: %v\n%s", err, out)
+		}
+		binDirOut, err := exec.Command("swift", "build", "--package-path", repoRoot, "--product", "protoc-gen-swift", "--show-bin-path").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		protocGenSwift = filepath.Join(strings.TrimSpace(string(binDirOut)), "protoc-gen-swift")
+	}
+
+	// Compile all 3 visibility targets inside ONE SwiftPM package so swift-protobuf is fetched & built only once
+	pkgDir := t.TempDir()
+	for _, vis := range []string{"Public", "Internal", "Package"} {
+		srcDir := filepath.Join(pkgDir, "Sources", "Vis"+vis)
+		if err := os.MkdirAll(srcDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		swiftResp, err := codegen.RunPlugin(req, protocGenSwift, "Visibility="+vis)
+		if err != nil {
+			t.Fatalf("protoc-gen-swift Visibility=%s: %v", vis, err)
+		}
+		if _, err := codegen.WriteResponse(swiftResp, srcDir); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := codegen.GenerateSwiftService(req, []string{"arena.proto"}, codegen.SwiftOptions{
+			Visibility: codegen.ParseSwiftVisibility("Visibility=" + vis),
+			IdentityFields: map[string]string{
+				"cards.MatchSummary":         "match_id",
+				"cards.MasteryMilestoneView": "level",
+			},
+		})
+		if err != nil {
+			t.Fatalf("GenerateSwiftService(%s): %v", vis, err)
+		}
+		if err := os.WriteFile(filepath.Join(srcDir, "GappService.swift"), []byte(svc), 0644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(srcDir, "Check.swift"), []byte(`import Gapp
+import SwiftProtobuf
+
+func checkIdentifiable<T: Identifiable>(_ v: T) -> T.ID { v.id }
+
+func verify(client: GappClient) async throws -> String {
+    let arena = ArenaClient(client: client)
+    let d = Cards_Deck.with { $0.id = "d1" }
+    _ = checkIdentifiable(d)
+    let s = try await arena.getSummary(d)
+    let m = Cards_MasteryMilestoneView.with { $0.level = 5 }
+    _ = checkIdentifiable(m)
+    return checkIdentifiable(s)
+}
+`), 0644)
+	}
+	_ = os.WriteFile(filepath.Join(pkgDir, "Package.swift"), []byte(`// swift-tools-version: 5.10
+import PackageDescription
+let package = Package(
+    name: "VisCheck",
+    platforms: [.macOS(.v13)],
+    dependencies: [
+        .package(name: "Gapp", path: "`+repoRoot+`"),
+        .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.28.0"),
+    ],
+    targets: [
+        .target(name: "VisPublic", dependencies: [.product(name: "Gapp", package: "Gapp"), .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
+        .target(name: "VisInternal", dependencies: [.product(name: "Gapp", package: "Gapp"), .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
+        .target(name: "VisPackage", dependencies: [.product(name: "Gapp", package: "Gapp"), .product(name: "SwiftProtobuf", package: "swift-protobuf")]),
+    ]
+)
+`), 0644)
+	swiftBuild := exec.Command("swift", "build")
+	swiftBuild.Dir = pkgDir
+	if out, err := swiftBuild.CombinedOutput(); err != nil {
+		t.Fatalf("swift build failed across Public/Internal/Package visibility targets:\n%s", out)
+	}
+}
+
+// TestGappBuildSharedModelsWorkspace verifies single-source gapp.json shared across:
+//   - `protocol` crate (depends ONLY on prost + gapp-build, zero gapp runtime dep)
+//   - `server` crate (depends on protocol + gapp + gapp-build)
+//   - `gapp codegen` CLI reading the exact same `codegen.rust.externPaths`.
+func TestGappBuildSharedModelsWorkspace(t *testing.T) {
+	if _, err := exec.LookPath("cargo"); err != nil {
+		t.Skip("cargo not in PATH")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rustCratePath := filepath.Join(repoRoot, "rust")
+	buildCratePath := filepath.Join(repoRoot, "rust", "gapp-build")
+
+	work := t.TempDir()
+	protoDir := filepath.Join(work, "proto")
+	protoCrate := filepath.Join(work, "crates", "protocol")
+	serverCrate := filepath.Join(work, "crates", "server")
+	rustGenDir := filepath.Join(serverCrate, "src", "generated")
+	for _, d := range []string{protoDir, filepath.Join(protoCrate, "src"), rustGenDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_ = os.WriteFile(filepath.Join(protoDir, "models.proto"), []byte(`syntax = "proto3";
+package cards.models;
+message Deck {
+  string id = 1;
+  string name = 2;
+  map<string, uint32> counts = 3;
+}
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "decks.proto"), []byte(`syntax = "proto3";
+package cards.services;
+import "models.proto";
+message DeckList { repeated cards.models.Deck decks = 1; }
+service Decks {
+  rpc SaveDeck(cards.models.Deck) returns (DeckList);
+}
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(work, "gapp.json"), []byte(`{
+  "backend": "rust",
+  "proto": "proto",
+  "server": "crates/server",
+  "codegen": {
+    "rust": {
+      "sharedModels": ["models.proto"],
+      "externPaths": {
+        ".cards.models": "::protocol::models"
+      },
+      "btreeMap": ["."],
+      "typeAttributes": {
+        ".cards.models.Deck": "#[derive(Eq)]"
+      }
+    }
+  }
+}`), 0644)
+
+	_ = os.WriteFile(filepath.Join(work, "Cargo.toml"), []byte("[workspace]\nresolver = \"2\"\nmembers = [\"crates/protocol\", \"crates/server\"]\n"), 0644)
+
+	// protocol crate: ONLY prost + build-dep gapp-build (NO gapp runtime!)
+	_ = os.WriteFile(filepath.Join(protoCrate, "Cargo.toml"), []byte(`[package]
+name = "protocol"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+prost = "0.13"
+
+[build-dependencies]
+gapp-build = { path = "`+buildCratePath+`" }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoCrate, "build.rs"), []byte("fn main() { gapp_build::compile_shared_models().unwrap(); }\n"), 0644)
+	_ = os.WriteFile(filepath.Join(protoCrate, "src", "lib.rs"), []byte("pub mod models {\n    include!(concat!(env!(\"OUT_DIR\"), \"/cards.models.rs\"));\n}\n"), 0644)
+
+	// server crate: 1-line build.rs using gapp_build::compile()!
+	_ = os.WriteFile(filepath.Join(serverCrate, "Cargo.toml"), []byte(`[package]
+name = "server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1"
+gapp = { path = "`+rustCratePath+`" }
+prost = "0.13"
+protocol = { path = "../protocol" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[build-dependencies]
+gapp-build = { path = "`+buildCratePath+`" }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(serverCrate, "build.rs"), []byte("fn main() { gapp_build::compile().unwrap(); }\n"), 0644)
+
+	files, _ := codegen.FindProtoFiles(protoDir)
+	req, err := codegen.CompileProtos(protoDir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rustOpts := codegen.RustOptions{
+		ExternPaths: map[string]string{".cards.models": "::protocol::models"},
+	}
+	_ = os.WriteFile(filepath.Join(rustGenDir, "mod.rs"), []byte(codegen.GenerateRustMod(req, files, rustOpts)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "service.rs"), []byte(codegen.GenerateRustService(req, files, rustOpts)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "preload_routes.rs"), []byte(codegen.GeneratePreloadRust(nil)), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverCrate, "src", "main.rs"), []byte(`mod generated;
+
+use std::sync::Arc;
+use gapp::{Dispatcher, RpcContext, RpcError};
+use generated::{cards, service};
+
+struct Svc;
+
+impl service::DecksServer for Svc {
+    async fn save_deck(
+        &self,
+        _ctx: RpcContext,
+        req: protocol::models::Deck,
+    ) -> Result<cards::services::DeckList, RpcError> {
+        // Prove BTreeMap + Eq derive from gapp.json were applied to protocol::models::Deck!
+        let same = req == req;
+        let _map: &std::collections::BTreeMap<String, u32> = &req.counts;
+        assert!(same);
+        Ok(cards::services::DeckList { decks: vec![req] })
+    }
+}
+
+fn main() {
+    let mut d = Dispatcher::new();
+    service::register_decks(&mut d, Arc::new(Svc));
+}
+`), 0644)
+
+	cargoCheck := exec.Command("cargo", "check", "--workspace")
+	cargoCheck.Dir = work
+	cargoCheck.Env = append(os.Environ(), "RUSTFLAGS=-D warnings")
+	if out, err := cargoCheck.CombinedOutput(); err != nil {
+		t.Fatalf("gapp-build shared models workspace failed:\n%s", out)
 	}
 }
 

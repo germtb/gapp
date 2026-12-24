@@ -2,6 +2,12 @@ import { createCallbackSet } from "./callbackSet";
 
 export type WsState = "connecting" | "open" | "reconnecting" | "closed";
 
+export type WsCloseInfo = {
+  code: number;
+  reason: string;
+  wasClean: boolean;
+};
+
 export type RpcWebSocketConfig<In, Out> = {
   /** WebSocket endpoint URL (`ws://...` or `wss://...`), or resolver function. */
   url: string | (() => string);
@@ -15,11 +21,20 @@ export type RpcWebSocketConfig<In, Out> = {
     | null
     | undefined
     | Promise<string | null | undefined>;
-  /** Automatically reconnect on unexpected close (default: true). */
+  /** Handshake timeout covering token resolution + socket open (default: 10000ms, 0 disables). */
+  handshakeTimeoutMs?: number;
+  /** Automatically reconnect on retryable disconnects (default: true). */
   reconnect?: boolean;
+  /** Maximum consecutive reconnect attempts before entering closed state (default: Infinity). */
+  maxReconnectAttempts?: number;
   initialReconnectDelayMs?: number; // default: 500
   maxReconnectDelayMs?: number; // default: 15000
+  /** Override whether a close event is retryable (defaults to non-terminal WebSocket close codes). */
+  shouldReconnect?: (info: WsCloseInfo) => boolean;
+  /** Invoked each time the socket opens (`reconnected: true` after recovering from a disconnect). */
+  onOpen?: (info: { reconnected: boolean }) => void;
   onMessage?: (message: In) => void;
+  onClose?: (info: WsCloseInfo) => void;
   onStateChange?: (state: WsState) => void;
   onError?: (error: Error) => void;
   /** Optional WebSocket constructor override (defaults to globalThis.WebSocket). */
@@ -37,6 +52,17 @@ export interface RpcWebSocket<In, Out> {
 
 const WS_SUBPROTOCOL = "gapp";
 const WS_TOKEN_SAFE_RE = /^[A-Za-z0-9._~-]+$/;
+
+function isDefaultRetryableClose(code: number): boolean {
+  // Normal close (1000), policy/auth violation (1008), and app-defined terminal codes (4000..4099, 4401, 4403)
+  if (code === 1000 || code === 1008 || code === 4401 || code === 4403) {
+    return false;
+  }
+  if (code >= 4000 && code <= 4099) {
+    return false;
+  }
+  return true;
+}
 
 function encodeAuthSubprotocol(token: string): string {
   if (WS_TOKEN_SAFE_RE.test(token)) {
@@ -65,13 +91,19 @@ async function toUint8Array(data: unknown): Promise<Uint8Array | null> {
   return null;
 }
 
-/** Creates a typed binary-protobuf WebSocket client with subprotocol auth and exponential backoff reconnect. */
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** Creates a typed binary-protobuf WebSocket client with full lifecycle, generation isolation, and jittered reconnect. */
 export function createRpcWebSocket<In, Out>(
   config: RpcWebSocketConfig<In, Out>,
 ): RpcWebSocket<In, Out> {
   const getUrl =
     typeof config.url === "function" ? config.url : () => config.url as string;
-  const shouldReconnect = config.reconnect ?? true;
+  const handshakeTimeoutMs = config.handshakeTimeoutMs ?? 10_000;
+  const reconnectEnabled = config.reconnect ?? true;
+  const maxAttempts = config.maxReconnectAttempts ?? Infinity;
   const initialDelay = config.initialReconnectDelayMs ?? 500;
   const maxDelay = config.maxReconnectDelayMs ?? 15_000;
   const WsCtor = config.WebSocket ?? globalThis.WebSocket;
@@ -84,9 +116,12 @@ export function createRpcWebSocket<In, Out>(
   let currentState: WsState = "closed";
   let socket: WebSocket | null = null;
   let intentionalClose = false;
+  let hasOpenedOnce = false;
   let attempt = 0;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let connectSeq = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  let onlineListenerBound = false;
 
   const setState = (next: WsState) => {
     if (currentState === next) return;
@@ -94,75 +129,174 @@ export function createRpcWebSocket<In, Out>(
     stateSubs.call(next);
   };
 
-  const clearRetry = () => {
+  const clearTimers = () => {
     if (retryTimer !== null) {
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    if (handshakeTimer !== null) {
+      clearTimeout(handshakeTimer);
+      handshakeTimer = null;
+    }
+  };
+
+  const onBrowserOnline = () => {
+    if (!intentionalClose && currentState === "reconnecting" && retryTimer !== null) {
+      clearTimers();
+      void openSocket(++connectSeq);
+    }
+  };
+
+  const bindOnline = () => {
+    if (!onlineListenerBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", onBrowserOnline);
+      onlineListenerBound = true;
+    }
+  };
+
+  const unbindOnline = () => {
+    if (onlineListenerBound && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("online", onBrowserOnline);
+      onlineListenerBound = false;
+    }
+  };
+
+  const isCurrent = (seq: number) => seq === connectSeq && !intentionalClose;
+
+  const scheduleReconnectOrClose = (seq: number, closeInfo?: WsCloseInfo) => {
+    if (!isCurrent(seq)) return;
+    clearTimers();
+    const allow =
+      reconnectEnabled &&
+      attempt < maxAttempts &&
+      (closeInfo
+        ? (config.shouldReconnect?.(closeInfo) ?? isDefaultRetryableClose(closeInfo.code))
+        : true);
+    if (!allow) {
+      unbindOnline();
+      setState("closed");
+      return;
+    }
+    setState("reconnecting");
+    const cap = Math.min(maxDelay, initialDelay * Math.pow(2, attempt++));
+    // Equal jitter in [cap/2, cap] prevents synchronized reconnect storms
+    const delay = Math.max(1, Math.round(cap * (0.5 + Math.random() * 0.5)));
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (isCurrent(seq)) {
+        void openSocket(++connectSeq);
+      }
+    }, delay);
   };
 
   const openSocket = async (seq: number) => {
-    const token = config.authToken ? await config.authToken() : undefined;
-    if (intentionalClose || seq !== connectSeq) return;
+    let timedOut = false;
+    const armHandshakeTimeout = () => {
+      if (handshakeTimeoutMs <= 0) return;
+      handshakeTimer = setTimeout(() => {
+        handshakeTimer = null;
+        if (!isCurrent(seq)) return;
+        timedOut = true;
+        const staleWs = socket;
+        socket = null;
+        if (staleWs) {
+          try {
+            staleWs.close(1000, "handshake timeout");
+          } catch {}
+        }
+        const err = new Error("WebSocket handshake timed out");
+        err.name = "TimeoutError";
+        config.onError?.(err);
+        scheduleReconnectOrClose(seq);
+      }, handshakeTimeoutMs);
+    };
 
-    const protocols =
-      token && token.length > 0
-        ? [WS_SUBPROTOCOL, encodeAuthSubprotocol(token)]
-        : [WS_SUBPROTOCOL];
+    armHandshakeTimeout();
 
-    const ws = new WsCtor(getUrl(), protocols);
-    ws.binaryType = "arraybuffer";
-    socket = ws;
+    let ws: WebSocket;
+    try {
+      const token = config.authToken ? await config.authToken() : undefined;
+      if (!isCurrent(seq) || timedOut) return;
+
+      const url = getUrl();
+      if (!isCurrent(seq) || timedOut) return;
+
+      const protocols =
+        token && token.length > 0
+          ? [WS_SUBPROTOCOL, encodeAuthSubprotocol(token)]
+          : [WS_SUBPROTOCOL];
+
+      ws = new WsCtor(url, protocols);
+      ws.binaryType = "arraybuffer";
+      socket = ws;
+    } catch (rawErr) {
+      if (handshakeTimer !== null) {
+        clearTimeout(handshakeTimer);
+        handshakeTimer = null;
+      }
+      if (!isCurrent(seq) || timedOut) return;
+      config.onError?.(toError(rawErr));
+      scheduleReconnectOrClose(seq);
+      return;
+    }
 
     ws.addEventListener("open", () => {
-      if (socket !== ws || intentionalClose) return;
+      if (!isCurrent(seq) || socket !== ws || timedOut) return;
+      if (handshakeTimer !== null) {
+        clearTimeout(handshakeTimer);
+        handshakeTimer = null;
+      }
+      const reconnected = hasOpenedOnce;
+      hasOpenedOnce = true;
       attempt = 0;
       setState("open");
+      config.onOpen?.({ reconnected });
     });
 
     ws.addEventListener("message", (event: MessageEvent) => {
-      if (socket !== ws || intentionalClose) return;
+      if (!isCurrent(seq) || socket !== ws) return;
       void toUint8Array(event.data).then((bytes) => {
-        if (!bytes || socket !== ws || intentionalClose) return;
+        if (!bytes || !isCurrent(seq) || socket !== ws) return;
         try {
           const decoded = config.decode(bytes);
           messageSubs.call(decoded);
         } catch (err) {
-          config.onError?.(
-            err instanceof Error ? err : new Error(String(err)),
-          );
+          config.onError?.(toError(err));
         }
       });
     });
 
     ws.addEventListener("error", () => {
-      if (socket !== ws || intentionalClose) return;
+      if (!isCurrent(seq) || socket !== ws || timedOut) return;
       config.onError?.(new Error("WebSocket connection error"));
     });
 
-    ws.addEventListener("close", () => {
-      if (socket !== ws) return;
-      socket = null;
-      if (intentionalClose || !shouldReconnect) {
-        setState("closed");
-        return;
+    ws.addEventListener("close", (ev: CloseEvent) => {
+      if (socket === ws) {
+        socket = null;
       }
-      setState("reconnecting");
-      const delay = Math.min(maxDelay, initialDelay * Math.pow(2, attempt++));
-      clearRetry();
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        if (!intentionalClose) {
-          void openSocket(++connectSeq);
-        }
-      }, delay);
+      if (handshakeTimer !== null && seq === connectSeq) {
+        clearTimeout(handshakeTimer);
+        handshakeTimer = null;
+      }
+      if (!isCurrent(seq) || timedOut) return;
+      const closeInfo: WsCloseInfo = {
+        code: typeof ev?.code === "number" ? ev.code : 1006,
+        reason: typeof ev?.reason === "string" ? ev.reason : "",
+        wasClean: Boolean(ev?.wasClean),
+      };
+      config.onClose?.(closeInfo);
+      scheduleReconnectOrClose(seq, closeInfo);
     });
   };
 
   return {
     connect() {
       intentionalClose = false;
-      clearRetry();
+      hasOpenedOnce = false;
+      attempt = 0;
+      const seq = ++connectSeq;
+      clearTimers();
       if (socket) {
         const old = socket;
         socket = null;
@@ -170,9 +304,9 @@ export function createRpcWebSocket<In, Out>(
           old.close(1000, "reconnect");
         } catch {}
       }
-      attempt = 0;
+      bindOnline();
       setState("connecting");
-      void openSocket(++connectSeq);
+      void openSocket(seq);
     },
 
     send(message: Out) {
@@ -185,7 +319,8 @@ export function createRpcWebSocket<In, Out>(
     close(code = 1000, reason = "") {
       intentionalClose = true;
       connectSeq++;
-      clearRetry();
+      clearTimers();
+      unbindOnline();
       const ws = socket;
       socket = null;
       setState("closed");

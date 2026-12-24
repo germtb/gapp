@@ -7,7 +7,6 @@
   { "name": "list_notes_after_mutations", "action": "rpc", "rpc_method": "ListNotes" },
   { "name": "home_preload_and_token_replay", "action": "page_preload", "path": "/", "replay_token": true },
   { "name": "rpc_echo_path", "action": "rpc", "rpc_method": "Echo", "string_body": "hello-world" },
-  { "name": "rpc_echo_header_fallback", "action": "rpc", "rpc_method": "Echo", "use_header": true, "string_body": "via-header" },
   { "name": "rpc_echo_gzip", "action": "rpc", "rpc_method": "Echo", "gzip": true, "string_body": "compress-me-compress-me-compress-me-compress-me" },
   { "name": "rpc_get_405", "action": "http", "http_method": "GET", "path": "/rpc/Echo" },
   { "name": "rpc_bad_content_type_415", "action": "http", "http_method": "POST", "path": "/rpc/Echo", "headers": { "Content-Type": "text/plain" }, "raw_body": "x=1" },

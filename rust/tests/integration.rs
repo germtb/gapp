@@ -305,12 +305,12 @@ async fn rpc_observability_emits_bounded_events_and_response_extensions() {
             },
         ));
 
-    // 1. Short unambiguous URL resolves to canonical qualified method + captures bytes & X-Request-ID
+    // 1. Canonical qualified method + captures bytes & X-Request-ID
     let body = StrMsg { value: "brass".into() }.encode_to_vec();
     let r = app
         .clone()
         .oneshot(
-            Request::post("/rpc/SaveDeck")
+            Request::post("/rpc/cards.Decks/SaveDeck")
                 .header(header::CONTENT_TYPE, "application/x-protobuf")
                 .header("x-request-id", "req-abc-123")
                 .body(Body::from(body.clone()))
@@ -406,4 +406,52 @@ async fn rpc_observability_emits_bounded_events_and_response_extensions() {
             (gapp::UNKNOWN_RPC_METHOD.to_string(), 404),
         ]
     );
+}
+
+#[tokio::test]
+async fn preload_html_path_injects_script_before_closing_head() {
+    let tmp = std::env::temp_dir().join(format!("gapp_html_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let html_path = tmp.join("index.html");
+    std::fs::write(
+        &html_path,
+        r#"<!doctype html><html><head><title>Vite App</title></head><body><div id="app"></div></body></html>"#,
+    )
+    .unwrap();
+
+    let mut d = Dispatcher::new();
+    d.handle("cards.Events/HallOfFame", |_ctx, _req: StrMsg| async move {
+        Ok(StrMsg { value: "hall".into() })
+    });
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        html_path: html_path.display().to_string(),
+        dispatcher: Some(d.into_shared()),
+        routes: vec![
+            RouteSpec { pattern: "/".into(), rpcs: vec![] },
+            RouteSpec {
+                pattern: "/league".into(),
+                rpcs: vec![RpcSpec {
+                    method: "cards.Events/HallOfFame".into(),
+                    params: HashMap::new(),
+                }],
+            },
+        ],
+        ..Default::default()
+    });
+    let app = GappApp::new(Dispatcher::new().into_shared())
+        .preload(preload)
+        .into_router();
+
+    let r1 = app.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+    let h1 = String::from_utf8(axum::body::to_bytes(r1.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(h1.contains("<title>Vite App</title>"));
+    assert!(!h1.contains("__PRELOAD__"));
+
+    let r2 = app.oneshot(Request::get("/league").body(Body::empty()).unwrap()).await.unwrap();
+    let h2 = String::from_utf8(axum::body::to_bytes(r2.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(h2.contains("<title>Vite App</title>"));
+    assert!(h2.find("__PRELOAD__").unwrap() < h2.find("</head>").unwrap());
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

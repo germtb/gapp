@@ -99,7 +99,8 @@ type PreloadEngineConfig struct {
 	Dispatcher     *Dispatcher
 	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
-	ManifestPath   string   // defaults to "public/.vite/manifest.json"
+	HtmlPath       string   // optional built index.html template (splits at </head> to inject preload script directly)
+	ManifestPath   string   // defaults to "public/.vite/manifest.json" (ignored when HtmlPath loads)
 	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
 	AppName        string   // defaults to APP_NAME env or "App"
 	Viewport       string   // defaults to "width=device-width, initial-scale=1.0"
@@ -159,8 +160,17 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		}
 	}
 
-	a := loadAssetsFromManifest(manifestPath)
-	prefix, suffix := buildHTMLShell(PageMeta{Title: appName, Description: appName}, a, viewport, config.ExtraHead)
+	var a assets
+	var prefix, suffix []byte
+	if config.HtmlPath != "" {
+		if raw, err := os.ReadFile(config.HtmlPath); err == nil {
+			prefix, suffix = splitHTMLTemplate(raw)
+		}
+	}
+	if len(prefix) == 0 && len(suffix) == 0 {
+		a = loadAssetsFromManifest(manifestPath)
+		prefix, suffix = buildHTMLShell(PageMeta{Title: appName, Description: appName}, a, viewport, config.ExtraHead)
+	}
 	staticHTML := make([]byte, len(prefix)+len(suffix))
 	copy(staticHTML, prefix)
 	copy(staticHTML[len(prefix):], suffix)
@@ -189,6 +199,14 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		staticFiles:    indexRootStaticFiles(publicDir),
 		pending:        make(map[string]*pendingPreload),
 	}
+}
+
+func splitHTMLTemplate(raw []byte) (prefix, suffix []byte) {
+	lower := strings.ToLower(string(raw))
+	if idx := strings.Index(lower, "</head>"); idx != -1 {
+		return raw[:idx], raw[idx:]
+	}
+	return raw, nil
 }
 
 func indexRootStaticFiles(publicDir string) map[string]string {
@@ -560,14 +578,8 @@ func (p *PreloadEngine) isPreloadAllowed(method string) bool {
 	if len(p.allowedMethods) == 0 {
 		return true
 	}
-	if _, ok := p.allowedMethods[method]; ok {
-		return true
-	}
-	if idx := strings.LastIndexByte(method, '/'); idx != -1 {
-		_, ok := p.allowedMethods[method[idx+1:]]
-		return ok
-	}
-	return false
+	_, ok := p.allowedMethods[method]
+	return ok
 }
 
 func (p *PreloadEngine) buildSpecRequest(spec RpcSpec, routeParams map[string]string, routeQuery string) ([]byte, bool) {

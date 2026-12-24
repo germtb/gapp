@@ -3,8 +3,6 @@ package codegen
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"os"
@@ -314,7 +312,7 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 }
 
 // GeneratePreloadTS generates client/src/generated/preload.ts decoders and typed RpcMethod union for all unary RPCs.
-// Always emits service-qualified keys ("pkg.Service/Method") plus short aliases only when unambiguous (prevents TS1117).
+// Emits canonical service-qualified keys ("pkg.Service/Method").
 func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string) string {
 	targetSet := make(map[string]struct{}, len(protoFiles))
 	for _, f := range protoFiles {
@@ -324,11 +322,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	msgFiles := indexMessageFiles(req)
 
 	type unaryRPC struct {
-		shortName, qualified, reqType, respType string
+		qualified, reqType, respType string
 	}
 
 	var rpcs []unaryRPC
-	shortCounts := make(map[string]int)
 	importsByModule := make(map[string]map[string]struct{})
 	var moduleOrder []string
 
@@ -360,12 +357,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				respType := addImport(fd.GetName(), m.GetOutputType())
 				qName := qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName())
 				rpcs = append(rpcs, unaryRPC{
-					shortName: m.GetName(),
 					qualified: qName,
 					reqType:   reqType,
 					respType:  respType,
 				})
-				shortCounts[m.GetName()]++
 			}
 		}
 	}
@@ -391,9 +386,6 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		var methodLiterals []string
 		for _, r := range rpcs {
 			methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.qualified))
-			if shortCounts[r.shortName] == 1 {
-				methodLiterals = append(methodLiterals, fmt.Sprintf("%q", r.shortName))
-			}
 		}
 		b.WriteString("\nexport type RpcMethod = " + strings.Join(methodLiterals, " | ") + ";\n")
 	} else {
@@ -404,16 +396,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	b.WriteString("\nconst requestDecoders: DecoderMap = {\n")
 	for _, r := range rpcs {
 		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.reqType))
-		if shortCounts[r.shortName] == 1 {
-			b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.shortName, r.reqType))
-		}
 	}
 	b.WriteString("};\n\nconst responseDecoders: DecoderMap = {\n")
 	for _, r := range rpcs {
 		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.respType))
-		if shortCounts[r.shortName] == 1 {
-			b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.shortName, r.respType))
-		}
 	}
 	b.WriteString("};\n\nexport function decodePreloaded() {\n")
 	b.WriteString("  return decodeAllPreloaded(requestDecoders, responseDecoders);\n")
@@ -485,52 +471,4 @@ func CleanStaleGenerated(dir string, suffixes []string, keepSet map[string]struc
 		}
 		return nil
 	})
-}
-
-// HashFile returns the hex-encoded SHA256 hash of a file's contents.
-func HashFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.Sum256(data)
-	return hex.EncodeToString(h[:]), nil
-}
-
-// HashProtoDir returns a combined SHA256 hash of all .proto files under dir.
-func HashProtoDir(dir string) (string, error) {
-	files, err := FindProtoFiles(dir)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	for _, rel := range files {
-		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
-		if err != nil {
-			return "", err
-		}
-		h.Write([]byte(rel))
-		h.Write([]byte{0})
-		h.Write(data)
-		h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// ReadStoredHash reads the stored codegen hash from .gapp/codegen.hash.
-func ReadStoredHash(projectDir string) string {
-	data, err := os.ReadFile(filepath.Join(projectDir, ".gapp", "codegen.hash"))
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
-// WriteHash writes the codegen hash to .gapp/codegen.hash.
-func WriteHash(projectDir, hash string) error {
-	dir := filepath.Join(projectDir, ".gapp")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "codegen.hash"), []byte(hash), 0644)
 }

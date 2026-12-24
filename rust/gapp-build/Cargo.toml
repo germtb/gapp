@@ -1,0 +1,13 @@
+[package]
+name = "gapp-build"
+version = "0.4.3"
+edition = "2024"
+rust-version = "1.88"
+description = "Single-source Prost build.rs integration reading gapp.json"
+license = "MIT"
+
+[dependencies]
+prost-build = "0.13"
+protox = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

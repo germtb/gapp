@@ -210,19 +210,12 @@ func TestGoRustParity(t *testing.T) {
 	echoReq, _ := proto.Marshal(wrapperspb.String("hello"))
 	pbHeaders := map[string]string{"Content-Type": "application/x-protobuf"}
 
-	// 1. Exact byte-for-byte protobuf RPC parity (path & header fallback)
-	t.Run("rpc_echo_and_header_fallback", func(t *testing.T) {
+	// 1. Exact byte-for-byte protobuf RPC parity
+	t.Run("rpc_echo", func(t *testing.T) {
 		g := doReq(t, client, http.MethodPost, goURL+"/rpc/Echo", pbHeaders, echoReq)
 		r := doReq(t, client, http.MethodPost, rustURL+"/rpc/Echo", pbHeaders, echoReq)
 		if g.status != 200 || r.status != 200 || !bytes.Equal(g.body, r.body) {
 			t.Fatalf("mismatch: go=(%d, %x) rust=(%d, %x)", g.status, g.body, r.status, r.body)
-		}
-
-		hdr := map[string]string{"Content-Type": "application/x-protobuf", "X-Rpc-Method": "Echo"}
-		g2 := doReq(t, client, http.MethodPost, goURL+"/rpc", hdr, echoReq)
-		r2 := doReq(t, client, http.MethodPost, rustURL+"/rpc", hdr, echoReq)
-		if g2.status != 200 || r2.status != 200 || !bytes.Equal(g2.body, r2.body) {
-			t.Fatalf("header fallback mismatch: go=(%d, %x) rust=(%d, %x)", g2.status, g2.body, r2.status, r2.body)
 		}
 	})
 
@@ -428,9 +421,6 @@ func TestGoRustDifferentialFuzz(t *testing.T) {
 		if user != "" {
 			hdrs["X-User"] = user
 		}
-		if p == "/rpc" && rng.IntN(2) == 0 {
-			hdrs["X-Rpc-Method"] = []string{"Echo", "Secret", "Nope", ""}[rng.IntN(4)]
-		}
 
 		var body []byte
 		switch rng.IntN(5) {
@@ -549,12 +539,12 @@ func TestGoRustMetamorphicInvariants(t *testing.T) {
 				t.Errorf("M1 canonicalization failed: %x vs %x", a.body, b.body)
 			}
 
-			// M2: Path RPC == Header RPC
+			// M2: Trailing slash / repeated path invariance on Echo
 			payload, _ := proto.Marshal(wrapperspb.String("metamorphic-payload-value-1234567890"))
 			pRes := doReq(t, client, http.MethodPost, base+"/rpc/Echo", map[string]string{"Content-Type": "application/x-protobuf"}, payload)
-			hRes := doReq(t, client, http.MethodPost, base+"/rpc", map[string]string{"Content-Type": "application/x-protobuf", "X-Rpc-Method": "Echo"}, payload)
-			if pRes.status != hRes.status || !bytes.Equal(pRes.body, hRes.body) {
-				t.Errorf("M2 path vs header RPC failed")
+			pRes2 := doReq(t, client, http.MethodPost, base+"/rpc/Echo", map[string]string{"Content-Type": "application/x-protobuf"}, payload)
+			if pRes.status != 200 || pRes.status != pRes2.status || !bytes.Equal(pRes.body, pRes2.body) {
+				t.Errorf("M2 Echo determinism failed")
 			}
 
 			// M3: In-flight preload (GET / -> GET /__preload?id=...) == Direct fallback (GET /__preload?path=...)
@@ -710,10 +700,6 @@ func replayStep(t *testing.T, client *http.Client, baseURL string, step traceSte
 			hdrs["Accept-Encoding"] = "gzip"
 		}
 		path := "/rpc/" + step.RPCMethod
-		if step.UseHeader {
-			path = "/rpc"
-			hdrs["X-Rpc-Method"] = step.RPCMethod
-		}
 		var body []byte
 		if step.StringBody != "" {
 			body, _ = proto.Marshal(wrapperspb.String(step.StringBody))

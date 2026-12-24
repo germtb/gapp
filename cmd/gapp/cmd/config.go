@@ -21,11 +21,16 @@ type TSCodegenConfig struct {
 }
 
 type SwiftCodegenConfig struct {
-	Options []string `json:"options,omitempty"` // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
+	Options        []string          `json:"options,omitempty"`        // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
+	IdentityFields map[string]string `json:"identityFields,omitempty"` // proto full message name -> scalar field name for SwiftUI Identifiable
 }
 
 type RustCodegenConfig struct {
-	ExternPaths map[string]string `json:"externPaths,omitempty"` // proto path -> Rust path (matching prost_build::Config::extern_path)
+	ExternPaths     map[string]string `json:"externPaths,omitempty"`     // proto path -> Rust path (matching prost_build::Config::extern_path)
+	TypeAttributes  map[string]string `json:"typeAttributes,omitempty"`  // proto path -> Rust attribute (matching prost_build::Config::type_attribute)
+	FieldAttributes map[string]string `json:"fieldAttributes,omitempty"` // proto field path -> Rust attribute (matching prost_build::Config::field_attribute)
+	BTreeMap        []string          `json:"btreeMap,omitempty"`        // proto paths using BTreeMap instead of HashMap
+	SharedModels    []string          `json:"sharedModels,omitempty"`    // optional .proto files compiled in a shared models crate
 }
 
 // ProjectConfigFile represents optional gapp.json at a project root for custom layouts & Cargo workspaces.

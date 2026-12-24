@@ -9,6 +9,8 @@ declare global {
 export type RpcDeclaration<Method extends string = string> = {
   method: Method;
   params?: Record<string, string>;
+  /** Set `false` for authenticated/client-only route RPCs that must not run during unauthenticated HTML preload (default: true). */
+  preload?: boolean;
 };
 
 export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
@@ -18,16 +20,6 @@ export type DecodePreloadOptions = {
 };
 
 const textDecoder = new TextDecoder();
-
-function lookupDecoder(map: DecoderMap, method: string): ((bytes: Uint8Array) => unknown) | undefined {
-  const exact = map[method];
-  if (exact) return exact;
-  const slash = method.lastIndexOf("/");
-  if (slash !== -1) {
-    return map[method.slice(slash + 1)];
-  }
-  return undefined;
-}
 
 // Zero-copy decoder for binary-framed preloads:
 // repeated [uint32 methodLen][method UTF-8][uint32 reqLen][req bytes][uint32 respLen][resp bytes]
@@ -64,8 +56,8 @@ function decodeBinaryBatch(
     const respSlice = new Uint8Array(buf, off, respLen);
     off += respLen;
 
-    const reqDecoder = lookupDecoder(requestDecoders, fullMethod);
-    const resDecoder = lookupDecoder(responseDecoders, fullMethod);
+    const reqDecoder = requestDecoders[fullMethod];
+    const resDecoder = responseDecoders[fullMethod];
     if (!resDecoder) {
       console.warn(`[Preload] No decoder for method: ${fullMethod}`);
       continue;

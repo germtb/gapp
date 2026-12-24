@@ -30,8 +30,9 @@ var (
 	pathPropRe   = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
 	factoryPropRe = regexp.MustCompile(`\bfactory\s*:`)
 	rpcsPropRe   = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
-	methodRe     = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
-	paramsRe     = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
+	methodRe       = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	preloadFalseRe = regexp.MustCompile(`\bpreload\s*:\s*false\b`)
+	paramsRe       = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
 	paramKV      = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
@@ -171,6 +172,9 @@ func parseRpcArray(arrayContent string, constStrings map[string]string) []RpcSpe
 				objContent := arrayContent[objStart : i+1]
 				objStart = -1
 
+				if preloadFalseRe.MatchString(objContent) {
+					continue
+				}
 				m := methodRe.FindStringSubmatch(objContent)
 				if m == nil {
 					continue

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
-use axum::extract::ws::{Message as AxumMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message as AxumMessage, WebSocket, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, get};
 use bytes::Bytes;
@@ -171,6 +171,16 @@ impl<Out: Message> WsSender<Out> {
         let mut sink = self.sink.lock().await;
         let _ = sink.send(AxumMessage::Close(None)).await;
     }
+
+    pub async fn close_with(&self, code: u16, reason: impl Into<String>) {
+        let mut sink = self.sink.lock().await;
+        let _ = sink
+            .send(AxumMessage::Close(Some(CloseFrame {
+                code,
+                reason: reason.into().into(),
+            })))
+            .await;
+    }
 }
 
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
@@ -233,6 +243,15 @@ impl<In: Message + Default, Out: Message> WsConn<In, Out> {
 
     pub async fn close(self) {
         self.sender.close().await;
+    }
+
+    pub async fn close_with(self, code: u16, reason: impl Into<String>) {
+        self.sender.close_with(code, reason).await;
+    }
+
+    /// Returns the typed authentication identity stored by `WsConfig::with_auth`.
+    pub fn auth<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.extensions.get::<T>()
     }
 
     /// Splits into independent sender + receiver handles (ping keepalive cancels on receiver drop).

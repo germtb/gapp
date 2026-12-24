@@ -148,7 +148,6 @@ type Dispatcher struct {
 	handlers     map[string]Handler
 	fastHandlers map[string]appendHandler
 	reqFactories map[string]func() proto.Message
-	shortIndex   map[string]string // short method -> unique full key ("" if ambiguous)
 	middlewares  []Middleware
 	observers    []Observer
 	chain        Handler
@@ -162,7 +161,6 @@ func NewDispatcher(opts ...DispatcherOption) *Dispatcher {
 		handlers:     make(map[string]Handler),
 		fastHandlers: make(map[string]appendHandler),
 		reqFactories: make(map[string]func() proto.Message),
-		shortIndex:   make(map[string]string),
 		maxBodyBytes: defaultMaxBodyBytes,
 	}
 	d.chain = d.dispatch
@@ -170,17 +168,6 @@ func NewDispatcher(opts ...DispatcherOption) *Dispatcher {
 		opt(d)
 	}
 	return d
-}
-
-func (d *Dispatcher) indexMethod(key string) {
-	if idx := strings.LastIndexByte(key, '/'); idx != -1 {
-		short := key[idx+1:]
-		if prev, exists := d.shortIndex[short]; !exists {
-			d.shortIndex[short] = key
-		} else if prev != key {
-			d.shortIndex[short] = "" // ambiguous across multiple services
-		}
-	}
 }
 
 // Handle registers a typed protobuf RPC handler on d.
@@ -221,14 +208,12 @@ func Handle[Req any, Resp proto.Message, PReq interface {
 	d.handlers[method] = func(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, error) {
 		return run(r.Context(), body, nil)
 	}
-	d.indexMethod(method)
 }
 
 // HandleRaw registers a low-level handler with direct HTTP access.
 func (d *Dispatcher) HandleRaw(method string, h Handler) {
 	delete(d.fastHandlers, method)
 	d.handlers[method] = h
-	d.indexMethod(method)
 }
 
 // Use appends a middleware (first added = outermost).
@@ -250,46 +235,12 @@ func (d *Dispatcher) Observe(fn Observer) {
 
 // ResolveMethod resolves r to its registered canonical RPC method name, or UnknownRPCMethod.
 func (d *Dispatcher) ResolveMethod(r *http.Request) string {
-	raw := extractRpcMethod(r)
-	if raw == "" {
-		return UnknownRPCMethod
-	}
-	if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), raw); key != "" {
-		return key
-	}
-	return UnknownRPCMethod
+	return d.resolvedLabel(extractRpcMethod(r))
 }
 
 // Invoke executes a registered RPC through the full middleware chain.
 func (d *Dispatcher) Invoke(r *http.Request, method string, body []byte) ([]byte, error) {
 	return d.invokeAppend(r, method, body, nil, RpcSourceHTTP)
-}
-
-func (d *Dispatcher) resolveKey(service, method string) string {
-	if service != "" && strings.IndexByte(method, '/') == -1 {
-		qualified := service + "/" + method
-		if _, ok := d.handlers[qualified]; ok {
-			return qualified
-		}
-	}
-	if _, ok := d.handlers[method]; ok {
-		return method
-	}
-	// If method is unqualified ("GetItems"), allow unique short-name resolution across services
-	if strings.IndexByte(method, '/') == -1 {
-		if full := d.shortIndex[method]; full != "" {
-			return full
-		}
-		return ""
-	}
-	// If caller passed "pkg.Svc/Echo" against a manually-registered short handler "Echo"
-	if idx := strings.LastIndexByte(method, '/'); idx != -1 {
-		short := method[idx+1:]
-		if _, ok := d.handlers[short]; ok {
-			return short
-		}
-	}
-	return ""
 }
 
 func (d *Dispatcher) emit(ctx context.Context, ev RpcEvent) {
@@ -314,9 +265,9 @@ func classifyErr(err error) (status int, code string) {
 	return http.StatusInternalServerError, CodeInternal
 }
 
-func (d *Dispatcher) resolvedLabel(service, method string) string {
-	if key := d.resolveKey(service, method); key != "" {
-		return key
+func (d *Dispatcher) resolvedLabel(method string) string {
+	if _, ok := d.handlers[method]; ok {
+		return method
 	}
 	return UnknownRPCMethod
 }
@@ -331,27 +282,25 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	var out []byte
 	var err error
 	if len(d.middlewares) == 0 {
-		if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), method); key != "" {
-			if fh, ok := d.fastHandlers[key]; ok {
-				out, err = fh(r.Context(), body, dst)
-				if observe {
-					ev := RpcEvent{
-						Method:       key,
-						Source:       source,
-						Duration:     time.Since(start),
-						Status:       http.StatusOK,
-						RequestBytes: len(body),
-						RequestID:    extractRequestID(r),
-					}
-					if err != nil {
-						ev.Status, ev.ErrorCode = classifyErr(err)
-					} else {
-						ev.ResponseBytes = len(out) - len(dst)
-					}
-					d.emit(r.Context(), ev)
+		if fh, ok := d.fastHandlers[method]; ok {
+			out, err = fh(r.Context(), body, dst)
+			if observe {
+				ev := RpcEvent{
+					Method:       method,
+					Source:       source,
+					Duration:     time.Since(start),
+					Status:       http.StatusOK,
+					RequestBytes: len(body),
+					RequestID:    extractRequestID(r),
 				}
-				return out, err
+				if err != nil {
+					ev.Status, ev.ErrorCode = classifyErr(err)
+				} else {
+					ev.ResponseBytes = len(out) - len(dst)
+				}
+				d.emit(r.Context(), ev)
 			}
+			return out, err
 		}
 	}
 	dw := discardWriterPool.Get().(*discardResponseWriter)
@@ -362,7 +311,7 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	out, err = d.chain(dw, req, body)
 	if observe {
 		ev := RpcEvent{
-			Method:       d.resolvedLabel(r.Header.Get("X-Rpc-Service"), method),
+			Method:       d.resolvedLabel(method),
 			Source:       source,
 			Duration:     time.Since(start),
 			Status:       http.StatusOK,
@@ -385,41 +334,30 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	return out, nil
 }
 
-func (d *Dispatcher) lookupFast(r *http.Request, method string) (appendHandler, bool) {
-	if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), method); key != "" {
-		fh, ok := d.fastHandlers[key]
-		return fh, ok
-	}
-	return nil, false
-}
-
 func (d *Dispatcher) dispatch(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, error) {
 	method := RpcMethod(r.Context())
-	if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), method); key != "" {
-		if h, ok := d.handlers[key]; ok {
-			return h(w, r, body)
-		}
+	if h, ok := d.handlers[method]; ok {
+		return h(w, r, body)
 	}
 	return nil, ErrNotFound("unknown RPC method: " + method)
 }
 
 func extractRpcMethod(r *http.Request) string {
 	p := strings.Trim(r.URL.Path, "/")
-	if after, ok := strings.CutPrefix(p, "rpc/"); ok && after != "" {
+	if after, ok := strings.CutPrefix(p, "rpc/"); ok {
 		return after
 	}
 	if p != "" && p != "rpc" {
 		return p
 	}
-	return r.Header.Get("X-Rpc-Method")
+	return ""
 }
 
 func (d *Dispatcher) buildRequest(method string, params map[string]string) ([]byte, error) {
 	if len(params) == 0 {
 		return nil, nil
 	}
-	key := d.resolveKey("", method)
-	factory, ok := d.reqFactories[key]
+	factory, ok := d.reqFactories[method]
 	if !ok {
 		return nil, fmt.Errorf("no typed request registered for %q; provide PreloadEngineConfig.BuildRequest", method)
 	}
@@ -520,7 +458,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	method = extractRpcMethod(r)
 	if observe {
-		resolvedMethod = d.resolvedLabel(r.Header.Get("X-Rpc-Service"), method)
+		resolvedMethod = d.resolvedLabel(method)
 	}
 
 	if !hasProtobufContentType(r) {
@@ -619,7 +557,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Zero-alloc marshal fast path when no middleware wraps the handler
 	if len(d.middlewares) == 0 {
-		if fh, ok := d.lookupFast(r, method); ok {
+		if fh, ok := d.fastHandlers[method]; ok {
 			respBp := getBuf(0)
 			out, err := fh(r.Context(), body, *respBp)
 			if err != nil {
@@ -774,7 +712,7 @@ func applyCORS(w http.ResponseWriter, r *http.Request, cors *CORSConfig) {
 	if len(cors.AllowedHeaders) > 0 {
 		w.Header().Set("Access-Control-Allow-Headers", strings.Join(cors.AllowedHeaders, ", "))
 	} else {
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Rpc-Method, X-Rpc-Service")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	}
 }
 

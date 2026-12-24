@@ -63,6 +63,36 @@ export const aboutRoute = {
 	}
 }
 
+func TestParseRouteFileRespectsPreloadFalse(t *testing.T) {
+	dir := t.TempDir()
+	src := `export const routes = [
+  {
+    path: "/league",
+    factory: () => ({
+      rpcs: [
+        { method: "cards.Events/HallOfFame", preload: true },
+        { method: "cards.Events/GetLeague", preload: false },
+        { method: "cards.Matches/Leaderboard" },
+      ],
+    }),
+  },
+];`
+	file := filepath.Join(dir, "routes.ts")
+	if err := os.WriteFile(file, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := ParseRouteFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 1 || len(routes[0].Rpcs) != 2 {
+		t.Fatalf("expected 2 preloadable rpcs, got %+v", routes)
+	}
+	if routes[0].Rpcs[0].Method != "cards.Events/HallOfFame" || routes[0].Rpcs[1].Method != "cards.Matches/Leaderboard" {
+		t.Fatalf("unexpected rpcs: %+v", routes[0].Rpcs)
+	}
+}
+
 func TestParseRouteFileNoRpcs(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "NotARoute.tsx")
@@ -182,14 +212,16 @@ message GetUserResponse { string name = 1; }
 		}
 	}
 
-	swift := GenerateSwiftService(req, files)
+	swift, err := GenerateSwiftService(req, files)
+	if err != nil {
+		t.Fatalf("GenerateSwiftService failed: %v", err)
+	}
 	for _, want := range []string{
 		"public struct ItemServiceClient: Sendable",
 		"public func getItems(",
 		"_ request: Demo_GetItemsRequest = .init(),",
 		") async throws -> Demo_GetItemsResponse {",
-		`if opts.service == nil { opts.service = "demo.ItemService" }`,
-		`return try await client.call("GetItems", request: request, options: opts)`,
+		`return try await client.call("demo.ItemService/GetItems", request: request, options: options)`,
 		"public struct UserServiceClient: Sendable",
 		"public func getUser(",
 	} {

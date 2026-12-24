@@ -30,6 +30,7 @@ export {
   createRpcWebSocket,
   type RpcWebSocket,
   type RpcWebSocketConfig,
+  type WsCloseInfo,
   type WsState,
 } from "./ws";
 export {

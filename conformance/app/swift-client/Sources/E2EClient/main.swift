@@ -265,9 +265,8 @@ struct E2EClient {
             var invalidProtoCode = ""
             do {
                 _ = try await client.callRaw(
-                    "SaveDeck",
-                    body: Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]),
-                    options: .init(service: "cards.Decks")
+                    "cards.Decks/SaveDeck",
+                    body: Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
                 )
                 fail("expected invalid protobuf error")
             } catch let err as GappRpcError {

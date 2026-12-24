@@ -74,15 +74,6 @@ func TestDispatcherTypedHandleAndErrors(t *testing.T) {
 		t.Errorf("resp.Value = %q, want %q", resp.Value, "echo:hi")
 	}
 
-	// Legacy X-Rpc-Method header fallback still works
-	req := newRpcReq("/rpc", reqBytes)
-	req.Header.Set("X-Rpc-Method", "Echo")
-	rec = httptest.NewRecorder()
-	d.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("header fallback status = %d, want 200", rec.Code)
-	}
-
 	rec = httptest.NewRecorder()
 	d.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rpc/Echo", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -535,9 +526,9 @@ func TestDispatcherObservability(t *testing.T) {
 		return wrapperspb.String("sealed"), nil
 	})
 
-	// 1. Short unambiguous URL resolves to canonical qualified method + bytes + X-Request-ID
+	// 1. Canonical qualified method + bytes + X-Request-ID
 	body, _ := proto.Marshal(wrapperspb.String("brass"))
-	req := httptest.NewRequest(http.MethodPost, "/rpc/SaveDeck", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/rpc/cards.Decks/SaveDeck", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/x-protobuf")
 	req.Header.Set("X-Request-ID", "req-go-1")
 	rec := httptest.NewRecorder()
@@ -602,5 +593,39 @@ func TestDispatcherObservability(t *testing.T) {
 	}
 	if events[4].Method != "cards.League/GetActive" || events[4].Source != RpcSourcePreload || events[4].Status != 200 {
 		t.Fatalf("event[4] = %+v", events[4])
+	}
+}
+
+func TestPreloadHtmlPathTemplateInjection(t *testing.T) {
+	dir := t.TempDir()
+	htmlPath := filepath.Join(dir, "index.html")
+	_ = os.WriteFile(htmlPath, []byte(`<!doctype html><html><head><title>Vite App</title><script type="module" src="/assets/main.js"></script></head><body><div id="app"></div></body></html>`), 0644)
+
+	d := NewDispatcher()
+	Handle(d, "cards.Events/HallOfFame", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("hall"), nil
+	})
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		HtmlPath:   htmlPath,
+		Dispatcher: d,
+		Routes: []RouteSpec{
+			{Pattern: "/", Rpcs: nil},
+			{Pattern: "/league", Rpcs: []RpcSpec{{Method: "cards.Events/HallOfFame"}}},
+		},
+	})
+
+	// Static route serves exact Vite index.html
+	w1 := httptest.NewRecorder()
+	pe.ServeHTML(w1, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w1.Code != http.StatusOK || !strings.Contains(w1.Body.String(), "<title>Vite App</title>") || strings.Contains(w1.Body.String(), "__PRELOAD__") {
+		t.Fatalf("unexpected static html: code=%d body=%s", w1.Code, w1.Body.String())
+	}
+
+	// Preloaded route injects __PRELOAD__ right before </head> inside Vite index.html
+	w2 := httptest.NewRecorder()
+	pe.ServeHTML(w2, httptest.NewRequest(http.MethodGet, "/league", nil))
+	body := w2.Body.String()
+	if w2.Code != http.StatusOK || !strings.Contains(body, "<title>Vite App</title>") || !strings.Contains(body, "__PRELOAD__") || strings.Index(body, "__PRELOAD__") > strings.Index(body, "</head>") {
+		t.Fatalf("unexpected preloaded html: code=%d body=%s", w2.Code, body)
 	}
 }

@@ -22,7 +22,6 @@ export type RpcHeaders =
 export type RpcTransportConfig = {
   url: string | (() => string);
   credentials?: RequestCredentials; // default: "include"
-  methodInPath?: boolean; // default: true -> POST <url>/<service>/<method>
   timeoutMs?: number; // default: 30000 (0 disables timeout)
   headers?: RpcHeaders;
   /** Optional dynamic Bearer token provider (skipped when `options.skipAuth` is true). */
@@ -46,11 +45,18 @@ export interface RpcTransport {
   ): Promise<Uint8Array>;
 }
 
+function makeAbortError(name: "AbortError" | "TimeoutError", message: string): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException(message, name);
+  }
+  const err = new Error(message);
+  err.name = name;
+  return err;
+}
+
 function abortReason(signal: AbortSignal): unknown {
   if (signal.reason !== undefined) return signal.reason;
-  const err = new Error("The operation was aborted.");
-  err.name = "AbortError";
-  return err;
+  return makeAbortError("AbortError", "The operation was aborted.");
 }
 
 function setHeader(
@@ -67,41 +73,61 @@ function setHeader(
   target[key] = value;
 }
 
-function combineSignals(
+function createDeadlineSignal(
   caller: AbortSignal | undefined,
   timeoutMs: number,
-): { signal: AbortSignal | undefined; cleanup?: () => void } {
+): { signal: AbortSignal | undefined; cleanup: () => void } {
   if (timeoutMs <= 0) {
-    return { signal: caller };
+    return { signal: caller, cleanup: () => {} };
   }
+  const ac = new AbortController();
+  const onCallerAbort = () => ac.abort(abortReason(caller!));
   if (caller) {
-    if (typeof AbortSignal.any === "function") {
-      return { signal: AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)]) };
+    if (caller.aborted) {
+      ac.abort(abortReason(caller));
+      return { signal: ac.signal, cleanup: () => {} };
     }
-    const ac = new AbortController();
-    const onAbort = () => ac.abort(abortReason(caller));
-    caller.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      const err = new Error("The operation timed out.");
-      err.name = "TimeoutError";
-      ac.abort(err);
-    }, timeoutMs);
-    return {
-      signal: ac.signal,
-      cleanup: () => {
-        clearTimeout(timer);
-        caller.removeEventListener("abort", onAbort);
-      },
-    };
+    caller.addEventListener("abort", onCallerAbort, { once: true });
   }
-  return { signal: AbortSignal.timeout(timeoutMs) };
+  const timer = setTimeout(() => {
+    ac.abort(makeAbortError("TimeoutError", "The operation timed out."));
+  }, timeoutMs);
+
+  return {
+    signal: ac.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      caller?.removeEventListener("abort", onCallerAbort);
+    },
+  };
+}
+
+function raceWithSignal<T>(
+  value: T | Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return Promise.resolve(value);
+  if (signal.aborted) return Promise.reject(abortReason(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(value).then(
+      (res) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
   const getUrl =
     typeof config.url === "function" ? config.url : () => config.url as string;
   const defaultCredentials = config.credentials ?? "include";
-  const methodInPath = config.methodInPath ?? true;
   const defaultTimeoutMs = config.timeoutMs ?? 30_000;
   const fetchImpl =
     config.fetch ??
@@ -116,89 +142,88 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
       const effectiveTimeoutMs = callOpts.timeoutMs ?? defaultTimeoutMs;
       const effectiveCredentials = callOpts.credentials ?? defaultCredentials;
 
-      if (callerSignal?.aborted) {
-        throw abortReason(callerSignal);
-      }
-
-      const base = getUrl().replace(/\/+$/, "");
-      let endpoint = base;
-      if (methodInPath) {
-        if (service && !method.includes("/")) {
-          endpoint = `${base}/${service}/${method}`;
-        } else {
-          endpoint = `${base}/${method}`;
-        }
-      }
-
-      const headers: Record<string, string> = {};
-      const extra =
-        typeof config.headers === "function"
-          ? await config.headers({ skipAuth })
-          : config.headers;
-      if (callerSignal?.aborted) {
-        throw abortReason(callerSignal);
-      }
-      if (extra) {
-        for (const [k, v] of Object.entries(extra)) {
-          if (skipAuth && k.toLowerCase() === "authorization") continue;
-          setHeader(headers, k, v);
-        }
-      }
-
-      if (!skipAuth && config.authToken) {
-        const token = await config.authToken();
-        if (callerSignal?.aborted) {
-          throw abortReason(callerSignal);
-        }
-        if (token) {
-          setHeader(headers, "Authorization", `Bearer ${token}`);
-        }
-      }
-
-      if (callOpts.headers) {
-        for (const [k, v] of Object.entries(callOpts.headers)) {
-          setHeader(headers, k, v);
-        }
-      }
-
-      setHeader(headers, "Content-Type", "application/x-protobuf");
-      if (!methodInPath) {
-        setHeader(headers, "X-Rpc-Method", method);
-      }
-      if (service) {
-        setHeader(headers, "X-Rpc-Service", service);
-      }
-
-      const { signal: combinedSignal, cleanup } = combineSignals(
+      // Start deadline immediately so async headers, authToken, fetch, and body read share one budget
+      const { signal: deadlineSignal, cleanup } = createDeadlineSignal(
         callerSignal,
         effectiveTimeoutMs,
       );
-      let res: Response;
+
       try {
-        res = await fetchImpl(endpoint, {
-          method: "POST",
-          headers,
-          credentials: effectiveCredentials,
-          body: data as unknown as BodyInit,
-          ...(combinedSignal ? { signal: combinedSignal } : {}),
-        });
-      } finally {
-        cleanup?.();
-      }
-
-      if (!res.ok) {
-        const rpcErr = await parseRpcError(res);
-        if (
-          !skipAuth &&
-          (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
-        ) {
-          await config.onUnauthorized?.(rpcErr);
+        if (deadlineSignal?.aborted) {
+          throw abortReason(deadlineSignal);
         }
-        config.onError?.(rpcErr, { service, method });
-        throw rpcErr;
-      }
 
-      return new Uint8Array(await res.arrayBuffer());
+        const base = getUrl().replace(/\/+$/, "");
+        const endpoint =
+          service && !method.includes("/")
+            ? `${base}/${service}/${method}`
+            : `${base}/${method}`;
+
+        const headers: Record<string, string> = {};
+        if (config.headers) {
+          const extra =
+            typeof config.headers === "function"
+              ? await raceWithSignal(
+                  config.headers({ skipAuth }),
+                  deadlineSignal,
+                )
+              : config.headers;
+          if (extra) {
+            for (const [k, v] of Object.entries(extra)) {
+              if (skipAuth && k.toLowerCase() === "authorization") continue;
+              setHeader(headers, k, v);
+            }
+          }
+        }
+
+        if (!skipAuth && config.authToken) {
+          const token = await raceWithSignal(config.authToken(), deadlineSignal);
+          if (token) {
+            setHeader(headers, "Authorization", `Bearer ${token}`);
+          }
+        }
+
+        if (callOpts.headers) {
+          for (const [k, v] of Object.entries(callOpts.headers)) {
+            setHeader(headers, k, v);
+          }
+        }
+
+        setHeader(headers, "Content-Type", "application/x-protobuf");
+
+        if (deadlineSignal?.aborted) {
+          throw abortReason(deadlineSignal);
+        }
+
+        const res = await raceWithSignal(
+          fetchImpl(endpoint, {
+            method: "POST",
+            headers,
+            credentials: effectiveCredentials,
+            body: data as unknown as BodyInit,
+            ...(deadlineSignal ? { signal: deadlineSignal } : {}),
+          }),
+          deadlineSignal,
+        );
+
+        if (!res.ok) {
+          const rpcErr = await raceWithSignal(parseRpcError(res), deadlineSignal);
+          if (
+            !skipAuth &&
+            (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
+          ) {
+            await config.onUnauthorized?.(rpcErr);
+          }
+          config.onError?.(rpcErr, { service, method });
+          throw rpcErr;
+        }
+
+        return new Uint8Array(
+          await raceWithSignal(res.arrayBuffer(), deadlineSignal),
+        );
+      } finally {
+        cleanup();
+      }
     },
   };
 }

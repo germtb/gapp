@@ -54,9 +54,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     const events = decoded.map((event) => {
       const { service, method, fullMethod } = splitQualifiedMethod(event.method);
       this.hydratedMethods.add(fullMethod);
-      this.hydratedMethods.add(method);
       this.hydratedKeys.add(canonicalRpcKey(fullMethod, event.request));
-      this.hydratedKeys.add(canonicalRpcKey(method, event.request));
       return {
         service,
         method,
@@ -83,9 +81,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
       return false;
     }
     if (request !== undefined) {
-      const { method: short, fullMethod } = splitQualifiedMethod(method);
-      this.hydratedKeys.delete(canonicalRpcKey(fullMethod, request));
-      this.hydratedKeys.delete(canonicalRpcKey(short, request));
+      this.hydratedKeys.delete(canonicalRpcKey(method, request));
     } else {
       this.clearHydrated(method);
     }

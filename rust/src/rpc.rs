@@ -76,7 +76,6 @@ pub struct CorsConfig {
 /// Routes unary protobuf RPC calls through middleware with CSRF, CORS, body limit, observability, and panic recovery.
 pub struct Dispatcher {
     handlers: HashMap<String, (Arc<str>, RawHandler)>,
-    short_index: HashMap<String, Option<String>>, // short -> Some(unique_full) | None (ambiguous)
     middlewares: Vec<Middleware>,
     observers: Vec<Observer>,
     unknown_method: Arc<str>,
@@ -94,27 +93,11 @@ impl Dispatcher {
     pub fn new() -> Self {
         Self {
             handlers: HashMap::new(),
-            short_index: HashMap::new(),
             middlewares: Vec::new(),
             observers: Vec::new(),
             unknown_method: Arc::from(UNKNOWN_RPC_METHOD),
             cors: None,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
-        }
-    }
-
-    fn index_method(&mut self, key: &str) {
-        if let Some((_, short)) = key.rsplit_once('/') {
-            let short = short.to_string();
-            match self.short_index.get(&short) {
-                None => {
-                    self.short_index.insert(short, Some(key.to_string()));
-                }
-                Some(Some(prev)) if prev == key => {}
-                _ => {
-                    self.short_index.insert(short, None); // ambiguous across services
-                }
-            }
         }
     }
 
@@ -173,7 +156,6 @@ impl Dispatcher {
         });
         let key = method.into();
         let canonical: Arc<str> = Arc::from(key.as_str());
-        self.index_method(&key);
         self.handlers.insert(key, (canonical, raw));
     }
 
@@ -181,7 +163,6 @@ impl Dispatcher {
     pub fn handle_raw(&mut self, method: impl Into<String>, handler: RawHandler) {
         let key = method.into();
         let canonical: Arc<str> = Arc::from(key.as_str());
-        self.index_method(&key);
         self.handlers.insert(key, (canonical, handler));
     }
 
@@ -231,7 +212,7 @@ impl Dispatcher {
         let start = Instant::now();
         let request_bytes = body.len();
         let request_id = extract_request_id(&headers);
-        let resolved = self.resolve_method(&headers, &method);
+        let resolved = self.resolve_method(&method);
 
         let this = Arc::clone(self);
         let mut chain: RawHandler = Arc::new(move |ctx, body| {
@@ -278,41 +259,19 @@ impl Dispatcher {
         }
     }
 
-    /// Resolves a raw RPC method + headers to its registered canonical method name, or `"<unknown>"`.
-    pub fn resolve_method(&self, headers: &HeaderMap, method: &str) -> Arc<str> {
-        self.lookup(headers, method)
+    /// Resolves a raw RPC method to its registered canonical method name, or `"<unknown>"`.
+    pub fn resolve_method(&self, method: &str) -> Arc<str> {
+        self.handlers
+            .get(method)
             .map(|(name, _)| Arc::clone(name))
             .unwrap_or_else(|| Arc::clone(&self.unknown_method))
     }
 
     async fn dispatch(&self, ctx: RpcContext, body: Bytes) -> Result<Bytes, RpcError> {
-        let (_, handler) = self.lookup(&ctx.headers, &ctx.method).ok_or_else(|| {
+        let (_, handler) = self.handlers.get(&ctx.method).ok_or_else(|| {
             RpcError::not_found(format!("unknown RPC method: {}", ctx.method))
         })?;
         handler(ctx, body).await
-    }
-
-    fn lookup(&self, headers: &HeaderMap, method: &str) -> Option<&(Arc<str>, RawHandler)> {
-        if !method.contains('/')
-            && let Some(svc) = headers.get("x-rpc-service").and_then(|v| v.to_str().ok())
-            && !svc.is_empty()
-            && let Some(h) = self.handlers.get(&format!("{svc}/{method}"))
-        {
-            return Some(h);
-        }
-        if let Some(h) = self.handlers.get(method) {
-            return Some(h);
-        }
-        if !method.contains('/') {
-            if let Some(Some(full)) = self.short_index.get(method) {
-                return self.handlers.get(full);
-            }
-            return None;
-        }
-        if let Some((_, short)) = method.rsplit_once('/') {
-            return self.handlers.get(short);
-        }
-        None
     }
 
     /// Handles an incoming HTTP request to `/rpc` or `/rpc/<Method>`.
@@ -338,8 +297,8 @@ impl Dispatcher {
         }
 
         let request_id = extract_request_id(req.headers());
-        let raw_method = extract_rpc_method(req.uri().path(), req.headers());
-        let resolved_method = self.resolve_method(req.headers(), &raw_method);
+        let raw_method = extract_rpc_method(req.uri().path());
+        let resolved_method = self.resolve_method(&raw_method);
 
         if !has_protobuf_content_type(req.headers()) {
             let mut resp = Response::new(Body::from(
@@ -477,21 +436,15 @@ fn is_cross_site(headers: &HeaderMap) -> bool {
         .is_some_and(|sfs| !sfs.is_empty() && sfs != "same-origin" && sfs != "none")
 }
 
-fn extract_rpc_method(path: &str, headers: &HeaderMap) -> String {
+fn extract_rpc_method(path: &str) -> String {
     let p = path.trim_matches('/');
-    if let Some(after) = p.strip_prefix("rpc/")
-        && !after.is_empty()
-    {
+    if let Some(after) = p.strip_prefix("rpc/") {
         return after.to_string();
     }
     if !p.is_empty() && p != "rpc" {
         return p.to_string();
     }
-    headers
-        .get("x-rpc-method")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string()
+    String::new()
 }
 
 fn apply_cors(out: &mut HeaderMap, req_headers: &HeaderMap, cors: &CorsConfig) {
@@ -530,7 +483,7 @@ fn apply_cors(out: &mut HeaderMap, req_headers: &HeaderMap, cors: &CorsConfig) {
     let allow_headers = if !cors.allowed_headers.is_empty() {
         cors.allowed_headers.join(", ")
     } else {
-        "Content-Type, Authorization, X-Rpc-Method, X-Rpc-Service".to_string()
+        "Content-Type, Authorization".to_string()
     };
     if let Ok(val) = HeaderValue::from_str(&allow_headers) {
         out.insert(

@@ -63,7 +63,7 @@ func TestCrossLanguageE2EConformance(t *testing.T) {
 	swiftGenDir := filepath.Join(swiftDir, "Sources", "E2EClient", "Generated")
 
 	goCodegenArgs := []string{
-		"codegen", "--force",
+		"codegen",
 		"--backend", "go",
 		"--proto", protoFile,
 		"--go-out", goGenDir,
@@ -76,7 +76,7 @@ func TestCrossLanguageE2EConformance(t *testing.T) {
 	runCmd(t, tsDir, envWithTools, gappBin, goCodegenArgs...)
 
 	runCmd(t, tsDir, envWithTools, gappBin,
-		"codegen", "--force",
+		"codegen",
 		"--backend", "rust",
 		"--proto", protoFile,
 		"--rust-out", rustGenDir,

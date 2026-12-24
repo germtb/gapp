@@ -74,7 +74,6 @@ Codegen Options:
   --routes-dir <dir>     Routes directory (default: client/src/routes)
   --preload-out <path>   Preload config output (auto-detected per backend)
   --preload-only         Only regenerate preload routes config
-  --force                Force codegen even if proto hasn't changed
 
 Run Options:
   -p, --port <port>      Go server port (default: 8080 or PORT env)

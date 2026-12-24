@@ -228,7 +228,7 @@ test("Store, StoreRegistry, createRpcProxy: dispatch, hydrate, unregister, stabl
   assert.equal(store.getState().count, 99);
 });
 
-test("createRpcTransport sends POST /rpc/<Service>/<Method>, supports methodInPath: false, headers, injectable fetch, onUnauthorized", async () => {
+test("createRpcTransport sends POST /rpc/<Service>/<Method>, supports headers, injectable fetch, onUnauthorized", async () => {
   const seen = [];
   let unauthCount = 0;
   const mockFetch = async (url, init) => {
@@ -252,19 +252,16 @@ test("createRpcTransport sends POST /rpc/<Service>/<Method>, supports methodInPa
   await assert.rejects(() => t1.request("app.Svc", "Protected", new Uint8Array()));
 
   await createRpcTransport({
-    url: "/rpc/auth",
+    url: "/rpc",
     fetch: mockFetch,
-    methodInPath: false,
     timeoutMs: 0,
   }).request("auth.Svc", "Login", new Uint8Array());
 
   assert.equal(seen[0].url, "/rpc/app.Svc/GetItems");
-  assert.equal(seen[0].headers["X-Rpc-Method"], undefined);
   assert.equal(seen[0].headers["Authorization"], "Bearer tok-1");
   assert.equal(seen[0].hasSignal, true);
   assert.equal(unauthCount, 1);
-  assert.equal(seen[2].url, "/rpc/auth");
-  assert.equal(seen[2].headers["X-Rpc-Method"], "Login");
+  assert.equal(seen[2].url, "/rpc/auth.Svc/Login");
   assert.equal(seen[2].hasSignal, false);
 });
 
@@ -1175,6 +1172,191 @@ test("createRpcWebSocket authenticates via subprotocol, encodes binary frames, a
   assert.equal(ws.state(), "closed");
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(instances.length, 2);
+});
+
+test("end-to-end RPC deadlines cover async authToken/headers, settle immediately on cancel, and handle never-resolving providers", async () => {
+  let fetches = 0;
+  const tr = createRpcTransport({
+    url: "/rpc",
+    authToken: async () => {
+      await new Promise((r) => setTimeout(r, 130));
+      return "tok";
+    },
+    fetch: async () => {
+      fetches++;
+      return new Response(new Uint8Array());
+    },
+  });
+
+  const t0 = performance.now();
+  await assert.rejects(
+    () => tr.request("cards.Decks", "ListDecks", new Uint8Array(), { timeoutMs: 15 }),
+    (err) => err.name === "TimeoutError",
+  );
+  assert.ok(performance.now() - t0 < 80, "15ms deadline must not wait for 130ms authToken");
+  assert.equal(fetches, 0, "fetch must never fire after deadline expiry");
+
+  const ac = new AbortController();
+  const t1 = performance.now();
+  const cancelP = tr.request("cards.Decks", "ListDecks", new Uint8Array(), { signal: ac.signal });
+  setTimeout(() => ac.abort(), 10);
+  await assert.rejects(() => cancelP, (err) => err.name === "AbortError");
+  assert.ok(performance.now() - t1 < 80, "caller abort must settle immediately during async auth");
+  assert.equal(fetches, 0);
+
+  // Provider that NEVER resolves still hits deadline cleanly
+  const trHung = createRpcTransport({
+    url: "/rpc",
+    authToken: () => new Promise(() => {}),
+    fetch: async () => {
+      fetches++;
+      return new Response(new Uint8Array());
+    },
+  });
+  await assert.rejects(
+    () => trHung.request("cards.Decks", "ListDecks", new Uint8Array(), { timeoutMs: 20 }),
+    (err) => err.name === "TimeoutError",
+  );
+  assert.equal(fetches, 0);
+});
+
+test("createRpcWebSocket handles startup failures, generation replacement, handshake timeout, terminal close, and reconnect budget", async () => {
+  // 1. Rejected authToken -> surfaces onError, transitions to closed (no unhandledRejection!)
+  const rejections = [];
+  const onUnhandled = (err) => rejections.push(err);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const errors = [];
+    const ws = createRpcWebSocket({
+      url: "ws://127.0.0.1:1",
+      authToken: async () => {
+        throw new Error("provider unavailable");
+      },
+      encode: (m) => m,
+      decode: (b) => b,
+      onError: (e) => errors.push(e.message),
+      reconnect: false,
+    });
+    ws.connect();
+    await new Promise((r) => setTimeout(r, 25));
+    assert.equal(ws.state(), "closed");
+    assert.deepEqual(errors, ["provider unavailable"]);
+    assert.equal(rejections.length, 0);
+    ws.close();
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+
+  // 2. Closing during token resolution & replacing an existing connection suppresses all stale callbacks
+  const created = [];
+  class MockWS {
+    static OPEN = 1;
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 0;
+      this.listeners = new Map();
+      this.closed = false;
+      created.push(this);
+    }
+    addEventListener(type, fn) {
+      const l = this.listeners.get(type) ?? [];
+      l.push(fn);
+      this.listeners.set(type, l);
+    }
+    emit(type, ev = {}) {
+      for (const fn of this.listeners.get(type) ?? []) fn(ev);
+    }
+    open() {
+      this.readyState = MockWS.OPEN;
+      this.emit("open");
+    }
+    close(code = 1000, reason = "") {
+      this.closed = true;
+      this.readyState = 3;
+      this.emit("close", { code, reason, wasClean: true });
+    }
+  }
+
+  let resolveTok1;
+  let tokCalls = 0;
+  const openInfos = [];
+  const closeInfos = [];
+  const wsErrors = [];
+  const ws2 = createRpcWebSocket({
+    url: "wss://example.com/ws",
+    authToken: () => {
+      tokCalls++;
+      if (tokCalls === 1) return new Promise((r) => { resolveTok1 = r; });
+      if (tokCalls === 2) return Promise.resolve("tok-2");
+      return Promise.reject(new Error("reconnect-tok-fail"));
+    },
+    encode: (m) => m,
+    decode: (b) => b,
+    WebSocket: MockWS,
+    handshakeTimeoutMs: 500,
+    initialReconnectDelayMs: 10,
+    maxReconnectDelayMs: 20,
+    maxReconnectAttempts: 1,
+    onOpen: (info) => openInfos.push(info),
+    onClose: (info) => closeInfos.push(info),
+    onError: (e) => wsErrors.push(e.message),
+  });
+
+  ws2.connect();
+  // Replace connection #1 while its authToken is still pending
+  ws2.connect();
+  resolveTok1("stale-tok-1");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(created.length, 1, "stale generation must not open a WebSocket");
+  assert.deepEqual(created[0].protocols, ["gapp", "gapp.auth.tok-2"]);
+
+  created[0].open();
+  assert.deepEqual(openInfos, [{ reconnected: false }]);
+
+  // Abnormal drop (1006) triggers reconnect; provider rejects during reconnect -> budget exhausted -> closed!
+  created[0].emit("close", { code: 1006, reason: "net drop", wasClean: false });
+  assert.equal(closeInfos[0].code, 1006);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(ws2.state(), "closed");
+  assert.ok(wsErrors.includes("reconnect-tok-fail"));
+
+  // 3. Terminal close code (4401) stops reconnect immediately without retrying
+  created.length = 0;
+  const ws3 = createRpcWebSocket({
+    url: "wss://example.com/ws",
+    encode: (m) => m,
+    decode: (b) => b,
+    WebSocket: MockWS,
+    initialReconnectDelayMs: 10,
+    maxReconnectAttempts: 5,
+  });
+  ws3.connect();
+  await new Promise((r) => setTimeout(r, 5));
+  created[0].open();
+  created[0].emit("close", { code: 4401, reason: "expired", wasClean: true });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(ws3.state(), "closed");
+  assert.equal(created.length, 1);
+
+  // 4. Handshake timeout aborts hung connection attempt
+  created.length = 0;
+  const timeoutErrs = [];
+  const ws4 = createRpcWebSocket({
+    url: "wss://example.com/ws",
+    authToken: () => new Promise(() => {}),
+    encode: (m) => m,
+    decode: (b) => b,
+    WebSocket: MockWS,
+    handshakeTimeoutMs: 25,
+    reconnect: false,
+    onError: (e) => timeoutErrs.push(e.name),
+  });
+  ws4.connect();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(ws4.state(), "closed");
+  assert.deepEqual(timeoutErrs, ["TimeoutError"]);
+  assert.equal(created.length, 0);
 });
 
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {

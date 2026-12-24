@@ -67,6 +67,8 @@ pub struct PreloadEngineConfig {
     pub build_request: Option<BuildRequestFn>,
     pub head_func: Option<HeadFn>,
     pub extend_context: Option<ExtendContextFn>,
+    /// Optional built `index.html` template path; splits at `</head>` to inject only the preload script.
+    pub html_path: String,
     pub manifest_path: String,
     pub public_dir: String,
     pub app_name: String,
@@ -84,6 +86,7 @@ impl Default for PreloadEngineConfig {
             build_request: None,
             head_func: None,
             extend_context: None,
+            html_path: String::new(),
             manifest_path: "public/.vite/manifest.json".to_string(),
             public_dir: "public".to_string(),
             app_name: String::new(),
@@ -163,14 +166,21 @@ impl PreloadEngine {
             config.viewport
         };
 
-        let assets = load_assets_from_manifest(&manifest_path);
-        let default_meta = PageMeta {
-            title: app_name.clone(),
-            description: app_name.clone(),
-            ..Default::default()
+        let (assets, head_prefix, head_suffix) = if !config.html_path.is_empty()
+            && let Ok(raw) = std::fs::read(&config.html_path)
+        {
+            let (p, s) = split_html_template(&raw);
+            (Assets { js: String::new(), css: Vec::new() }, p, s)
+        } else {
+            let assets = load_assets_from_manifest(&manifest_path);
+            let default_meta = PageMeta {
+                title: app_name.clone(),
+                description: app_name.clone(),
+                ..Default::default()
+            };
+            let (p, s) = build_html_shell(&default_meta, &assets, &viewport, &config.extra_head);
+            (assets, p, s)
         };
-        let (head_prefix, head_suffix) =
-            build_html_shell(&default_meta, &assets, &viewport, &config.extra_head);
         let mut static_html = Vec::with_capacity(head_prefix.len() + head_suffix.len());
         static_html.extend_from_slice(&head_prefix);
         static_html.extend_from_slice(&head_suffix);
@@ -419,16 +429,9 @@ impl PreloadEngine {
     }
 
     fn is_preload_allowed(&self, method: &str) -> bool {
-        let Some(allowed) = &self.allowed_methods else {
-            return true;
-        };
-        if allowed.contains(method) {
-            return true;
-        }
-        if let Some((_, short)) = method.rsplit_once('/') {
-            return allowed.contains(short);
-        }
-        false
+        self.allowed_methods
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains(method))
     }
 
     async fn run_spec(
@@ -471,6 +474,15 @@ impl PreloadEngine {
             req: req_bytes,
             resp: resp_bytes,
         })
+    }
+}
+
+fn split_html_template(raw: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let lower = String::from_utf8_lossy(raw).to_ascii_lowercase();
+    if let Some(idx) = lower.find("</head>") {
+        (raw[..idx].to_vec(), raw[idx..].to_vec())
+    } else {
+        (raw.to_vec(), Vec::new())
     }
 }
 

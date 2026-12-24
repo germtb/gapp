@@ -152,32 +152,3 @@ func TestScaffoldedServerCodegenAndGoBuild(t *testing.T) {
 		t.Fatalf("scaffolded server go build failed: %v\n%s", err, out)
 	}
 }
-
-func TestCodegenHashDirInvalidatesOnImportedProto(t *testing.T) {
-	dir := t.TempDir()
-	protoDir := filepath.Join(dir, "proto")
-	_ = os.MkdirAll(protoDir, 0755)
-	_ = os.WriteFile(filepath.Join(protoDir, "service.proto"), []byte(`syntax = "proto3";`), 0644)
-	_ = os.WriteFile(filepath.Join(protoDir, "types.proto"), []byte(`syntax = "proto3";`), 0644)
-
-	h1, err := codegen.HashProtoDir(protoDir)
-	if err != nil || h1 == "" {
-		t.Fatalf("HashProtoDir failed: %v", err)
-	}
-
-	if err := codegen.WriteHash(dir, h1); err != nil {
-		t.Fatal(err)
-	}
-	if got := codegen.ReadStoredHash(dir); got != h1 {
-		t.Fatalf("ReadStoredHash = %q, want %q", got, h1)
-	}
-
-	_ = os.WriteFile(filepath.Join(protoDir, "types.proto"), []byte(`syntax = "proto3"; message Foo {}`), 0644)
-	h2, err := codegen.HashProtoDir(protoDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h2 == h1 {
-		t.Error("HashProtoDir should change when any .proto file in protoDir changes")
-	}
-}
