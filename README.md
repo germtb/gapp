@@ -58,6 +58,31 @@ myapp/
 | `gapp run [path]` | Start Go server + Vite dev server with hot reload (`-p`/`--port`) |
 | `gapp build [path]` | Build single production binary + assets (`-o`) |
 
+## Deployment
+
+Every `gapp init` project includes a multi-stage `Dockerfile` (`CGO_ENABLED=0` static Go binary + Vite assets, listens on `$PORT`, exposes `/health`).
+
+### Fly.io
+```bash
+fly launch   # auto-detects Dockerfile
+fly deploy
+```
+
+### VPS / Hetzner (Docker or single binary)
+- **Single binary** (cross-compile from macOS/Linux):
+  ```bash
+  GOOS=linux GOARCH=amd64 gapp build -o dist
+  scp -r dist user@your-server:/srv/myapp
+  # on server: cd /srv/myapp && PORT=8080 ./server
+  ```
+- **Docker**:
+  ```bash
+  docker build -t myapp .
+  docker run -p 8080:8080 -e PORT=8080 myapp
+  ```
+- **Reverse proxy + HTTPS**: put [Caddy](https://caddyserver.com/) (`reverse_proxy localhost:8080`) or [Coolify](https://coolify.io/) in front for automatic TLS and git-push deploys.
+- **Global CDN (optional)**: proxy your domain through Cloudflare (Free tier) — `gapp.StaticAssets` already sends `Cache-Control: immutable` for `/assets/*` and `no-store` for HTML/`/__preload`, so edge caching works out of the box.
+
 ## Benchmarks
 
 ```bash
