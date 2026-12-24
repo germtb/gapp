@@ -531,7 +531,7 @@ func (p *PreloadEngine) appendSpec(r *http.Request, spec RpcSpec, routeParams ma
 	}
 
 	respBp := getBuf(0)
-	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, *respBp)
+	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, *respBp, RpcSourcePreload)
 	if err != nil {
 		putBuf(respBp)
 		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
@@ -548,7 +548,7 @@ func (p *PreloadEngine) runSpec(r *http.Request, spec RpcSpec, routeParams map[s
 	if !ok {
 		return preloadedEntry{}, false
 	}
-	respBytes, err := p.dispatcher.Invoke(r, spec.Method, reqBytes)
+	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, nil, RpcSourcePreload)
 	if err != nil {
 		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
 		return preloadedEntry{}, false

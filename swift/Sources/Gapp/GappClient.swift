@@ -115,7 +115,7 @@ public final class GappClient: @unchecked Sendable {
 
         guard (200 ..< 300).contains(http.statusCode) else {
             let rpcErr = parseError(data: data, response: http)
-            if http.statusCode == 401 || rpcErr.is(.unauthenticated), let onUnauthorized {
+            if !options.skipAuth && (http.statusCode == 401 || rpcErr.is(.unauthenticated)), let onUnauthorized {
                 await onUnauthorized()
             }
             throw rpcErr
@@ -126,21 +126,27 @@ public final class GappClient: @unchecked Sendable {
 
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
         #if canImport(FoundationNetworking)
-        try await withCheckedThrowingContinuation { continuation in
-            let task = session.dataTask(with: request) { data, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data, let response {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: GappRpcError(
-                        code: .unknown("INVALID_RESPONSE"),
-                        message: "Empty response",
-                        httpStatus: 0
-                    ))
+        let box = TaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let data, let response {
+                        continuation.resume(returning: (data, response))
+                    } else {
+                        continuation.resume(throwing: GappRpcError(
+                            code: .unknown("INVALID_RESPONSE"),
+                            message: "Empty response",
+                            httpStatus: 0
+                        ))
+                    }
                 }
+                box.set(task)
+                task.resume()
             }
-            task.resume()
+        } onCancel: {
+            box.cancel()
         }
         #else
         try await session.data(for: request)
@@ -183,3 +189,27 @@ public final class GappClient: @unchecked Sendable {
         )
     }
 }
+
+#if canImport(FoundationNetworking)
+private final class TaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+
+    func set(_ t: URLSessionDataTask) {
+        lock.lock()
+        task = t
+        let shouldCancel = cancelled
+        lock.unlock()
+        if shouldCancel { t.cancel() }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let t = task
+        lock.unlock()
+        t?.cancel()
+    }
+}
+#endif

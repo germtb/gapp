@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -20,7 +21,41 @@ import (
 const (
 	defaultMaxBodyBytes = 4 << 20 // 4 MiB
 	maxPooledBufBytes   = 256 << 10
+	maxRequestIDLen     = 128
+
+	// UnknownRPCMethod is the bounded method label used in RpcEvent when an RPC does not match any registered handler.
+	UnknownRPCMethod = "<unknown>"
 )
+
+// RpcSource identifies whether an RPC invocation originated from HTTP or preloading.
+type RpcSource uint8
+
+const (
+	RpcSourceHTTP RpcSource = iota
+	RpcSourcePreload
+)
+
+func (s RpcSource) String() string {
+	if s == RpcSourcePreload {
+		return "preload"
+	}
+	return "http"
+}
+
+// RpcEvent holds structured, cardinality-safe metadata for a completed RPC invocation.
+type RpcEvent struct {
+	Method        string        // resolved registered method name, or UnknownRPCMethod
+	Source        RpcSource     // RpcSourceHTTP or RpcSourcePreload
+	Duration      time.Duration
+	Status        int           // HTTP status code (200 on success)
+	ErrorCode     string        // empty on success, else structured RpcError code
+	RequestBytes  int
+	ResponseBytes int
+	RequestID     string        // optional X-Request-ID header (capped at 128 bytes)
+}
+
+// Observer receives a cardinality-safe RpcEvent after each completed RPC invocation.
+type Observer func(ctx context.Context, event RpcEvent)
 
 var (
 	hdrContentTypeProtobuf = []string{"application/x-protobuf"}
@@ -97,6 +132,15 @@ func WithMaxBodyBytes(n int64) DispatcherOption {
 	}
 }
 
+// WithObserver registers an Observer invoked for every completed RPC (HTTP and Preload).
+func WithObserver(fn Observer) DispatcherOption {
+	return func(d *Dispatcher) {
+		if fn != nil {
+			d.observers = append(d.observers, fn)
+		}
+	}
+}
+
 type appendHandler func(ctx context.Context, body []byte, dst []byte) ([]byte, error)
 
 // Dispatcher routes unary RPC calls to registered handlers through middleware.
@@ -106,6 +150,7 @@ type Dispatcher struct {
 	reqFactories map[string]func() proto.Message
 	shortIndex   map[string]string // short method -> unique full key ("" if ambiguous)
 	middlewares  []Middleware
+	observers    []Observer
 	chain        Handler
 	cors         *CORSConfig
 	maxBodyBytes int64
@@ -196,9 +241,28 @@ func (d *Dispatcher) Use(m Middleware) {
 	d.chain = chain
 }
 
+// Observe registers an Observer invoked for every completed RPC (HTTP and Preload).
+func (d *Dispatcher) Observe(fn Observer) {
+	if fn != nil {
+		d.observers = append(d.observers, fn)
+	}
+}
+
+// ResolveMethod resolves r to its registered canonical RPC method name, or UnknownRPCMethod.
+func (d *Dispatcher) ResolveMethod(r *http.Request) string {
+	raw := extractRpcMethod(r)
+	if raw == "" {
+		return UnknownRPCMethod
+	}
+	if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), raw); key != "" {
+		return key
+	}
+	return UnknownRPCMethod
+}
+
 // Invoke executes a registered RPC through the full middleware chain.
 func (d *Dispatcher) Invoke(r *http.Request, method string, body []byte) ([]byte, error) {
-	return d.invokeAppend(r, method, body, nil)
+	return d.invokeAppend(r, method, body, nil, RpcSourceHTTP)
 }
 
 func (d *Dispatcher) resolveKey(service, method string) string {
@@ -228,11 +292,65 @@ func (d *Dispatcher) resolveKey(service, method string) string {
 	return ""
 }
 
-func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, dst []byte) ([]byte, error) {
+func (d *Dispatcher) emit(ctx context.Context, ev RpcEvent) {
+	for _, obs := range d.observers {
+		obs(ctx, ev)
+	}
+}
+
+func extractRequestID(r *http.Request) string {
+	id := strings.TrimSpace(r.Header.Get("X-Request-ID"))
+	if len(id) > maxRequestIDLen {
+		return id[:maxRequestIDLen]
+	}
+	return id
+}
+
+func classifyErr(err error) (status int, code string) {
+	var rpcErr *RpcError
+	if errors.As(err, &rpcErr) {
+		return httpStatusForCode(rpcErr.Code), rpcErr.Code
+	}
+	return http.StatusInternalServerError, CodeInternal
+}
+
+func (d *Dispatcher) resolvedLabel(service, method string) string {
+	if key := d.resolveKey(service, method); key != "" {
+		return key
+	}
+	return UnknownRPCMethod
+}
+
+func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, dst []byte, source RpcSource) ([]byte, error) {
+	observe := len(d.observers) > 0
+	var start time.Time
+	if observe {
+		start = time.Now()
+	}
+
+	var out []byte
+	var err error
 	if len(d.middlewares) == 0 {
 		if key := d.resolveKey(r.Header.Get("X-Rpc-Service"), method); key != "" {
 			if fh, ok := d.fastHandlers[key]; ok {
-				return fh(r.Context(), body, dst)
+				out, err = fh(r.Context(), body, dst)
+				if observe {
+					ev := RpcEvent{
+						Method:       key,
+						Source:       source,
+						Duration:     time.Since(start),
+						Status:       http.StatusOK,
+						RequestBytes: len(body),
+						RequestID:    extractRequestID(r),
+					}
+					if err != nil {
+						ev.Status, ev.ErrorCode = classifyErr(err)
+					} else {
+						ev.ResponseBytes = len(out) - len(dst)
+					}
+					d.emit(r.Context(), ev)
+				}
+				return out, err
 			}
 		}
 	}
@@ -241,7 +359,23 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	defer discardWriterPool.Put(dw)
 
 	req := r.WithContext(context.WithValue(r.Context(), rpcMethodKey, method))
-	out, err := d.chain(dw, req, body)
+	out, err = d.chain(dw, req, body)
+	if observe {
+		ev := RpcEvent{
+			Method:       d.resolvedLabel(r.Header.Get("X-Rpc-Service"), method),
+			Source:       source,
+			Duration:     time.Since(start),
+			Status:       http.StatusOK,
+			RequestBytes: len(body),
+			RequestID:    extractRequestID(r),
+		}
+		if err != nil {
+			ev.Status, ev.ErrorCode = classifyErr(err)
+		} else {
+			ev.ResponseBytes = len(out)
+		}
+		d.emit(r.Context(), ev)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -341,11 +475,33 @@ func parseProtoScalar(kind protoreflect.Kind, raw string) (protoreflect.Value, e
 
 // ServeHTTP implements http.Handler for the RPC dispatcher.
 func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	observe := len(d.observers) > 0
+	var start time.Time
+	if observe {
+		start = time.Now()
+	}
+
 	var method string
+	var resolvedMethod string
+	var reqLen int
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("RPC handler panicked", "panic", rec, "method", method, "stack", string(debug.Stack()))
 			writeRpcError(w, ErrInternal("Internal server error"))
+			if observe {
+				if resolvedMethod == "" {
+					resolvedMethod = UnknownRPCMethod
+				}
+				d.emit(r.Context(), RpcEvent{
+					Method:       resolvedMethod,
+					Source:       RpcSourceHTTP,
+					Duration:     time.Since(start),
+					Status:       http.StatusInternalServerError,
+					ErrorCode:    CodeInternal,
+					RequestBytes: reqLen,
+					RequestID:    extractRequestID(r),
+				})
+			}
 		}
 	}()
 
@@ -362,21 +518,55 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	method = extractRpcMethod(r)
+	if observe {
+		resolvedMethod = d.resolvedLabel(r.Header.Get("X-Rpc-Service"), method)
+	}
+
 	if !hasProtobufContentType(r) {
 		w.Header()["Content-Type"] = hdrContentTypeJSON
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		_, _ = w.Write([]byte(`{"code":"VALIDATION_ERROR","message":"Content-Type must be application/x-protobuf"}`))
+		if observe {
+			d.emit(r.Context(), RpcEvent{
+				Method:    resolvedMethod,
+				Source:    RpcSourceHTTP,
+				Duration:  time.Since(start),
+				Status:    http.StatusUnsupportedMediaType,
+				ErrorCode: CodeValidationError,
+				RequestID: extractRequestID(r),
+			})
+		}
 		return
 	}
 
 	if d.cors == nil && isCrossSiteRequest(r) {
 		writeRpcError(w, ErrPermissionDenied("cross-site request blocked"))
+		if observe {
+			d.emit(r.Context(), RpcEvent{
+				Method:    resolvedMethod,
+				Source:    RpcSourceHTTP,
+				Duration:  time.Since(start),
+				Status:    http.StatusForbidden,
+				ErrorCode: CodePermissionDenied,
+				RequestID: extractRequestID(r),
+			})
+		}
 		return
 	}
 
-	method = extractRpcMethod(r)
 	if method == "" {
 		writeRpcError(w, ErrValidation("missing RPC method"))
+		if observe {
+			d.emit(r.Context(), RpcEvent{
+				Method:    UnknownRPCMethod,
+				Source:    RpcSourceHTTP,
+				Duration:  time.Since(start),
+				Status:    http.StatusBadRequest,
+				ErrorCode: CodeValidationError,
+				RequestID: extractRequestID(r),
+			})
+		}
 		return
 	}
 
@@ -394,13 +584,34 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if errors.As(bodyErr, &maxErr) {
 				w.Header()["Content-Type"] = hdrContentTypeJSON
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				if observe {
+					d.emit(r.Context(), RpcEvent{
+						Method:    resolvedMethod,
+						Source:    RpcSourceHTTP,
+						Duration:  time.Since(start),
+						Status:    http.StatusRequestEntityTooLarge,
+						ErrorCode: CodeInternal,
+						RequestID: extractRequestID(r),
+					})
+				}
 				return
 			}
 			slog.Error("Failed to read request body", "error", bodyErr)
 			writeRpcError(w, ErrValidation("failed to read request body"))
+			if observe {
+				d.emit(r.Context(), RpcEvent{
+					Method:    resolvedMethod,
+					Source:    RpcSourceHTTP,
+					Duration:  time.Since(start),
+					Status:    http.StatusBadRequest,
+					ErrorCode: CodeValidationError,
+					RequestID: extractRequestID(r),
+				})
+			}
 			return
 		}
 	}
+	reqLen = len(body)
 
 	if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
 		slog.Debug("Handling RPC", "method", method)
@@ -414,13 +625,37 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				putBuf(respBp)
 				writeHandlerError(w, method, len(body), err)
+				if observe {
+					st, code := classifyErr(err)
+					d.emit(r.Context(), RpcEvent{
+						Method:       resolvedMethod,
+						Source:       RpcSourceHTTP,
+						Duration:     time.Since(start),
+						Status:       st,
+						ErrorCode:    code,
+						RequestBytes: reqLen,
+						RequestID:    extractRequestID(r),
+					})
+				}
 				return
 			}
 			*respBp = out
 			w.Header()["Content-Type"] = hdrContentTypeProtobuf
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(out)
+			respLen := len(out)
 			putBuf(respBp)
+			if observe {
+				d.emit(r.Context(), RpcEvent{
+					Method:        resolvedMethod,
+					Source:        RpcSourceHTTP,
+					Duration:      time.Since(start),
+					Status:        http.StatusOK,
+					RequestBytes:  reqLen,
+					ResponseBytes: respLen,
+					RequestID:     extractRequestID(r),
+				})
+			}
 			return
 		}
 	}
@@ -429,12 +664,35 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	responseBytes, err := d.chain(w, req, body)
 	if err != nil {
 		writeHandlerError(w, method, len(body), err)
+		if observe {
+			st, code := classifyErr(err)
+			d.emit(r.Context(), RpcEvent{
+				Method:       resolvedMethod,
+				Source:       RpcSourceHTTP,
+				Duration:     time.Since(start),
+				Status:       st,
+				ErrorCode:    code,
+				RequestBytes: reqLen,
+				RequestID:    extractRequestID(r),
+			})
+		}
 		return
 	}
 
 	w.Header()["Content-Type"] = hdrContentTypeProtobuf
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(responseBytes)
+	if observe {
+		d.emit(r.Context(), RpcEvent{
+			Method:        resolvedMethod,
+			Source:        RpcSourceHTTP,
+			Duration:      time.Since(start),
+			Status:        http.StatusOK,
+			RequestBytes:  reqLen,
+			ResponseBytes: len(responseBytes),
+			RequestID:     extractRequestID(r),
+		})
+	}
 }
 
 func hasProtobufContentType(r *http.Request) bool {

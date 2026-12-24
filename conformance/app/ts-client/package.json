@@ -1,0 +1,14 @@
+{
+  "name": "gapp-e2e-ts-client",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.2.3",
+    "@gapp/client": "file:../../../client"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "ts-proto": "^2.6.1",
+    "typescript": "^5.9.3"
+  }
+}

@@ -170,7 +170,9 @@ func RunCodegen(args []string) error {
 					printErr("Rust codegen", err.Error())
 					return err
 				}
-				if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "service.rs"), []byte(codegen.GenerateRustService(req, protoFiles))); err != nil {
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "service.rs"), []byte(codegen.GenerateRustService(req, protoFiles, codegen.RustOptions{
+					ExternPaths: layout.Codegen.Rust.ExternPaths,
+				}))); err != nil {
 					printErr("Rust codegen", err.Error())
 					return err
 				}
@@ -223,11 +225,15 @@ func RunCodegen(args []string) error {
 				printErr("TypeScript codegen", err.Error())
 				return err
 			}
-			tsResp, err := codegen.RunPlugin(
-				req,
-				tsPlugin,
-				"outputServices=default,esModuleInterop=true,useOptionals=messages,outputJsonMethods=false",
-			)
+			tsParam := mergePluginOptions([]string{
+				"outputServices=default",
+				"esModuleInterop=true",
+				"useOptionals=messages",
+				"outputJsonMethods=false",
+				"addGrpcMetadata=true",
+				"metadataType=t:RpcCallOptions@@gapp/client",
+			}, layout.Codegen.TS.Options)
+			tsResp, err := codegen.RunPlugin(req, tsPlugin, tsParam)
 			if err != nil {
 				printErr("TypeScript codegen", err.Error())
 				return fmt.Errorf("TypeScript codegen failed: %w", err)
@@ -262,7 +268,8 @@ func RunCodegen(args []string) error {
 					printErr("Swift codegen", "protoc-gen-swift not found (install: brew install swift-protobuf)")
 					return fmt.Errorf("protoc-gen-swift not found: %w", err)
 				}
-				swiftResp, err := codegen.RunPlugin(req, swiftPlugin, "Visibility=Public")
+				swiftParam := mergePluginOptions([]string{"Visibility=Public"}, layout.Codegen.Swift.Options)
+				swiftResp, err := codegen.RunPlugin(req, swiftPlugin, swiftParam)
 				if err != nil {
 					printErr("Swift codegen", err.Error())
 					return fmt.Errorf("Swift codegen failed: %w", err)
@@ -272,7 +279,9 @@ func RunCodegen(args []string) error {
 					printErr("Swift codegen", err.Error())
 					return fmt.Errorf("writing Swift output: %w", err)
 				}
-				svcSwift := codegen.GenerateSwiftService(req, protoFiles)
+				svcSwift := codegen.GenerateSwiftService(req, protoFiles, codegen.SwiftOptions{
+					Identifiable: layout.Codegen.Swift.Identifiable,
+				})
 				if _, err := codegen.WriteFileIfChanged(filepath.Join(swiftOut, "GappService.swift"), []byte(svcSwift)); err != nil {
 					printErr("Swift service codegen", err.Error())
 					return err
@@ -332,6 +341,39 @@ func RunCodegen(args []string) error {
 	}
 
 	return nil
+}
+
+// mergePluginOptions overlays key=value overrides onto defaults while preserving order.
+func mergePluginOptions(defaults, overrides []string) string {
+	if len(overrides) == 0 {
+		return strings.Join(defaults, ",")
+	}
+	out := append([]string(nil), defaults...)
+	indexByKey := make(map[string]int, len(out))
+	for i, kv := range out {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			indexByKey[k] = i
+		} else {
+			indexByKey[kv] = i
+		}
+	}
+	for _, raw := range overrides {
+		kv := strings.TrimSpace(raw)
+		if kv == "" {
+			continue
+		}
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			k = kv
+		}
+		if idx, exists := indexByKey[k]; exists {
+			out[idx] = kv
+		} else {
+			indexByKey[k] = len(out)
+			out = append(out, kv)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 func fileExists(path string) bool {

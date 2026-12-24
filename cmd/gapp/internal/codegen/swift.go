@@ -2,18 +2,32 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
+	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/pluginpb"
 )
 
+// SwiftOptions configures optional Swift service codegen conveniences.
+type SwiftOptions struct {
+	// Identifiable emits `extension <Msg>: Identifiable {}` for top-level messages with a scalar/string `id` field.
+	Identifiable bool
+}
+
 // GenerateSwiftService generates GappService.swift with typed Sendable async client structs for all unary services.
-func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []string) string {
+func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []string, opts ...SwiftOptions) string {
+	var opt SwiftOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+
 	targetSet := make(map[string]struct{}, len(protoFiles))
 	for _, f := range protoFiles {
 		targetSet[f] = struct{}{}
 	}
+	msgFiles := indexMessageFiles(req)
 
 	type swiftMethod struct {
 		protoName string
@@ -28,9 +42,24 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 	}
 
 	var services []swiftService
+	var identifiableTypes []string
+	seenIdentifiable := make(map[string]struct{})
+
 	for _, fd := range req.ProtoFile {
 		if _, ok := targetSet[fd.GetName()]; !ok {
 			continue
+		}
+		if opt.Identifiable {
+			prefix := swiftFilePrefix(fd)
+			for _, m := range fd.MessageType {
+				if hasSwiftIdentifiableID(fd, m) {
+					name := prefix + m.GetName()
+					if _, dup := seenIdentifiable[name]; !dup {
+						seenIdentifiable[name] = struct{}{}
+						identifiableTypes = append(identifiableTypes, name)
+					}
+				}
+			}
 		}
 		for _, svc := range fd.Service {
 			fullSvc := svc.GetName()
@@ -45,8 +74,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 				ss.methods = append(ss.methods, swiftMethod{
 					protoName: m.GetName(),
 					swiftName: toLowerCamel(m.GetName()),
-					inType:    swiftProtoType(m.GetInputType(), fd.GetPackage()),
-					outType:   swiftProtoType(m.GetOutputType(), fd.GetPackage()),
+					inType:    swiftProtoType(m.GetInputType(), msgFiles, fd.GetPackage()),
+					outType:   swiftProtoType(m.GetOutputType(), msgFiles, fd.GetPackage()),
 				})
 			}
 			if len(ss.methods) > 0 {
@@ -79,19 +108,78 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		b.WriteString("}\n")
 	}
 
+	if len(identifiableTypes) > 0 {
+		slices.Sort(identifiableTypes)
+		b.WriteString("\n")
+		for _, t := range identifiableTypes {
+			b.WriteString(fmt.Sprintf("extension %s: Identifiable {}\n", t))
+		}
+	}
+
 	return b.String()
 }
 
-// swiftProtoType maps a full protobuf type name (e.g. ".google.protobuf.Empty" or ".cards.GetItemsRequest")
-// to SwiftProtobuf's generated Swift type name.
-func swiftProtoType(fullName, filePkg string) string {
+// hasSwiftIdentifiableID reports whether m has a Hashable non-repeated `id` field directly satisfying Swift.Identifiable.
+func hasSwiftIdentifiableID(fd *descriptorpb.FileDescriptorProto, m *descriptorpb.DescriptorProto) bool {
+	for _, f := range m.Field {
+		if f.GetName() != "id" {
+			continue
+		}
+		if f.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
+			return false
+		}
+		if f.OneofIndex != nil && !f.GetProto3Optional() {
+			return false
+		}
+		switch f.GetType() {
+		case descriptorpb.FieldDescriptorProto_TYPE_STRING,
+			descriptorpb.FieldDescriptorProto_TYPE_INT32,
+			descriptorpb.FieldDescriptorProto_TYPE_INT64,
+			descriptorpb.FieldDescriptorProto_TYPE_UINT32,
+			descriptorpb.FieldDescriptorProto_TYPE_UINT64,
+			descriptorpb.FieldDescriptorProto_TYPE_SINT32,
+			descriptorpb.FieldDescriptorProto_TYPE_SINT64,
+			descriptorpb.FieldDescriptorProto_TYPE_FIXED32,
+			descriptorpb.FieldDescriptorProto_TYPE_FIXED64,
+			descriptorpb.FieldDescriptorProto_TYPE_SFIXED32,
+			descriptorpb.FieldDescriptorProto_TYPE_SFIXED64:
+			// SwiftProtobuf generates non-optional `var id: String / UInt32 / ...` for all proto2/proto3 scalar fields
+			_ = fd
+			return true
+		}
+	}
+	return false
+}
+
+// swiftFilePrefix matches apple/swift-protobuf's prefix resolution: `option swift_prefix` if set, else package prefix.
+func swiftFilePrefix(fd *descriptorpb.FileDescriptorProto) string {
+	if fd != nil && fd.GetOptions() != nil && fd.GetOptions().SwiftPrefix != nil {
+		return fd.GetOptions().GetSwiftPrefix()
+	}
+	if fd == nil {
+		return ""
+	}
+	return swiftPkgPrefix(fd.GetPackage())
+}
+
+// swiftProtoType maps a full protobuf type name (e.g. ".google.protobuf.Empty" or ".cards.Deck")
+// to SwiftProtobuf's generated Swift type name, respecting `option swift_prefix`.
+func swiftProtoType(fullName string, msgFiles map[string]*descriptorpb.FileDescriptorProto, fallbackPkg string) string {
 	trimmed := strings.TrimPrefix(fullName, ".")
 	if strings.HasPrefix(trimmed, "google.protobuf.") {
 		return "Google_Protobuf_" + strings.TrimPrefix(trimmed, "google.protobuf.")
 	}
-	if filePkg != "" && strings.HasPrefix(trimmed, filePkg+".") {
-		rest := strings.TrimPrefix(trimmed, filePkg+".")
-		return swiftPkgPrefix(filePkg) + strings.ReplaceAll(rest, ".", ".")
+	if defFD := msgFiles[fullName]; defFD != nil {
+		pkg := defFD.GetPackage()
+		rest := trimmed
+		if pkg != "" && strings.HasPrefix(trimmed, pkg+".") {
+			rest = strings.TrimPrefix(trimmed, pkg+".")
+		}
+		return swiftFilePrefix(defFD) + rest
+	}
+	if fallbackPkg != "" && strings.HasPrefix(trimmed, fallbackPkg+".") {
+		rest := strings.TrimPrefix(trimmed, fallbackPkg+".")
+		return swiftPkgPrefix(fallbackPkg) + rest
 	}
 	parts := strings.Split(trimmed, ".")
 	if len(parts) <= 1 {

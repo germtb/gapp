@@ -245,3 +245,165 @@ async fn composable_gapp_app_html_shell_and_preload_allowlist() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn rpc_observability_emits_bounded_events_and_response_extensions() {
+    let events: Arc<std::sync::Mutex<Vec<gapp::RpcEvent>>> = Arc::default();
+    let recorded_mw: Arc<std::sync::Mutex<Vec<(String, u16)>>> = Arc::default();
+
+    let mut d = Dispatcher::new();
+    d.handle("cards.Decks/SaveDeck", |_ctx, req: StrMsg| async move {
+        if req.value.is_empty() {
+            return Err(RpcError::validation("empty deck"));
+        }
+        Ok(StrMsg { value: req.value })
+    });
+    d.handle("cards.League/GetActive", |_ctx, _req: StrMsg| async move {
+        Ok(StrMsg { value: "league".into() })
+    });
+    d.handle("cards.Sealed/GetActive", |_ctx, _req: StrMsg| async move {
+        Ok(StrMsg { value: "sealed".into() })
+    });
+    {
+        let events = Arc::clone(&events);
+        d.observe(move |ev| {
+            events.lock().unwrap().push(ev.clone());
+        });
+    }
+    let d = d.into_shared();
+
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        app_name: "Obs".into(),
+        dispatcher: Some(Arc::clone(&d)),
+        routes: vec![RouteSpec {
+            pattern: "/".into(),
+            rpcs: vec![RpcSpec {
+                method: "cards.League/GetActive".into(),
+                params: HashMap::new(),
+            }],
+        }],
+        ..Default::default()
+    });
+
+    let recorded_mw_layer = Arc::clone(&recorded_mw);
+    let app = gapp::GappApp::new(d)
+        .preload(preload)
+        .into_router()
+        .layer(axum::middleware::from_fn(
+            move |req: Request<Body>, next: axum::middleware::Next| {
+                let recorded = Arc::clone(&recorded_mw_layer);
+                async move {
+                    let resp = next.run(req).await;
+                    if let Some(ev) = resp.extensions().get::<gapp::RpcEvent>() {
+                        recorded
+                            .lock()
+                            .unwrap()
+                            .push((ev.method.to_string(), ev.status));
+                    }
+                    resp
+                }
+            },
+        ));
+
+    // 1. Short unambiguous URL resolves to canonical qualified method + captures bytes & X-Request-ID
+    let body = StrMsg { value: "brass".into() }.encode_to_vec();
+    let r = app
+        .clone()
+        .oneshot(
+            Request::post("/rpc/SaveDeck")
+                .header(header::CONTENT_TYPE, "application/x-protobuf")
+                .header("x-request-id", "req-abc-123")
+                .body(Body::from(body.clone()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+
+    // 2. Application error captures structured error code & HTTP status
+    let r = app
+        .clone()
+        .oneshot(
+            Request::post("/rpc/cards.Decks/SaveDeck")
+                .header(header::CONTENT_TYPE, "application/x-protobuf")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Unknown untrusted URL path AND ambiguous short name MUST emit bounded "<unknown>"
+    let r = app
+        .clone()
+        .oneshot(
+            Request::post("/rpc/attacker/random-high-cardinality-99999")
+                .header(header::CONTENT_TYPE, "application/x-protobuf")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    let r = app
+        .clone()
+        .oneshot(
+            Request::post("/rpc/GetActive")
+                .header(header::CONTENT_TYPE, "application/x-protobuf")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    // 4. Preload invocation emits RpcSource::Preload
+    let r = app
+        .oneshot(
+            Request::get("/__preload?path=/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+
+    let logged = events.lock().unwrap().clone();
+    assert_eq!(logged.len(), 5);
+
+    assert_eq!(logged[0].method.as_ref(), "cards.Decks/SaveDeck");
+    assert_eq!(logged[0].source, gapp::RpcSource::Http);
+    assert_eq!(logged[0].status, 200);
+    assert_eq!(logged[0].error_code, None);
+    assert_eq!(logged[0].request_bytes, body.len());
+    assert_eq!(logged[0].response_bytes, body.len());
+    assert_eq!(logged[0].request_id.as_deref(), Some("req-abc-123"));
+
+    assert_eq!(logged[1].method.as_ref(), "cards.Decks/SaveDeck");
+    assert_eq!(logged[1].status, 400);
+    assert_eq!(logged[1].error_code.as_deref(), Some(gapp::CODE_VALIDATION_ERROR));
+
+    assert_eq!(logged[2].method.as_ref(), gapp::UNKNOWN_RPC_METHOD);
+    assert_eq!(logged[2].status, 404);
+    assert_eq!(logged[2].error_code.as_deref(), Some(gapp::CODE_NOT_FOUND));
+
+    assert_eq!(logged[3].method.as_ref(), gapp::UNKNOWN_RPC_METHOD);
+    assert_eq!(logged[3].status, 404);
+
+    assert_eq!(logged[4].method.as_ref(), "cards.League/GetActive");
+    assert_eq!(logged[4].source, gapp::RpcSource::Preload);
+    assert_eq!(logged[4].status, 200);
+
+    // Outer HTTP middleware read resolved RpcEvent from Response extensions on all 4 HTTP calls!
+    let mw = recorded_mw.lock().unwrap().clone();
+    assert_eq!(
+        mw,
+        vec![
+            ("cards.Decks/SaveDeck".to_string(), 200),
+            ("cards.Decks/SaveDeck".to_string(), 400),
+            (gapp::UNKNOWN_RPC_METHOD.to_string(), 404),
+            (gapp::UNKNOWN_RPC_METHOD.to_string(), 404),
+        ]
+    );
+}

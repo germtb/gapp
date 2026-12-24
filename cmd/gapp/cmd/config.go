@@ -9,22 +9,43 @@ import (
 	"strings"
 )
 
+// CodegenConfig holds optional per-language codegen tuning exposed through gapp.json.
+type CodegenConfig struct {
+	TS    TSCodegenConfig    `json:"ts,omitempty"`
+	Swift SwiftCodegenConfig `json:"swift,omitempty"`
+	Rust  RustCodegenConfig  `json:"rust,omitempty"`
+}
+
+type TSCodegenConfig struct {
+	Options []string `json:"options,omitempty"` // extra/override protoc-gen-ts_proto opts (e.g. "snakeToCamel=false")
+}
+
+type SwiftCodegenConfig struct {
+	Options      []string `json:"options,omitempty"`      // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
+	Identifiable bool     `json:"identifiable,omitempty"` // emit `extension <Msg>: Identifiable {}` for messages with scalar `id`
+}
+
+type RustCodegenConfig struct {
+	ExternPaths map[string]string `json:"externPaths,omitempty"` // proto path -> Rust path (matching prost_build::Config::extern_path)
+}
+
 // ProjectConfigFile represents optional gapp.json at a project root for custom layouts & Cargo workspaces.
 type ProjectConfigFile struct {
-	Backend      string `json:"backend,omitempty"`      // "go" | "rust"
-	Proto        string `json:"proto,omitempty"`        // default: "proto"
-	Server       string `json:"server,omitempty"`       // default: "server"
-	Client       string `json:"client,omitempty"`       // default: "client"
-	GoOut        string `json:"goOut,omitempty"`        // default: "<server>/generated"
-	RustOut      string `json:"rustOut,omitempty"`      // default: "<server>/src/generated"
-	TSOut        string `json:"tsOut,omitempty"`        // default: "<client>/src/generated"
-	SwiftOut     string `json:"swiftOut,omitempty"`     // optional
-	RoutesDir    string `json:"routesDir,omitempty"`    // default: "<client>/src/routes"
-	PreloadOut   string `json:"preloadOut,omitempty"`   // default: "<goOut>/preload_routes.go" or "<rustOut>/preload_routes.rs"
-	CargoPackage string `json:"cargoPackage,omitempty"` // optional workspace member package (-p)
-	CargoBin     string `json:"cargoBin,omitempty"`     // optional binary target (--bin)
-	AssetsDir    string `json:"assetsDir,omitempty"`    // built client assets dir (default: "<server>/public")
-	BuildOut     string `json:"buildOut,omitempty"`     // default: "build"
+	Backend      string        `json:"backend,omitempty"`      // "go" | "rust"
+	Proto        string        `json:"proto,omitempty"`        // default: "proto"
+	Server       string        `json:"server,omitempty"`       // default: "server"
+	Client       string        `json:"client,omitempty"`       // default: "client"
+	GoOut        string        `json:"goOut,omitempty"`        // default: "<server>/generated"
+	RustOut      string        `json:"rustOut,omitempty"`      // default: "<server>/src/generated"
+	TSOut        string        `json:"tsOut,omitempty"`        // default: "<client>/src/generated"
+	SwiftOut     string        `json:"swiftOut,omitempty"`     // optional
+	RoutesDir    string        `json:"routesDir,omitempty"`    // default: "<client>/src/routes"
+	PreloadOut   string        `json:"preloadOut,omitempty"`   // default: "<goOut>/preload_routes.go" or "<rustOut>/preload_routes.rs"
+	CargoPackage string        `json:"cargoPackage,omitempty"` // optional workspace member package (-p)
+	CargoBin     string        `json:"cargoBin,omitempty"`     // optional binary target (--bin)
+	AssetsDir    string        `json:"assetsDir,omitempty"`    // built client assets dir (default: "<server>/public")
+	BuildOut     string        `json:"buildOut,omitempty"`     // default: "build"
+	Codegen      CodegenConfig `json:"codegen,omitempty"`
 }
 
 type resolvedLayout struct {
@@ -43,6 +64,7 @@ type resolvedLayout struct {
 	CargoBin     string
 	AssetsDir    string
 	BuildOut     string
+	Codegen      CodegenConfig
 }
 
 func resolveFromRoot(root, p string) string {
@@ -144,6 +166,7 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 		CargoBin:     cfg.CargoBin,
 		AssetsDir:    assetsDir,
 		BuildOut:     buildOut,
+		Codegen:      cfg.Codegen,
 	}, nil
 }
 

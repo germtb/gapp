@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+package cards;
+
+option go_package = "./generated";
+
+message Empty {}
+
+message Device {
+  string device_label = 1;
+}
+
+message Credentials {
+  string username = 1;
+  string password = 2;
+  string device_label = 3;
+}
+
+message FinishCounts {
+  uint32 foil = 1;
+  uint32 prismatic = 2;
+}
+
+message Profile {
+  uint32 scrap = 1;
+  int32 rating_delta = 2;
+  int64 updated_at = 3;
+  uint64 high_score = 4;
+  map<string, uint32> collection = 5;
+  map<string, FinishCounts> finishes = 6;
+}
+
+message Session {
+  string user_id = 1;
+  string username = 2;
+  bool is_guest = 3;
+  string token = 4;
+  Profile profile = 5;
+}
+
+message DeckEntry {
+  string card_id = 1;
+  uint32 count = 2;
+}
+
+message Deck {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string conduit = 4;
+  optional string secondary_conduit = 5;
+  optional uint32 elo = 6;
+  repeated DeckEntry cards = 7;
+}
+
+message SavedDeck {
+  Deck deck = 1;
+  int64 updated_at = 2;
+}
+
+message DeckList {
+  repeated SavedDeck decks = 1;
+}
+
+message DeckId {
+  string id = 1;
+}
+
+message DeckValidation {
+  bool valid = 1;
+  optional string error = 2;
+}
+
+message CraftDeck {
+  map<string, uint32> counts = 1;
+  uint32 expected_cost = 2;
+}
+
+message CraftRequest {
+  oneof order {
+    string card_id = 1;
+    CraftDeck deck = 2;
+  }
+}
+
+message LeagueRun {
+  string run_id = 1;
+  uint32 wins = 2;
+}
+
+message SealedRun {
+  string run_id = 1;
+  uint32 pool_count = 2;
+}
+
+message SlowRequest {
+  uint32 delay_ms = 1;
+}
+
+service Account {
+  rpc Bootstrap(Device) returns (Session);
+  rpc Register(Credentials) returns (Session);
+  rpc Login(Credentials) returns (Session);
+  rpc Logout(Empty) returns (Empty);
+  rpc Slow(SlowRequest) returns (Empty);
+}
+
+service Decks {
+  rpc ListDecks(Empty) returns (DeckList);
+  rpc SaveDeck(Deck) returns (SavedDeck);
+  rpc DeleteDeck(DeckId) returns (Empty);
+  rpc ValidateDeck(Deck) returns (DeckValidation);
+}
+
+service Collection {
+  rpc Craft(CraftRequest) returns (Profile);
+}
+
+service League {
+  rpc GetActive(Empty) returns (LeagueRun);
+}
+
+service Sealed {
+  rpc GetActive(Empty) returns (SealedRun);
+}

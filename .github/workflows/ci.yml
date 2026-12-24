@@ -57,3 +57,26 @@ jobs:
 
       - name: Go <-> Rust wire parity, differential fuzz & metamorphic tests
         run: go test -tags parity -v -run TestGoRust .
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+
+      - name: Build TypeScript client
+        run: npm install && npm run build --workspace=client
+
+      - name: Run full 4-cell generated E2E conformance matrix (Go/Rust × TS/Swift)
+        run: go test -tags parity -v -run TestCrossLanguageE2EConformance .

@@ -1,5 +1,5 @@
 import type { StoreRegistry } from "./registry";
-import { withTransportSignal } from "./rpcTransport";
+import { withTransportSignal, type RpcCallOptions } from "./rpcTransport";
 
 export type RpcProxyOptions = {
   registry: StoreRegistry;
@@ -23,7 +23,20 @@ type InternalCallOptions = {
   signal?: AbortSignal;
   suppressStale?: boolean;
   staleKey?: string;
+  callOptions?: RpcCallOptions;
 };
+
+function mergeAbortSignals(
+  a?: AbortSignal,
+  b?: AbortSignal,
+): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b || a === b) return a;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([a, b]);
+  }
+  return a;
+}
 
 // Wraps an RPC client so every unary call auto-dispatches send and ok/err results to stores.
 export function createRpcProxy<T extends object>(
@@ -66,6 +79,18 @@ export function createRpcProxy<T extends object>(
     }
     const dropStale = shouldDropStale(prop, callOpts?.suppressStale);
 
+    const effectiveSignal = mergeAbortSignals(
+      callOpts?.signal,
+      callOpts?.callOptions?.signal,
+    );
+    const mergedCallOptions: RpcCallOptions | undefined =
+      callOpts?.callOptions || effectiveSignal
+        ? {
+            ...(callOpts?.callOptions ?? {}),
+            ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+          }
+        : undefined;
+
     registry.dispatchSendRpc({
       service: detectedService,
       method: prop,
@@ -74,13 +99,15 @@ export function createRpcProxy<T extends object>(
     });
 
     try {
-      const response = await (callOpts?.signal
-        ? withTransportSignal(callOpts.signal, () =>
-            original.call(target, request),
-          )
-        : original.call(target, request));
+      const invokeOriginal = () =>
+        mergedCallOptions !== undefined
+          ? original.call(target, request, mergedCallOptions)
+          : original.call(target, request);
+      const response = await (effectiveSignal
+        ? withTransportSignal(effectiveSignal, invokeOriginal)
+        : invokeOriginal());
 
-      if (callOpts?.signal?.aborted) {
+      if (effectiveSignal?.aborted) {
         return response;
       }
       if (dropStale && activeCalls.get(seqKey)?.latest !== seq) {
@@ -97,7 +124,7 @@ export function createRpcProxy<T extends object>(
       return response;
     } catch (rawError) {
       // Only suppress errors from intentional caller cancellation — NEVER suppress TimeoutError!
-      if (callOpts?.signal?.aborted) {
+      if (effectiveSignal?.aborted) {
         throw rawError;
       }
       const error =
@@ -160,8 +187,14 @@ export function createRpcProxy<T extends object>(
 
       let fn = wrapped.get(prop);
       if (!fn) {
-        fn = (request: unknown) =>
-          invoke(target, prop, original as Function, request);
+        fn = (request: unknown, callOptions?: RpcCallOptions) =>
+          invoke(
+            target,
+            prop,
+            original as Function,
+            request,
+            callOptions ? { callOptions } : undefined,
+          );
         wrapped.set(prop, fn);
       }
       return fn;

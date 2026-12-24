@@ -19,6 +19,20 @@ cmd/gapp/gapp
 examples/with-auth/server/server
 examples/with-auth/server/public/
 
+# E2E conformance generated & build artifacts
+conformance/app/go-server/generated/
+conformance/app/go-server/go-server
+conformance/app/go-server/go.sum
+conformance/app/rust-server/src/generated/
+conformance/app/rust-server/target/
+conformance/app/rust-server/Cargo.lock
+conformance/app/ts-client/src/generated/
+conformance/app/ts-client/dist/
+conformance/app/ts-client/package-lock.json
+conformance/app/swift-client/Sources/E2EClient/Generated/
+conformance/app/swift-client/.build/
+conformance/app/swift-client/Package.resolved
+
 # OS files
 .DS_Store
 Thumbs.db

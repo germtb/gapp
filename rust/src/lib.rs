@@ -28,7 +28,10 @@ pub use preload::{
     BuildRequestFn, ExtendContextFn, HeadFn, PageMeta, PreloadEngine, PreloadEngineConfig,
     RouteSpec, RpcSpec,
 };
-pub use rpc::{CorsConfig, Dispatcher, Middleware, RawHandler, RpcContext};
+pub use rpc::{
+    CorsConfig, Dispatcher, Middleware, Observer, RawHandler, RpcContext, RpcEvent, RpcSource,
+    UNKNOWN_RPC_METHOD,
+};
 
 /// Cache-Control policy for mounted static asset directories.
 #[derive(Clone, Debug)]

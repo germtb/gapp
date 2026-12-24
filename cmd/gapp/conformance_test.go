@@ -270,3 +270,292 @@ fn main() {
 		t.Fatalf("Rust Cargo workspace conformance build failed:\n%s", out)
 	}
 }
+
+// TestCodegenProto2AndMixedSyntaxRust compiles and executes generated Rust code covering:
+// proto2 optional/required/oneof/enum/nested/bytes/repeated/map, proto3 optional/implicit/oneof,
+// and mixed proto2/proto3 cross-package imports under `RUSTFLAGS=-D warnings`.
+func TestCodegenProto2AndMixedSyntaxRust(t *testing.T) {
+	if _, err := exec.LookPath("cargo"); err != nil {
+		t.Skip("cargo not in PATH")
+	}
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rustCratePath := filepath.Join(repoRoot, "rust")
+
+	work := t.TempDir()
+	protoDir := filepath.Join(work, "proto")
+	serverDir := filepath.Join(work, "server")
+	rustGenDir := filepath.Join(serverDir, "src", "generated")
+	for _, d := range []string{protoDir, rustGenDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	proto2File := `syntax = "proto2";
+package legacy;
+
+enum Mode {
+  MODE_CLASSIC = 1;
+  MODE_RANKED = 2;
+}
+
+message Nested {
+  optional string note = 1;
+  required int32 version = 2;
+}
+
+message Title {
+  optional string title = 1;
+  optional int32 rank = 2;
+  optional int64 seed = 3;
+  optional uint32 level = 4;
+  optional uint64 xp = 5;
+  optional bool featured = 6;
+  optional float ratio = 7;
+  optional double score = 8;
+  optional Mode mode = 9 [default = MODE_RANKED];
+  required string user_id = 10;
+  required bool active = 11;
+  required int32 tier = 12;
+  required Nested required_meta = 13;
+  optional Nested optional_meta = 14;
+  optional bytes raw = 15;
+  repeated string tags = 16;
+  map<string, int32> counts = 17;
+  oneof target {
+    string card_id = 18;
+    int32 pack_id = 19;
+  }
+}
+
+message Result {
+  required bool success = 1;
+}
+
+service Progression {
+  rpc SetTitle(Title) returns (Result);
+}
+`
+
+	proto3File := `syntax = "proto3";
+package modern;
+
+import "legacy.proto";
+
+enum Rarity {
+  RARITY_UNSPECIFIED = 0;
+  RARITY_GOLD = 1;
+}
+
+message SearchQuery {
+  string q = 1;
+  int32 limit = 2;
+  bool verified = 3;
+  optional string school = 4;
+  optional int32 min_cost = 5;
+  optional bool foil_only = 6;
+  optional Rarity rarity = 7;
+  oneof filter {
+    string author = 8;
+    int32 season = 9;
+  }
+  repeated string tags = 10;
+  map<string, string> attrs = 11;
+}
+
+message SearchResult {
+  repeated string ids = 1;
+}
+
+service MixedBridge {
+  rpc SetLegacyTitle(legacy.Title) returns (legacy.Result);
+  rpc SearchModern(SearchQuery) returns (SearchResult);
+}
+`
+
+	_ = os.WriteFile(filepath.Join(protoDir, "legacy.proto"), []byte(proto2File), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "modern.proto"), []byte(proto3File), 0644)
+
+	files, err := codegen.FindProtoFiles(protoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := codegen.CompileProtos(protoDir, files)
+	if err != nil {
+		t.Fatalf("CompileProtos: %v", err)
+	}
+
+	_ = os.WriteFile(filepath.Join(rustGenDir, "mod.rs"), []byte(codegen.GenerateRustMod(req, files)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "service.rs"), []byte(codegen.GenerateRustService(req, files)), 0644)
+	_ = os.WriteFile(filepath.Join(rustGenDir, "preload_routes.rs"), []byte(codegen.GeneratePreloadRust(nil)), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "Cargo.toml"), []byte(`[package]
+name = "proto2-check"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytes = "1"
+gapp = { path = "`+rustCratePath+`" }
+prost = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[build-dependencies]
+prost-build = "0.13"
+protox = "0.8"
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "build.rs"), []byte(`use std::fs;
+use std::path::PathBuf;
+fn main() {
+    let proto_dir = PathBuf::from("../proto");
+    let mut protos: Vec<PathBuf> = fs::read_dir(&proto_dir).unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("proto"))
+        .collect();
+    protos.sort();
+    let fds = protox::compile(&protos, [&proto_dir]).unwrap();
+    prost_build::Config::new().compile_fds(fds).unwrap();
+}
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(serverDir, "src", "main.rs"), []byte(`mod generated;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use gapp::{Dispatcher, RpcContext, RpcError};
+use generated::{legacy, modern, service};
+use prost::Message;
+
+struct Impl;
+
+impl service::ProgressionServer for Impl {
+    async fn set_title(&self, _ctx: RpcContext, req: legacy::Title) -> Result<legacy::Result, RpcError> {
+        Ok(legacy::Result { success: req.active && req.title.is_some() })
+    }
+}
+
+impl service::MixedBridgeServer for Impl {
+    async fn set_legacy_title(&self, _ctx: RpcContext, req: legacy::Title) -> Result<legacy::Result, RpcError> {
+        Ok(legacy::Result { success: !req.user_id.is_empty() })
+    }
+    async fn search_modern(&self, _ctx: RpcContext, req: modern::SearchQuery) -> Result<modern::SearchResult, RpcError> {
+        Ok(modern::SearchResult { ids: vec![req.q] })
+    }
+}
+
+fn main() {
+    let svc = Arc::new(Impl);
+    let mut d = Dispatcher::new();
+    service::register_progression(&mut d, Arc::clone(&svc));
+    service::register_mixed_bridge(&mut d, svc);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proto2_optional_and_required_preload_builder() {
+        let params = HashMap::from([
+            ("title".to_string(), "Archmage".to_string()),
+            ("rank".to_string(), "7".to_string()),
+            ("featured".to_string(), "true".to_string()),
+            ("mode".to_string(), "2".to_string()),
+            ("user_id".to_string(), "u-42".to_string()),
+            ("active".to_string(), "true".to_string()),
+            ("tier".to_string(), "3".to_string()),
+        ]);
+        let bytes = service::build_preload_request("legacy.Progression/SetTitle", &params).unwrap();
+        let decoded = legacy::Title::decode(bytes).unwrap();
+        assert_eq!(decoded.title.as_deref(), Some("Archmage"));
+        assert_eq!(decoded.rank, Some(7));
+        assert_eq!(decoded.seed, None);
+        assert_eq!(decoded.featured, Some(true));
+        assert_eq!(decoded.mode, Some(2));
+        assert_eq!(decoded.user_id, "u-42");
+        assert!(decoded.active);
+        assert_eq!(decoded.tier, 3);
+
+        // Mixed proto3 service taking proto2 message must also decode proto2 optional/required properly
+        let bytes2 = service::build_preload_request("modern.MixedBridge/SetLegacyTitle", &params).unwrap();
+        let decoded2 = legacy::Title::decode(bytes2).unwrap();
+        assert_eq!(decoded2.title.as_deref(), Some("Archmage"));
+        assert_eq!(decoded2.user_id, "u-42");
+    }
+
+    #[test]
+    fn proto3_implicit_and_optional_preload_builder() {
+        let params = HashMap::from([
+            ("q".to_string(), "brass".to_string()),
+            ("limit".to_string(), "20".to_string()),
+            ("verified".to_string(), "true".to_string()),
+            ("school".to_string(), "frost".to_string()),
+            ("foil_only".to_string(), "true".to_string()),
+        ]);
+        let bytes = service::build_preload_request("modern.MixedBridge/SearchModern", &params).unwrap();
+        let decoded = modern::SearchQuery::decode(bytes).unwrap();
+        assert_eq!(decoded.q, "brass");
+        assert_eq!(decoded.limit, 20);
+        assert!(decoded.verified);
+        assert_eq!(decoded.school.as_deref(), Some("frost"));
+        assert_eq!(decoded.min_cost, None);
+        assert_eq!(decoded.foil_only, Some(true));
+    }
+}
+`), 0644)
+
+	cargoTest := exec.Command("cargo", "test")
+	cargoTest.Dir = serverDir
+	cargoTest.Env = append(os.Environ(), "RUSTFLAGS=-D warnings")
+	if out, err := cargoTest.CombinedOutput(); err != nil {
+		t.Fatalf("Rust proto2 + mixed syntax conformance test failed:\n%s", out)
+	}
+}
+
+func TestCodegenExternPathsSwiftPrefixAndIdentifiable(t *testing.T) {
+	work := t.TempDir()
+	protoSrc := `syntax = "proto3";
+package cards;
+option swift_prefix = "";
+
+message Deck {
+  string id = 1;
+  string name = 2;
+}
+message Empty {}
+service Decks {
+  rpc SaveDeck(Deck) returns (Deck);
+  rpc Ping(Empty) returns (Empty);
+}
+`
+	if err := os.WriteFile(filepath.Join(work, "decks.proto"), []byte(protoSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+	req, err := codegen.CompileProtos(work, []string{"decks.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rustSvc := codegen.GenerateRustService(req, []string{"decks.proto"}, codegen.RustOptions{
+		ExternPaths: map[string]string{".cards.Deck": "::protocol::models::Deck"},
+	})
+	if !strings.Contains(rustSvc, "req: ::protocol::models::Deck") || !strings.Contains(rustSvc, "Result<::protocol::models::Deck, RpcError>") {
+		t.Fatalf("Rust extern_path not applied:\n%s", rustSvc)
+	}
+
+	swiftSvc := codegen.GenerateSwiftService(req, []string{"decks.proto"}, codegen.SwiftOptions{Identifiable: true})
+	if strings.Contains(swiftSvc, "Cards_Deck") {
+		t.Fatalf("Swift codegen ignored option swift_prefix = \"\":\n%s", swiftSvc)
+	}
+	if !strings.Contains(swiftSvc, "_ request: Deck = .init()") || !strings.Contains(swiftSvc, "extension Deck: Identifiable {}") {
+		t.Fatalf("Swift codegen missing Deck signature or Identifiable conformance:\n%s", swiftSvc)
+	}
+	if strings.Contains(swiftSvc, "extension Empty: Identifiable") {
+		t.Fatalf("Swift codegen emitted Identifiable for message without id field:\n%s", swiftSvc)
+	}
+}
+

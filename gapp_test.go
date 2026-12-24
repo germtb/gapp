@@ -515,3 +515,92 @@ func TestRpcErrorWithDetailsMerges(t *testing.T) {
 		t.Errorf("base=%v next=%v", base.Details, next.Details)
 	}
 }
+
+func TestDispatcherObservability(t *testing.T) {
+	var events []RpcEvent
+	d := NewDispatcher()
+	d.Observe(func(_ context.Context, ev RpcEvent) {
+		events = append(events, ev)
+	})
+	Handle(d, "cards.Decks/SaveDeck", func(_ context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		if req.Value == "" {
+			return nil, ErrValidation("empty deck")
+		}
+		return wrapperspb.String(req.Value), nil
+	})
+	Handle(d, "cards.League/GetActive", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("league"), nil
+	})
+	Handle(d, "cards.Sealed/GetActive", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("sealed"), nil
+	})
+
+	// 1. Short unambiguous URL resolves to canonical qualified method + bytes + X-Request-ID
+	body, _ := proto.Marshal(wrapperspb.String("brass"))
+	req := httptest.NewRequest(http.MethodPost, "/rpc/SaveDeck", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	req.Header.Set("X-Request-ID", "req-go-1")
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+
+	// 2. Application error
+	req2 := httptest.NewRequest(http.MethodPost, "/rpc/cards.Decks/SaveDeck", nil)
+	req2.Header.Set("Content-Type", "application/x-protobuf")
+	rec2 := httptest.NewRecorder()
+	d.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec2.Code)
+	}
+
+	// 3. Unknown untrusted URL & ambiguous short method -> bounded UnknownRPCMethod
+	for _, p := range []string{"/rpc/attacker/high-card-999", "/rpc/GetActive"} {
+		r := httptest.NewRequest(http.MethodPost, p, nil)
+		r.Header.Set("Content-Type", "application/x-protobuf")
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404", p, w.Code)
+		}
+		if got := d.ResolveMethod(r); got != UnknownRPCMethod {
+			t.Fatalf("ResolveMethod(%s) = %q, want %q", p, got, UnknownRPCMethod)
+		}
+	}
+
+	// 4. Preload invocation emits RpcSourcePreload
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		AppName:    "Obs",
+		Dispatcher: d,
+		Routes: []RouteSpec{{
+			Pattern: "/",
+			Rpcs:    []RpcSpec{{Method: "cards.League/GetActive"}},
+		}},
+	})
+	pr := httptest.NewRequest(http.MethodGet, "/__preload?path=/", nil)
+	pw := httptest.NewRecorder()
+	pe.HandlePreloadEndpoint(pw, pr)
+	if pw.Code != http.StatusOK {
+		t.Fatalf("preload status = %d", pw.Code)
+	}
+
+	if len(events) != 5 {
+		t.Fatalf("got %d events, want 5: %+v", len(events), events)
+	}
+	if events[0].Method != "cards.Decks/SaveDeck" || events[0].Source != RpcSourceHTTP || events[0].Status != 200 || events[0].RequestBytes != len(body) || events[0].ResponseBytes != len(body) || events[0].RequestID != "req-go-1" {
+		t.Fatalf("event[0] = %+v", events[0])
+	}
+	if events[1].Method != "cards.Decks/SaveDeck" || events[1].Status != 400 || events[1].ErrorCode != CodeValidationError {
+		t.Fatalf("event[1] = %+v", events[1])
+	}
+	if events[2].Method != UnknownRPCMethod || events[2].Status != 404 || events[2].ErrorCode != CodeNotFound {
+		t.Fatalf("event[2] = %+v", events[2])
+	}
+	if events[3].Method != UnknownRPCMethod || events[3].Status != 404 {
+		t.Fatalf("event[3] = %+v", events[3])
+	}
+	if events[4].Method != "cards.League/GetActive" || events[4].Source != RpcSourcePreload || events[4].Status != 200 {
+		t.Fatalf("event[4] = %+v", events[4])
+	}
+}

@@ -20,6 +20,7 @@ export {
 export { createRpcProxy, type RpcProxyOptions } from "./rpcProxy";
 export {
   createRpcTransport,
+  type RpcCallOptions,
   type RpcHeaders,
   type RpcTransportConfig,
   type RpcTransport,

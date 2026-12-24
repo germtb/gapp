@@ -12,7 +12,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde::Deserialize;
 use tokio::sync::watch;
 
-use crate::rpc::Dispatcher;
+use crate::rpc::{Dispatcher, RpcSource};
 
 const PRELOAD_TTL: Duration = Duration::from_secs(10);
 const MAX_PENDING_PRELOADS: usize = 4096;
@@ -455,10 +455,16 @@ impl PreloadEngine {
             extend(headers, &mut ext);
         }
 
-        let resp_bytes = dispatcher
-            .invoke_with_extensions(headers.clone(), ext, spec.method.clone(), req_bytes.clone())
-            .await
-            .ok()?;
+        let (res, _) = dispatcher
+            .invoke_observed(
+                headers.clone(),
+                ext,
+                spec.method.clone(),
+                req_bytes.clone(),
+                RpcSource::Preload,
+            )
+            .await;
+        let resp_bytes = res.ok()?;
 
         Some(PreloadedEntry {
             method: spec.method.clone(),

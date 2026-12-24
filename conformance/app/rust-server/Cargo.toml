@@ -1,0 +1,16 @@
+[package]
+name = "e2e-rust-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+bytes = "1"
+gapp = { path = "../../../rust" }
+prost = "0.13"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+
+[build-dependencies]
+prost-build = "0.13"
+protox = "0.8"

@@ -946,6 +946,157 @@ test("createRpcProxy stale tracking suppresses obsolete responses across settle 
   assert.deepEqual(seen, ["second", "third", "fourth"]);
 });
 
+test("per-call RpcCallOptions: timeoutMs, signal, skipAuth, headers, async isolation, and proxy behavior", async () => {
+  const seenCalls = [];
+  let unauthCalls = 0;
+  let proxyErrors = 0;
+
+  const mockFetch = (url, init) => {
+    const reqId = init.headers["X-Request-ID"] ?? "";
+    const delayMs = Number(init.headers["X-Mock-Delay"] ?? "0");
+    const status = Number(init.headers["X-Mock-Status"] ?? "200");
+    seenCalls.push({ url, headers: { ...init.headers }, credentials: init.credentials });
+
+    if (init.signal?.aborted) {
+      return Promise.reject(init.signal.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }));
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (status !== 200) {
+          resolve(new Response(JSON.stringify({ code: "UNAUTHENTICATED", message: "bad creds" }), {
+            status,
+            headers: { "Content-Type": "application/json" },
+          }));
+          return;
+        }
+        resolve(new Response(new TextEncoder().encode(reqId || "ok"), { status: 200 }));
+      }, delayMs);
+      init.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(init.signal.reason ?? Object.assign(new Error("aborted"), { name: "AbortError" }));
+      }, { once: true });
+    });
+  };
+
+  let headerDelay = 0;
+  const transport = createRpcTransport({
+    url: "/rpc",
+    timeoutMs: 500,
+    headers: async (info) => {
+      const d = headerDelay;
+      if (d > 0) await new Promise((r) => setTimeout(r, d));
+      return {
+        Authorization: "Bearer default-hdr-token",
+        "X-Skip-Seen": String(Boolean(info?.skipAuth)),
+        "X-Shared": "from-transport",
+      };
+    },
+    authToken: async () => "provider-token",
+    fetch: mockFetch,
+    onUnauthorized: () => { unauthCalls++; },
+  });
+
+  // Generated ts-proto ClientImpl shape with metadata?: RpcCallOptions
+  class AccountClient {
+    constructor(rpc) {
+      this.rpc = rpc;
+      this.service = "cards.Account";
+    }
+    Bootstrap(req, opts) {
+      return this.rpc.request(this.service, "Bootstrap", new Uint8Array(), opts).then((b) => new TextDecoder().decode(b));
+    }
+    Login(req, opts) {
+      return this.rpc.request(this.service, "Login", new Uint8Array(), opts).then((b) => new TextDecoder().decode(b));
+    }
+  }
+
+  const registry = new StoreRegistry();
+  const storeEvents = [];
+  class CaptureStore extends Store {
+    reduceRpc(state, ev) {
+      storeEvents.push(ev);
+      return state;
+    }
+  }
+  registry.register(new CaptureStore(null));
+
+  const rawClient = new AccountClient(transport);
+  const proxied = createRpcProxy(rawClient, {
+    registry,
+    onError: () => { proxyErrors++; },
+  });
+
+  // 1. Existing 1-arg call keeps default authToken + headers
+  assert.equal(await proxied.Bootstrap({}), "ok");
+  assert.equal(seenCalls[0].headers["Authorization"], "Bearer provider-token");
+  assert.equal(seenCalls[0].headers["X-Shared"], "from-transport");
+  assert.equal(seenCalls[0].headers["X-Skip-Seen"], "false");
+
+  // 2. skipAuth: true strips transport Authorization, skips authToken, and suppresses onUnauthorized on 401
+  await assert.rejects(
+    () => rawClient.Login({}, { skipAuth: true, headers: { "X-Mock-Status": "401" } }),
+    (err) => err.code === "UNAUTHENTICATED",
+  );
+  assert.equal(seenCalls[1].headers["Authorization"], undefined);
+  assert.equal(seenCalls[1].headers["X-Skip-Seen"], "true");
+  assert.equal(unauthCalls, 0);
+
+  // Without skipAuth, 401 DOES trigger onUnauthorized
+  await assert.rejects(
+    () => rawClient.Login({}, { headers: { "X-Mock-Status": "401" } }),
+    (err) => err.code === "UNAUTHENTICATED",
+  );
+  assert.equal(unauthCalls, 1);
+
+  // 3. Per-call short timeoutMs -> TimeoutError reaches store & proxy onError (NOT suppressed as cancel!)
+  storeEvents.length = 0;
+  proxyErrors = 0;
+  await assert.rejects(
+    () => proxied.Bootstrap({}, { timeoutMs: 25, headers: { "X-Mock-Delay": "300" } }),
+    (err) => err.name === "TimeoutError",
+  );
+  assert.equal(proxyErrors, 1);
+  assert.equal(storeEvents.length, 1);
+  assert.equal(storeEvents[0].result.ok, false);
+  assert.equal(storeEvents[0].result.error.name, "TimeoutError");
+
+  // 4. Per-call caller signal cancellation -> suppressed from store & onError!
+  storeEvents.length = 0;
+  proxyErrors = 0;
+  const ac = new AbortController();
+  const cancelPromise = proxied.Bootstrap({}, { signal: ac.signal, timeoutMs: 500, headers: { "X-Mock-Delay": "300" } });
+  setTimeout(() => ac.abort(), 15);
+  await assert.rejects(() => cancelPromise, (err) => err.name === "AbortError");
+  assert.equal(proxyErrors, 0);
+  assert.equal(storeEvents.length, 0);
+
+  // 5. Abort during async header resolution prevents fetch from even being invoked
+  const callsBefore = seenCalls.length;
+  headerDelay = 40;
+  const acBeforeFetch = new AbortController();
+  const abortedDuringHeaders = rawClient.Bootstrap({}, { signal: acBeforeFetch.signal });
+  setTimeout(() => acBeforeFetch.abort(), 10);
+  await assert.rejects(() => abortedDuringHeaders, (err) => err.name === "AbortError");
+  assert.equal(seenCalls.length, callsBefore);
+
+  // 6. Concurrent calls with different options & async headers never leak options into each other
+  seenCalls.length = 0;
+  headerDelay = 20;
+  const pA = rawClient.Login({}, { skipAuth: true, headers: { "X-Request-ID": "A", "x-shared": "override-A" } });
+  headerDelay = 5;
+  const pB = rawClient.Bootstrap({}, { headers: { "X-Request-ID": "B" }, timeoutMs: 1000 });
+  const [resA, resB] = await Promise.all([pA, pB]);
+  assert.equal(resA, "A");
+  assert.equal(resB, "B");
+  const callA = seenCalls.find((c) => c.headers["X-Request-ID"] === "A");
+  const callB = seenCalls.find((c) => c.headers["X-Request-ID"] === "B");
+  assert.equal(callA.headers["Authorization"], undefined);
+  assert.equal(callA.headers["x-shared"], "override-A");
+  assert.equal(callA.headers["X-Shared"], undefined);
+  assert.equal(callB.headers["Authorization"], "Bearer provider-token");
+  assert.equal(callB.headers["X-Shared"], "from-transport");
+});
+
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([

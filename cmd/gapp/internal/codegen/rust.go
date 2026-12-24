@@ -41,7 +41,8 @@ func collectRustPackages(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 	pkgSet := make(map[string]struct{})
 	var pkgs []string
 	for _, fd := range req.ProtoFile {
-		if _, ok := targetSet[fd.GetName()]; !ok {
+		name := fd.GetName()
+		if _, ok := targetSet[name]; !ok && strings.HasPrefix(name, "google/protobuf/") {
 			continue
 		}
 		pkg := fd.GetPackage()
@@ -102,9 +103,53 @@ func indexMessageDescs(req *pluginpb.CodeGeneratorRequest) map[string]*descripto
 	return byFull
 }
 
+// RustOptions configures optional Rust service codegen settings (matching prost_build::Config).
+type RustOptions struct {
+	// ExternPaths maps proto paths (e.g. ".cards.Deck" or ".cards") to external Rust paths (e.g. "::protocol::models::Deck").
+	ExternPaths map[string]string
+}
+
+func resolveRustExternPath(fullName string, externPaths map[string]string) string {
+	if len(externPaths) == 0 {
+		return ""
+	}
+	if target, ok := externPaths[fullName]; ok {
+		return target
+	}
+	trimmed := strings.TrimPrefix(fullName, ".")
+	if target, ok := externPaths[trimmed]; ok {
+		return target
+	}
+	bestPrefix := ""
+	bestTarget := ""
+	for protoPrefix, rustPrefix := range externPaths {
+		norm := protoPrefix
+		if !strings.HasPrefix(norm, ".") {
+			norm = "." + norm
+		}
+		if strings.HasPrefix(fullName, norm+".") && len(norm) > len(bestPrefix) {
+			bestPrefix = norm
+			bestTarget = rustPrefix
+		}
+	}
+	if bestPrefix == "" {
+		return ""
+	}
+	rel := strings.TrimPrefix(fullName, bestPrefix+".")
+	segs := strings.Split(rel, ".")
+	for i := 0; i < len(segs)-1; i++ {
+		segs[i] = escapeRustIdent(toSnakeCase(segs[i]))
+	}
+	segs[len(segs)-1] = toUpperCamel(segs[len(segs)-1])
+	return strings.TrimSuffix(bestTarget, "::") + "::" + strings.Join(segs, "::")
+}
+
 // rustProtoType maps a full protobuf type name (e.g. ".cards.Outer.Inner" or ".google.protobuf.Empty")
 // into its Prost Rust type path inside `generated::service`.
-func rustProtoType(fullName string, msgFiles map[string]*descriptorpb.FileDescriptorProto, multiPkg bool) string {
+func rustProtoType(fullName string, msgFiles map[string]*descriptorpb.FileDescriptorProto, multiPkg bool, externPaths map[string]string) string {
+	if ext := resolveRustExternPath(fullName, externPaths); ext != "" {
+		return ext
+	}
 	trimmed := strings.TrimPrefix(fullName, ".")
 	if trimmed == "google.protobuf.Empty" {
 		return "()"
@@ -144,9 +189,34 @@ func rustProtoType(fullName string, msgFiles map[string]*descriptorpb.FileDescri
 	return "super::" + rustRel
 }
 
+// isProstOptional reports whether Prost generates Option<T> for a non-repeated, non-real-oneof scalar/enum field.
+func isProstOptional(fd *descriptorpb.FileDescriptorProto, f *descriptorpb.FieldDescriptorProto) bool {
+	if f.GetProto3Optional() {
+		return true
+	}
+	syntax := ""
+	if fd != nil {
+		syntax = fd.GetSyntax()
+	}
+	if syntax == "" || syntax == "proto2" {
+		return f.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+	}
+	if syntax == "editions" {
+		if fp := f.GetOptions().GetFeatures().GetFieldPresence(); fp == descriptorpb.FeatureSet_IMPLICIT {
+			return false
+		}
+		return f.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL
+	}
+	return false
+}
+
 // GenerateRustService generates server/src/generated/service.rs with service-qualified registrations,
 // typed service traits, and safe preload request builders (skipping oneofs, maps, repeated, nested messages).
-func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string) string {
+func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string, opts ...RustOptions) string {
+	var opt RustOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
 	targetSet := make(map[string]struct{}, len(protoFiles))
 	for _, f := range protoFiles {
 		targetSet[f] = struct{}{}
@@ -193,9 +263,9 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 					shortName: m.GetName(),
 					qualified: qName,
 					rustName:  escapeRustIdent(toSnakeCase(m.GetName())),
-					inType:    rustProtoType(m.GetInputType(), msgFiles, multiPkg),
+					inType:    rustProtoType(m.GetInputType(), msgFiles, multiPkg, opt.ExternPaths),
 					inFull:    m.GetInputType(),
-					outType:   rustProtoType(m.GetOutputType(), msgFiles, multiPkg),
+					outType:   rustProtoType(m.GetOutputType(), msgFiles, multiPkg, opt.ExternPaths),
 				}
 				rs.methods = append(rs.methods, rm)
 				allMethods = append(allMethods, rm)
@@ -256,6 +326,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 
 		var fieldLines strings.Builder
 		if desc != nil {
+			defFD := msgFiles[m.inFull]
 			for _, f := range desc.Field {
 				// Skip repeated fields (including maps) and real oneof fields (proto3 optional sets OneofIndex WITH Proto3Optional=true)
 				if f.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED {
@@ -271,7 +342,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 				if jsonField != "" && jsonField != protoField {
 					lookup = fmt.Sprintf("params.get(%q).or_else(|| params.get(%q))", protoField, jsonField)
 				}
-				optional := f.GetProto3Optional()
+				optional := isProstOptional(defFD, f)
 				assign := func(expr string) string {
 					if optional {
 						return fmt.Sprintf("req.%s = Some(%s);", rustField, expr)
@@ -331,7 +402,8 @@ func GeneratePreloadRust(routes []RoutePreload) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("// Code generated by gapp codegen. DO NOT EDIT.\n\n")
+	b.WriteString("// Code generated by gapp codegen. DO NOT EDIT.\n")
+	b.WriteString("#![allow(dead_code)]\n\n")
 	if hasRpcs {
 		b.WriteString("use std::collections::HashMap;\n\n")
 		b.WriteString("use gapp::{RouteSpec, RpcSpec};\n\n")
@@ -386,7 +458,7 @@ func toSnakeCase(s string) string {
 	runes := []rune(s)
 	for i, r := range runes {
 		if unicode.IsUpper(r) {
-			if i > 0 && runes[i-1] != '_' && (unicode.IsLower(runes[i-1]) || (i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
+			if i > 0 && runes[i-1] != '_' && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) || (i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
 				b.WriteByte('_')
 			}
 			b.WriteRune(unicode.ToLower(r))
