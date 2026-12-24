@@ -1,0 +1,156 @@
+import Foundation
+import SwiftProtobuf
+
+/// Per-call overrides for `GappClient.call` (e.g. shorter bootstrap timeout or skipping auth on login).
+public struct GappCallOptions: Sendable {
+    public var timeout: TimeInterval?
+    public var skipAuth: Bool
+    public var headers: [String: String]
+    public var service: String?
+
+    public init(
+        timeout: TimeInterval? = nil,
+        skipAuth: Bool = false,
+        headers: [String: String] = [:],
+        service: String? = nil
+    ) {
+        self.timeout = timeout
+        self.skipAuth = skipAuth
+        self.headers = headers
+        self.service = service
+    }
+}
+
+/// Unary protobuf RPC client for Go and Rust gapp servers (`POST /rpc/<Method>`).
+public final class GappClient: Sendable {
+    public let baseURL: URL
+    public let rpcPath: String
+    public let methodInPath: Bool
+    public let defaultTimeout: TimeInterval
+
+    private let session: URLSession
+    private let tokenProvider: (@Sendable () async -> String?)?
+    private let defaultHeaders: (@Sendable () async -> [String: String])?
+    private let onUnauthorized: (@Sendable () async -> Void)?
+
+    public init(
+        baseURL: URL,
+        rpcPath: String = "/rpc",
+        methodInPath: Bool = true,
+        defaultTimeout: TimeInterval = 15,
+        session: URLSession? = nil,
+        tokenProvider: (@Sendable () async -> String?)? = nil,
+        defaultHeaders: (@Sendable () async -> [String: String])? = nil,
+        onUnauthorized: (@Sendable () async -> Void)? = nil
+    ) {
+        self.baseURL = baseURL
+        self.rpcPath = rpcPath
+        self.methodInPath = methodInPath
+        self.defaultTimeout = defaultTimeout
+        if let session {
+            self.session = session
+        } else {
+            let cfg = URLSessionConfiguration.default
+            cfg.timeoutIntervalForRequest = defaultTimeout
+            self.session = URLSession(configuration: cfg)
+        }
+        self.tokenProvider = tokenProvider
+        self.defaultHeaders = defaultHeaders
+        self.onUnauthorized = onUnauthorized
+    }
+
+    /// Calls a typed unary protobuf RPC method and decodes the response message.
+    public func call<Req: SwiftProtobuf.Message, Resp: SwiftProtobuf.Message>(
+        _ method: String,
+        request: Req,
+        options: GappCallOptions = .init()
+    ) async throws -> Resp {
+        let reqData = try request.serializedData()
+        let respData = try await callRaw(method, body: reqData, options: options)
+        return try Resp(serializedBytes: respData)
+    }
+
+    /// Sends raw serialized protobuf bytes to an RPC method and returns raw response bytes.
+    public func callRaw(
+        _ method: String,
+        body: Data = Data(),
+        options: GappCallOptions = .init()
+    ) async throws -> Data {
+        let endpoint = makeEndpointURL(method: method)
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = options.timeout ?? defaultTimeout
+        req.httpBody = body
+
+        if let defaultHeaders {
+            for (k, v) in await defaultHeaders() {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+        }
+        for (k, v) in options.headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if !options.skipAuth, let tokenProvider, let token = await tokenProvider(), !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        req.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+        if !methodInPath {
+            req.setValue(method, forHTTPHeaderField: "X-Rpc-Method")
+        }
+        if let service = options.service, !service.isEmpty {
+            req.setValue(service, forHTTPHeaderField: "X-Rpc-Service")
+        }
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse else {
+            throw GappRpcError(
+                code: .unknown("INVALID_RESPONSE"),
+                message: "Unexpected non-HTTP response",
+                httpStatus: 0
+            )
+        }
+
+        guard (200 ..< 300).contains(http.statusCode) else {
+            let rpcErr = parseError(data: data, response: http)
+            if http.statusCode == 401 || rpcErr.is(.unauthenticated), let onUnauthorized {
+                await onUnauthorized()
+            }
+            throw rpcErr
+        }
+
+        return data
+    }
+
+    private func makeEndpointURL(method: String) -> URL {
+        let trimmedBase = rpcPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var url = baseURL
+        if !trimmedBase.isEmpty {
+            url = url.appendingPathComponent(trimmedBase)
+        }
+        if methodInPath {
+            url = url.appendingPathComponent(method)
+        }
+        return url
+    }
+
+    private func parseError(data: Data, response: HTTPURLResponse) -> GappRpcError {
+        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
+        if contentType.contains("application/json"),
+           let env = try? JSONDecoder().decode(GappErrorEnvelope.self, from: data)
+        {
+            return GappRpcError(
+                code: GappErrorCode(rawValue: env.code ?? "UNKNOWN"),
+                message: env.message ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode),
+                httpStatus: response.statusCode,
+                details: env.details ?? [:]
+            )
+        }
+        let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return GappRpcError(
+            code: .unknown("UNKNOWN"),
+            message: text.isEmpty ? "HTTP \(response.statusCode)" : text,
+            httpStatus: response.statusCode
+        )
+    }
+}

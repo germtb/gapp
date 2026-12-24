@@ -902,4 +902,15 @@ assert.deepEqual(rustState, goState);
 			}
 		}
 	}
+
+	// 4. End-to-end Swift client parity against BOTH live Go & Rust servers (when swift is installed)
+	if _, err := exec.LookPath("swift"); err == nil {
+		for name, srvURL := range map[string]string{"go": goURL, "rust": rustURL} {
+			cmd := exec.Command("swift", "test", "--filter", "testLiveServerParity")
+			cmd.Env = append(os.Environ(), "GAPP_TEST_SERVER_URL="+srvURL)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("Swift GappClient parity against %s server failed: %v\n%s", name, err, out)
+			}
+		}
+	}
 }

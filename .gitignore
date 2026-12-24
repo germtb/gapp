@@ -7,6 +7,9 @@ build/
 *.tsbuildinfo
 rust/target/
 rust/Cargo.lock
+.build/
+.swiftpm/
+Package.resolved
 
 # Gapp dev artifacts
 .gapp/

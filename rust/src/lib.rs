@@ -26,11 +26,38 @@ pub use preload::{
 };
 pub use rpc::{CorsConfig, Dispatcher, Middleware, RawHandler, RpcContext};
 
-/// Builds a complete gapp Axum router with `/health`, `/assets/*` (immutable), `/rpc/*`, `/__preload`, `/`, and gzip compression.
-pub fn router(dispatcher: Arc<Dispatcher>, preload: Arc<PreloadEngine>, assets_dir: impl AsRef<Path>) -> Router {
+/// Returns just the `/rpc` and `/rpc/*` routes for incremental adoption inside an existing Axum router.
+pub fn rpc_routes(dispatcher: Arc<Dispatcher>) -> Router {
     let d_root = Arc::clone(&dispatcher);
     let d_slash = Arc::clone(&dispatcher);
     let d_sub = dispatcher;
+
+    Router::new()
+        .route(
+            "/rpc",
+            any(move |req: Request<Body>| {
+                let d = Arc::clone(&d_root);
+                async move { d.serve_http(req).await }
+            }),
+        )
+        .route(
+            "/rpc/",
+            any(move |req: Request<Body>| {
+                let d = Arc::clone(&d_slash);
+                async move { d.serve_http(req).await }
+            }),
+        )
+        .route(
+            "/rpc/{*method}",
+            any(move |req: Request<Body>| {
+                let d = Arc::clone(&d_sub);
+                async move { d.serve_http(req).await }
+            }),
+        )
+}
+
+/// Builds a complete gapp Axum router with `/health`, `/assets/*` (immutable), `/rpc/*`, `/__preload`, `/`, and gzip compression.
+pub fn router(dispatcher: Arc<Dispatcher>, preload: Arc<PreloadEngine>, assets_dir: impl AsRef<Path>) -> Router {
     let p_pre = Arc::clone(&preload);
     let p_html = preload;
     let serve_assets = ServeDir::new(assets_dir);
@@ -70,27 +97,7 @@ pub fn router(dispatcher: Arc<Dispatcher>, preload: Arc<PreloadEngine>, assets_d
                 }
             }),
         )
-        .route(
-            "/rpc",
-            any(move |req: Request<Body>| {
-                let d = Arc::clone(&d_root);
-                async move { d.serve_http(req).await }
-            }),
-        )
-        .route(
-            "/rpc/",
-            any(move |req: Request<Body>| {
-                let d = Arc::clone(&d_slash);
-                async move { d.serve_http(req).await }
-            }),
-        )
-        .route(
-            "/rpc/{*method}",
-            any(move |req: Request<Body>| {
-                let d = Arc::clone(&d_sub);
-                async move { d.serve_http(req).await }
-            }),
-        )
+        .merge(rpc_routes(dispatcher))
         .route(
             "/__preload",
             any(move |req: Request<Body>| {

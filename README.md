@@ -48,6 +48,7 @@ myapp/
 |---------|-------------|
 | `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, gzip, static assets, auth |
 | `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`) — wire-identical to Go |
+| `swift/` (`Gapp` SPM package) | Swift client (`iOS 16+` / `macOS 13+`, `URLSession` + `SwiftProtobuf`) |
 | `@gapp/client` | Client runtime — stores, RPC transport, router, binary preloading (zero runtime deps) |
 | `@gapp/react` | React bindings — `useStore`, `useCurrentRoute`, `useIsNavigating` |
 

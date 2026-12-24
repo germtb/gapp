@@ -18,6 +18,7 @@ func RunCodegen(args []string) error {
 	goOutFlag := fs.String("go-out", "server/generated", "Go output directory")
 	rustOutFlag := fs.String("rust-out", "server/src/generated", "Rust output directory")
 	tsOutFlag := fs.String("ts-out", "client/src/generated", "TypeScript output directory")
+	swiftOutFlag := fs.String("swift-out", "", "Optional Swift output directory (runs protoc-gen-swift + GappService.swift)")
 	routesDirFlag := fs.String("routes-dir", "client/src/routes", "Routes directory for preload config")
 	preloadOutFlag := fs.String("preload-out", "", "Preload config output path (auto-detected per backend)")
 	forceFlag := fs.Bool("force", false, "Force codegen even if proto hasn't changed")
@@ -60,6 +61,7 @@ func RunCodegen(args []string) error {
 		goOut := *goOutFlag
 		rustOut := *rustOutFlag
 		tsOut := *tsOutFlag
+		swiftOut := *swiftOutFlag
 
 		info, err := os.Stat(protoPath)
 		if err != nil {
@@ -83,6 +85,9 @@ func RunCodegen(args []string) error {
 		}
 
 		outputsExist := fileExists(filepath.Join(tsOut, "preload.ts"))
+		if swiftOut != "" && !fileExists(filepath.Join(swiftOut, "GappService.swift")) {
+			outputsExist = false
+		}
 		if backend == "rust" {
 			if !fileExists(filepath.Join(rustOut, "mod.rs")) || !fileExists(filepath.Join(rustOut, "service.rs")) {
 				outputsExist = false
@@ -214,6 +219,40 @@ func RunCodegen(args []string) error {
 			tsKeep["preload.ts"] = struct{}{}
 			_ = codegen.CleanStaleGenerated(tsOut, []string{".ts"}, tsKeep)
 			printOK("TypeScript codegen → " + tsOut)
+
+			// Step 3b: Optional Swift codegen via protoc-gen-swift + GappService.swift
+			if swiftOut != "" {
+				if err := os.MkdirAll(swiftOut, 0755); err != nil {
+					return err
+				}
+				swiftPlugin, err := exec.LookPath("protoc-gen-swift")
+				if err != nil {
+					printErr("Swift codegen", "protoc-gen-swift not found (install: brew install swift-protobuf)")
+					return fmt.Errorf("protoc-gen-swift not found: %w", err)
+				}
+				swiftResp, err := codegen.RunPlugin(req, swiftPlugin, "Visibility=Public")
+				if err != nil {
+					printErr("Swift codegen", err.Error())
+					return fmt.Errorf("Swift codegen failed: %w", err)
+				}
+				swiftWritten, err := codegen.WriteResponse(swiftResp, swiftOut)
+				if err != nil {
+					printErr("Swift codegen", err.Error())
+					return fmt.Errorf("writing Swift output: %w", err)
+				}
+				svcSwift := codegen.GenerateSwiftService(req, protoFiles)
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(swiftOut, "GappService.swift"), []byte(svcSwift)); err != nil {
+					printErr("Swift service codegen", err.Error())
+					return err
+				}
+				swiftKeep := make(map[string]struct{}, len(swiftWritten)+1)
+				for _, f := range swiftWritten {
+					swiftKeep[filepath.ToSlash(f)] = struct{}{}
+				}
+				swiftKeep["GappService.swift"] = struct{}{}
+				_ = codegen.CleanStaleGenerated(swiftOut, []string{".swift"}, swiftKeep)
+				printOK("Swift codegen → " + swiftOut)
+			}
 
 			if currentHash != "" {
 				_ = codegen.WriteHash(projectDir, currentHash)

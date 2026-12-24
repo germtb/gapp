@@ -70,6 +70,7 @@ Codegen Options:
   --go-out <dir>         Go output directory (default: server/generated)
   --rust-out <dir>       Rust output directory (default: server/src/generated)
   --ts-out <dir>         TypeScript output directory (default: client/src/generated)
+  --swift-out <dir>      Optional Swift output directory (iOS/macOS client)
   --routes-dir <dir>     Routes directory (default: client/src/routes)
   --preload-out <path>   Preload config output (auto-detected per backend)
   --preload-only         Only regenerate preload routes config

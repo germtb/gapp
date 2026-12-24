@@ -180,4 +180,19 @@ message GetUserResponse { string name = 1; }
 			t.Errorf("preload.ts missing %q:\n%s", want, ts)
 		}
 	}
+
+	swift := GenerateSwiftService(req, files)
+	for _, want := range []string{
+		"public struct ItemServiceClient: Sendable",
+		"public func getItems(",
+		"_ request: Demo_GetItemsRequest = .init(),",
+		") async throws -> Demo_GetItemsResponse {",
+		`try await client.call("GetItems", request: request, options: options)`,
+		"public struct UserServiceClient: Sendable",
+		"public func getUser(",
+	} {
+		if !strings.Contains(swift, want) {
+			t.Errorf("GappService.swift missing %q:\n%s", want, swift)
+		}
+	}
 }
