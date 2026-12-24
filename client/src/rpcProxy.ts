@@ -1,4 +1,5 @@
 import type { StoreRegistry } from "./registry";
+import { withTransportSignal } from "./rpcTransport";
 
 export type RpcProxyOptions = {
   registry: StoreRegistry;
@@ -15,17 +16,13 @@ export type RpcProxyOptions = {
 /** @internal Symbol used by Router to invoke proxied RPCs with AbortSignal & stale suppression. */
 export const GAPP_CALL_INTERNAL = Symbol.for("gapp.callInternal");
 
+/** @internal Symbol exposing the StoreRegistry attached to a proxied RPC client. */
+export const GAPP_REGISTRY = Symbol.for("gapp.registry");
+
 type InternalCallOptions = {
   signal?: AbortSignal;
   suppressStale?: boolean;
 };
-
-function isAbortError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err.name === "AbortError" || err.name === "TimeoutError")
-  );
-}
 
 // Wraps an RPC client so every unary call auto-dispatches send and ok/err results to stores.
 export function createRpcProxy<T extends object>(
@@ -36,7 +33,7 @@ export function createRpcProxy<T extends object>(
   const detectedService =
     options.service ??
     (typeof (client as { service?: unknown }).service === "string"
-      ? ((client as { service: string }).service)
+      ? (client as { service: string }).service
       : undefined);
 
   const wrapped = new Map<string, Function>();
@@ -68,15 +65,11 @@ export function createRpcProxy<T extends object>(
     });
 
     try {
-      // Forward AbortSignal if the underlying rpc transport accepts it
-      const rpcField = (target as { rpc?: { request?: Function } }).rpc;
-      let response: unknown;
-      if (callOpts?.signal && rpcField && typeof rpcField.request === "function") {
-        // Wrap target temporarily? Safer: call original and race/check signal, plus pass signal if arity accepts
-        response = await original.call(target, request, callOpts.signal);
-      } else {
-        response = await original.call(target, request);
-      }
+      const response = await (callOpts?.signal
+        ? withTransportSignal(callOpts.signal, () =>
+            original.call(target, request),
+          )
+        : original.call(target, request));
 
       if (callOpts?.signal?.aborted) {
         return response;
@@ -94,7 +87,8 @@ export function createRpcProxy<T extends object>(
       });
       return response;
     } catch (rawError) {
-      if (callOpts?.signal?.aborted || isAbortError(rawError)) {
+      // Only suppress errors from intentional caller cancellation — NEVER suppress TimeoutError!
+      if (callOpts?.signal?.aborted) {
         throw rawError;
       }
       const error =
@@ -115,13 +109,26 @@ export function createRpcProxy<T extends object>(
 
   return new Proxy(client, {
     get(target, prop, receiver) {
+      if (prop === GAPP_REGISTRY) {
+        return registry;
+      }
       if (prop === GAPP_CALL_INTERNAL) {
-        return (method: string, request: unknown, callOpts?: InternalCallOptions) => {
+        return (
+          method: string,
+          request: unknown,
+          callOpts?: InternalCallOptions,
+        ) => {
           const original = target[method as keyof T];
           if (typeof original !== "function") {
             return Promise.reject(new Error(`Unknown RPC method: ${method}`));
           }
-          return invoke(target, method, original as Function, request, callOpts);
+          return invoke(
+            target,
+            method,
+            original as Function,
+            request,
+            callOpts,
+          );
         };
       }
 

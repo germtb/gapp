@@ -424,6 +424,224 @@ test("createRpcProxy latestOnly suppresses stale out-of-order responses from ove
   assert.equal(store.getState().query, "fresh-second");
 });
 
+test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query update, wire AbortSignal + TimeoutError to store, initial history key", async () => {
+  // #1: Direct open without hydration vs hydrated
+  {
+    const fetched = [];
+    const registry = new StoreRegistry();
+    const rpc = createRpcProxy(
+      {
+        service: "cards.Decks",
+        async GetDeck(req) {
+          fetched.push(req.id);
+          return { id: req.id };
+        },
+      },
+      { registry },
+    );
+
+    const editRoute = {
+      path: "/decks/:id",
+      factory: () => ({
+        rpcs: [{ method: "cards.Decks/GetDeck", params: { id: ":id" } }],
+      }),
+    };
+
+    // Mock starting directly at /decks/123 (no hydration!)
+    let curPath = "/decks/123";
+    let curSearch = "";
+    let curState = null;
+    const win = {
+      getPathname: () => curPath,
+      getSearch: () => curSearch,
+      getState: () => curState,
+      navigate: (to, _replace, st) => {
+        const [p, s] = to.split("?");
+        curPath = p;
+        curSearch = s ? "?" + s : "";
+        curState = st;
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const router = new Router([editRoute], { windowAPI: win, rpc });
+    // Updating unrelated query param must fetch the unhydrated GetDeck(123)
+    await router.updateSearchParams({ school: "clockwork" });
+    assert.deepEqual(fetched, ["123"]);
+    // Subsequent unrelated query update skips already-loaded GetDeck(123)
+    await router.updateSearchParams({ school: "voltaic" });
+    assert.deepEqual(fetched, ["123"]);
+    router.cleanup();
+
+    // Now test hydrated case: loadInitial() + query update make 0 duplicate RPC calls
+    const fetched2 = [];
+    const reg2 = new StoreRegistry();
+    const rpc2 = createRpcProxy(
+      {
+        service: "cards.Decks",
+        async GetDeck(req) {
+          fetched2.push(req.id);
+          return { id: req.id };
+        },
+      },
+      { registry: reg2 },
+    );
+    reg2.hydrate([{ method: "cards.Decks/GetDeck", request: { id: "123" }, response: { id: "123" } }]);
+    const router2 = new Router([editRoute], { windowAPI: win, rpc: rpc2 });
+    await router2.loadInitial();
+    await router2.updateSearchParams({ rarity: "rare" });
+    assert.deepEqual(fetched2, []);
+    router2.cleanup();
+  }
+
+  // #2: waitForRpcs: false + query-only update while GetDeck is still in-flight -> survives & delivers result to store
+  {
+    let resolveDeck;
+    const registry = new StoreRegistry();
+    class DeckStore extends Store {
+      reduceSendRpc(state, ev) {
+        return ev.method === "GetDeck" ? { ...state, loading: true } : state;
+      }
+      reduceRpc(state, ev) {
+        if (ev.method === "GetDeck" && ev.result.ok) {
+          return { loading: false, deck: ev.result.value };
+        }
+        return state;
+      }
+    }
+    const store = registry.register(new DeckStore({ loading: false, deck: null }));
+    const rpc = createRpcProxy(
+      {
+        service: "cards.Decks",
+        GetDeck(req) {
+          return new Promise((r) => {
+            resolveDeck = () => r(`deck-${req.id}`);
+          });
+        },
+      },
+      { registry },
+    );
+    const router = new Router(
+      [
+        { path: "/", factory: () => ({ name: "home" }) },
+        {
+          path: "/decks/:id",
+          factory: () => ({
+            name: "edit",
+            rpcs: [{ method: "cards.Decks/GetDeck", params: { id: ":id" } }],
+          }),
+        },
+      ],
+      { rpc, waitForRpcs: false },
+    );
+
+    await router.navigate("/decks/77");
+    assert.equal(store.getState().loading, true);
+
+    // Filter changes BEFORE GetDeck finishes
+    await router.updateSearchParams({ school: "clockwork" });
+    assert.equal(store.getState().loading, true);
+
+    // Original in-flight GetDeck finishes and MUST reach the store
+    resolveDeck();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(store.getState(), { loading: false, deck: "deck-77" });
+    router.cleanup();
+  }
+
+  // #3: Wire AbortSignal propagation through unmodified ts-proto client + TimeoutError dispatched to store
+  {
+    const capturedSignals = [];
+    const transport = createRpcTransport({
+      url: "/rpc",
+      timeoutMs: 0,
+      fetch: (_url, init) => {
+        capturedSignals.push(init.signal);
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      },
+    });
+
+    // Exact ts-proto ClientImpl shape: 1-arg method calling this.rpc.request(service, method, data)
+    class FakeTsProtoClient {
+      constructor(rpc) {
+        this.rpc = rpc;
+        this.service = "cards.League";
+      }
+      GetActive(_req) {
+        return this.rpc.request(this.service, "GetActive", new Uint8Array());
+      }
+    }
+
+    const registry = new StoreRegistry();
+    const leagueRpc = createRpcProxy(new FakeTsProtoClient(transport), { registry });
+    const router = new Router(
+      [
+        { path: "/", factory: () => ({ name: "home" }) },
+        { path: "/league", factory: () => ({ name: "league", rpcs: [{ method: "cards.League/GetActive" }] }) },
+        { path: "/other", factory: () => ({ name: "other" }) },
+      ],
+      { rpc: { "cards.League": leagueRpc } },
+    );
+
+    const nav1 = router.navigate("/league");
+    assert.equal(capturedSignals.length, 1);
+    assert.equal(capturedSignals[0].aborted, false);
+
+    // Navigate away -> underlying fetch AbortSignal MUST be aborted on the wire!
+    await router.navigate("/other");
+    await nav1;
+    assert.equal(capturedSignals[0].aborted, true);
+    router.cleanup();
+
+    // TimeoutError MUST dispatch { ok: false, error } to store so loading state clears
+    const timeoutReg = new StoreRegistry();
+    class TimeoutStore extends Store {
+      reduceSendRpc(state) {
+        return { loading: true, error: null };
+      }
+      reduceRpc(_state, ev) {
+        return { loading: false, error: ev.result.ok ? null : ev.result.error.name };
+      }
+    }
+    const tStore = timeoutReg.register(new TimeoutStore({ loading: false, error: null }));
+    const tTransport = createRpcTransport({
+      url: "/rpc",
+      timeoutMs: 25,
+      fetch: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal.reason));
+        }),
+    });
+    const tRpc = createRpcProxy(new FakeTsProtoClient(tTransport), { registry: timeoutReg });
+    await assert.rejects(() => tRpc.GetActive({}));
+    assert.equal(tStore.getState().loading, false);
+    assert.equal(tStore.getState().error, "TimeoutError");
+  }
+
+  // #4: Initial history entry persists its key so navigate away + Back restores identical key
+  {
+    const router = new Router([
+      { path: "/", factory: () => ({ name: "home" }) },
+      { path: "/about", factory: () => ({ name: "about" }) },
+    ]);
+    const initialKey = router.location().key;
+    await router.navigate("/about");
+    assert.notEqual(router.location().key, initialKey);
+    router.back();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(router.location().pathname, "/");
+    assert.equal(router.location().key, initialKey);
+    router.cleanup();
+  }
+});
+
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([

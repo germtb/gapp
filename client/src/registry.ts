@@ -22,9 +22,20 @@ function splitQualifiedMethod(raw: string): {
   return { method: raw, fullMethod: raw };
 }
 
+function stableHydratedKey(method: string, request: unknown): string {
+  if (!request || typeof request !== "object") return method;
+  const rec = request as Record<string, unknown>;
+  const keys = Object.keys(rec)
+    .filter((k) => rec[k] !== undefined && rec[k] !== "" && rec[k] !== 0 && rec[k] !== false)
+    .sort();
+  if (keys.length === 0) return method;
+  return `${method}?${keys.map((k) => `${k}=${String(rec[k])}`).join("&")}`;
+}
+
 export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   private stores = new Set<RegisteredStore>();
   private hydratedMethods = new Set<string>();
+  private hydratedKeys = new Set<string>();
 
   register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
@@ -53,6 +64,8 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
       const { service, method, fullMethod } = splitQualifiedMethod(event.method);
       this.hydratedMethods.add(fullMethod);
       this.hydratedMethods.add(method);
+      this.hydratedKeys.add(stableHydratedKey(fullMethod, event.request));
+      this.hydratedKeys.add(stableHydratedKey(method, event.request));
       return {
         service,
         method,
@@ -66,11 +79,15 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     }
   }
 
-  wasHydrated(method: string): boolean {
-    return this.hydratedMethods.has(method);
+  wasHydrated(method: string, request?: unknown): boolean {
+    if (request === undefined) {
+      return this.hydratedMethods.has(method);
+    }
+    return this.hydratedKeys.has(stableHydratedKey(method, request));
   }
 
   clearHydrated(): void {
     this.hydratedMethods.clear();
+    this.hydratedKeys.clear();
   }
 }

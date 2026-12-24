@@ -1,6 +1,7 @@
 import { createCallbackSet } from "./callbackSet";
 import type { RpcDeclaration } from "./preload";
-import { GAPP_CALL_INTERNAL } from "./rpcProxy";
+import type { StoreRegistry } from "./registry";
+import { GAPP_CALL_INTERNAL, GAPP_REGISTRY } from "./rpcProxy";
 
 type ExtractSegmentParams<S extends string> = S extends `:${infer Param}?`
   ? { [k in Param]?: string }
@@ -78,6 +79,8 @@ export type RouterOptions = {
   windowAPI?: WindowAPI;
   /** Single RPC client or map of `{ [serviceName]: client }` for multi-service apps. */
   rpc?: object | Record<string, object>;
+  /** Optional StoreRegistry for hydration deduplication (auto-detected from proxied `rpc` clients if omitted). */
+  registry?: StoreRegistry;
   /** Keep the previous route rendered until the next route's RPCs settle (default: true when rpc is provided). */
   waitForRpcs?: boolean;
   onRpcError?: (error: Error, decl: RpcDeclaration) => void;
@@ -322,13 +325,28 @@ function isWindowAPI(opt: RouterOptions | WindowAPI): opt is WindowAPI {
   return typeof (opt as WindowAPI).getPathname === "function";
 }
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof Error && err.name === "AbortError";
+function detectRegistry(rpc?: Record<string, any>): StoreRegistry | undefined {
+  if (!rpc) return undefined;
+  const direct = (rpc as Record<PropertyKey, any>)[GAPP_REGISTRY];
+  if (direct) return direct as StoreRegistry;
+  for (const val of Object.values(rpc)) {
+    if (val && typeof val === "object") {
+      const reg = (val as Record<PropertyKey, any>)[GAPP_REGISTRY];
+      if (reg) return reg as StoreRegistry;
+    }
+  }
+  return undefined;
 }
+
+type InFlightRpc = {
+  abort: AbortController;
+  promise: Promise<unknown>;
+};
 
 export class Router<Metadata> {
   private windowAPI: WindowAPI;
   private rpc?: Record<string, any>;
+  private registry?: StoreRegistry;
   private waitForRpcs: boolean;
   private onRpcError?: (error: Error, decl: RpcDeclaration) => void;
   private compiled: CompiledRoute<Metadata>[];
@@ -339,10 +357,10 @@ export class Router<Metadata> {
   private currentLocation: LocationSnapshot;
   private currentSnapshot: Metadata | null;
   private activeRoutePattern: string | null;
-  private activeRpcKeys: Set<string>;
+  private completedRpcKeys = new Set<string>();
+  private inFlightRpcs = new Map<string, InFlightRpc>();
   private pending = false;
   private navSeq = 0;
-  private activeAbort: AbortController | null = null;
 
   constructor(
     routes: Route<any, Metadata>[],
@@ -358,6 +376,7 @@ export class Router<Metadata> {
     } else {
       this.windowAPI = options?.windowAPI ?? defaultWindowAPI();
       this.rpc = options?.rpc as Record<string, any> | undefined;
+      this.registry = options?.registry ?? detectRegistry(this.rpc);
       this.waitForRpcs = options?.waitForRpcs ?? Boolean(this.rpc);
       this.onRpcError = options?.onRpcError;
     }
@@ -369,18 +388,16 @@ export class Router<Metadata> {
 
     const { pathname, search, hash } = this.readWindowParts();
     this.currentUrl = pathname + search + hash;
-    const { key, state } = unwrapState(
-      this.windowAPI.getState?.(),
-      nextHistoryKey(),
-    );
+    const rawState = this.windowAPI.getState?.();
+    const { key, state } = unwrapState(rawState, nextHistoryKey());
+    if (!isWrappedState(rawState)) {
+      // Persist initial history entry identity so Back restores the exact same key
+      this.windowAPI.navigate(this.currentUrl, true, wrapState(key, state));
+    }
+
     const initial = this.matchFull(this.currentUrl);
     this.currentSnapshot = initial.metadata;
     this.activeRoutePattern = initial.pattern;
-    this.activeRpcKeys = this.computeRpcKeySet(
-      initial.metadata,
-      initial.params,
-      initial.searchParams,
-    );
     this.currentLocation = {
       pathname,
       search,
@@ -396,8 +413,10 @@ export class Router<Metadata> {
 
   cleanup(): void {
     this.navSeq++;
-    this.activeAbort?.abort();
-    this.activeAbort = null;
+    for (const entry of this.inFlightRpcs.values()) {
+      entry.abort.abort();
+    }
+    this.inFlightRpcs.clear();
     this.pending = false;
     this.windowAPI.removeEventListener("popstate", this.onPopstate);
     this.subscribers.clear();
@@ -451,12 +470,10 @@ export class Router<Metadata> {
     forceRevalidate: boolean,
   ): Promise<void> {
     const seq = ++this.navSeq;
-    this.activeAbort?.abort();
-    const abort = new AbortController();
-    this.activeAbort = abort;
 
     const targetParts = splitUrl(to);
-    const targetUrl = targetParts.pathname + targetParts.search + targetParts.hash;
+    const targetUrl =
+      targetParts.pathname + targetParts.search + targetParts.hash;
     const match = this.matchFull(targetUrl);
 
     const sameRoute =
@@ -470,13 +487,29 @@ export class Router<Metadata> {
       match.searchParams,
     );
 
+    // Abort ONLY obsolete in-flight RPCs — unchanged in-flight dependencies survive query-only updates!
+    for (const [key, entry] of Array.from(this.inFlightRpcs.entries())) {
+      if (forceRevalidate || !sameRoute || !nextKeys.has(key)) {
+        entry.abort.abort();
+        this.inFlightRpcs.delete(key);
+      }
+    }
+
+    if (!sameRoute || forceRevalidate) {
+      this.completedRpcKeys.clear();
+    } else {
+      for (const k of Array.from(this.completedRpcKeys)) {
+        if (!nextKeys.has(k)) this.completedRpcKeys.delete(k);
+      }
+    }
+
     const promises = match.metadata
       ? this.startRouteRpcs(
           match.metadata,
           match.params,
           match.searchParams,
-          sameRoute ? this.activeRpcKeys : null,
-          abort.signal,
+          sameRoute,
+          forceRevalidate,
         )
       : [];
 
@@ -491,7 +524,6 @@ export class Router<Metadata> {
       this.currentUrl = parts.pathname + parts.search + parts.hash;
       this.currentSnapshot = match.metadata;
       this.activeRoutePattern = match.pattern;
-      this.activeRpcKeys = nextKeys;
       this.currentLocation = {
         pathname: parts.pathname,
         search: parts.search,
@@ -527,12 +559,14 @@ export class Router<Metadata> {
     if (slash !== -1) {
       const svc = fullMethod.slice(0, slash);
       const short = fullMethod.slice(slash + 1);
-      // Multi-service map: { "cards.League": leagueClient, ... }
       const svcClient = this.rpc[svc];
-      if (svcClient && typeof svcClient === "object" && typeof svcClient[short] === "function") {
+      if (
+        svcClient &&
+        typeof svcClient === "object" &&
+        typeof svcClient[short] === "function"
+      ) {
         return { target: svcClient, methodName: short };
       }
-      // Single client fallback
       if (typeof this.rpc[short] === "function") {
         return { target: this.rpc, methodName: short };
       }
@@ -541,23 +575,36 @@ export class Router<Metadata> {
     if (typeof this.rpc[fullMethod] === "function") {
       return { target: this.rpc, methodName: fullMethod };
     }
-    // Search multi-service map for unique method match
     let found: { target: Record<string, any>; methodName: string } | null = null;
     for (const val of Object.values(this.rpc)) {
-      if (val && typeof val === "object" && typeof val[fullMethod] === "function") {
-        if (found) return null; // ambiguous across services
+      if (
+        val &&
+        typeof val === "object" &&
+        typeof val[fullMethod] === "function"
+      ) {
+        if (found) return null;
         found = { target: val, methodName: fullMethod };
       }
     }
     return found;
   }
 
+  private isDependencySatisfied(
+    decl: RpcDeclaration,
+    req: Record<string, string>,
+    key: string,
+  ): boolean {
+    if (this.completedRpcKeys.has(key)) return true;
+    if (this.registry?.wasHydrated(decl.method, req)) return true;
+    return false;
+  }
+
   private startRouteRpcs(
     metadata: Metadata,
     routeParams: Record<string, string | undefined>,
     searchParams: URLSearchParams,
-    skipKeys: Set<string> | null,
-    signal: AbortSignal,
+    sameRoute: boolean,
+    forceRevalidate: boolean,
   ): Promise<unknown>[] {
     if (!this.rpc || !metadata || typeof metadata !== "object") return [];
     const rpcs = (metadata as { rpcs?: RpcDeclaration[] }).rpcs;
@@ -570,26 +617,54 @@ export class Router<Metadata> {
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
       if (req === null) continue;
       const key = stableRpcKey(decl.method, req);
-      if (skipKeys && skipKeys.has(key)) continue;
 
+      if (sameRoute && !forceRevalidate) {
+        // Reuse surviving in-flight request for unchanged dependency!
+        const existing = this.inFlightRpcs.get(key);
+        if (existing) {
+          promises.push(existing.promise);
+          continue;
+        }
+        if (this.isDependencySatisfied(decl, req, key)) {
+          continue;
+        }
+      }
+
+      const abort = new AbortController();
       const internalCall = (resolved.target as Record<PropertyKey, any>)[
         GAPP_CALL_INTERNAL
       ];
-      const p =
+      const rawPromise =
         typeof internalCall === "function"
-          ? internalCall(resolved.methodName, req, { signal, suppressStale: true })
+          ? internalCall(resolved.methodName, req, {
+              signal: abort.signal,
+              suppressStale: true,
+            })
           : Promise.resolve(resolved.target[resolved.methodName](req));
 
-      promises.push(
-        Promise.resolve(p).catch((err) => {
-          if (!signal.aborted && !isAbortError(err)) {
+      const tracked = Promise.resolve(rawPromise)
+        .then((val) => {
+          if (!abort.signal.aborted) {
+            this.completedRpcKeys.add(key);
+          }
+          return val;
+        })
+        .catch((err) => {
+          if (!abort.signal.aborted) {
             this.onRpcError?.(
               err instanceof Error ? err : new Error(String(err)),
               decl,
             );
           }
-        }),
-      );
+        })
+        .finally(() => {
+          if (this.inFlightRpcs.get(key)?.abort === abort) {
+            this.inFlightRpcs.delete(key);
+          }
+        });
+
+      this.inFlightRpcs.set(key, { abort, promise: tracked });
+      promises.push(tracked);
     }
     return promises;
   }
@@ -761,6 +836,19 @@ export class Router<Metadata> {
     this.windowAPI.go?.(delta);
   }
 
+  /** Loads any initial route RPCs that were not already hydrated from server preload. */
+  loadInitial(): Promise<void> {
+    const loc = this.location();
+    return this.transitionTo(
+      this.currentUrl,
+      false,
+      false,
+      loc.state,
+      loc.key,
+      false,
+    );
+  }
+
   /** Forces re-execution of all RPCs declared on the current route. */
   revalidate(): Promise<void> {
     const loc = this.location();
@@ -777,12 +865,13 @@ export class Router<Metadata> {
   /** Clears cached RPC dependency keys so the next navigation re-fetches matching RPCs. */
   invalidate(method?: string): void {
     if (!method) {
-      this.activeRpcKeys.clear();
+      this.completedRpcKeys.clear();
+      this.registry?.clearHydrated();
       return;
     }
-    for (const k of Array.from(this.activeRpcKeys)) {
+    for (const k of Array.from(this.completedRpcKeys)) {
       if (k === method || k.startsWith(method + "?")) {
-        this.activeRpcKeys.delete(k);
+        this.completedRpcKeys.delete(k);
       }
     }
   }
