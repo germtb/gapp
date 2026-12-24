@@ -26,10 +26,24 @@ function stableHydratedKey(method: string, request: unknown): string {
   if (!request || typeof request !== "object") return method;
   const rec = request as Record<string, unknown>;
   const keys = Object.keys(rec)
-    .filter((k) => rec[k] !== undefined && rec[k] !== "" && rec[k] !== 0 && rec[k] !== false)
+    .filter(
+      (k) =>
+        rec[k] !== undefined &&
+        rec[k] !== "" &&
+        rec[k] !== 0 &&
+        rec[k] !== false,
+    )
     .sort();
   if (keys.length === 0) return method;
   return `${method}?${keys.map((k) => `${k}=${String(rec[k])}`).join("&")}`;
+}
+
+function matchesMethodName(keyOrMethod: string, target: string): boolean {
+  const base = keyOrMethod.split("?")[0]!;
+  if (base === target) return true;
+  const targetShort = target.includes("/") ? target.slice(target.lastIndexOf("/") + 1) : target;
+  const baseShort = base.includes("/") ? base.slice(base.lastIndexOf("/") + 1) : base;
+  return base === targetShort || (!target.includes("/") && baseShort === target);
 }
 
 export class StoreRegistry<RpcEvent = any, RpcReq = any> {
@@ -86,8 +100,32 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     return this.hydratedKeys.has(stableHydratedKey(method, request));
   }
 
-  clearHydrated(): void {
-    this.hydratedMethods.clear();
-    this.hydratedKeys.clear();
+  /** One-shot hydration check: consumes eligibility so Back navigation fetches fresh data instead of serving stale store state. */
+  consumeHydrated(method: string, request?: unknown): boolean {
+    if (!this.wasHydrated(method, request)) {
+      return false;
+    }
+    if (request !== undefined) {
+      const { method: short, fullMethod } = splitQualifiedMethod(method);
+      this.hydratedKeys.delete(stableHydratedKey(fullMethod, request));
+      this.hydratedKeys.delete(stableHydratedKey(short, request));
+    } else {
+      this.clearHydrated(method);
+    }
+    return true;
+  }
+
+  clearHydrated(method?: string): void {
+    if (!method) {
+      this.hydratedMethods.clear();
+      this.hydratedKeys.clear();
+      return;
+    }
+    for (const m of Array.from(this.hydratedMethods)) {
+      if (matchesMethodName(m, method)) this.hydratedMethods.delete(m);
+    }
+    for (const k of Array.from(this.hydratedKeys)) {
+      if (matchesMethodName(k, method)) this.hydratedKeys.delete(k);
+    }
   }
 }

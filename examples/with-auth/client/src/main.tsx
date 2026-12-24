@@ -24,6 +24,7 @@ function App() {
 
 async function main() {
   registry.hydrate(await decodePreloaded());
+  await router.loadInitial();
   authRpc.Status({});
 
   const root = document.getElementById("root");

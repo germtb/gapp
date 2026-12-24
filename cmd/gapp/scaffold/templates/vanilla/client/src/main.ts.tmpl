@@ -8,6 +8,7 @@ const router = new Router([homeRoute], { rpc });
 
 async function main() {
   registry.hydrate(await decodePreloaded());
+  await router.loadInitial();
 
   const root = document.getElementById("root");
   if (!root) return;

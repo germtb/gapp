@@ -341,7 +341,20 @@ function detectRegistry(rpc?: Record<string, any>): StoreRegistry | undefined {
 type InFlightRpc = {
   abort: AbortController;
   promise: Promise<unknown>;
+  invalidated: boolean;
 };
+
+function matchesRpcKey(key: string, method: string): boolean {
+  const base = key.split("?")[0]!;
+  if (base === method) return true;
+  const targetShort = method.includes("/")
+    ? method.slice(method.lastIndexOf("/") + 1)
+    : method;
+  const baseShort = base.includes("/")
+    ? base.slice(base.lastIndexOf("/") + 1)
+    : base;
+  return base === targetShort || (!method.includes("/") && baseShort === method);
+}
 
 export class Router<Metadata> {
   private windowAPI: WindowAPI;
@@ -490,6 +503,7 @@ export class Router<Metadata> {
     // Abort ONLY obsolete in-flight RPCs — unchanged in-flight dependencies survive query-only updates!
     for (const [key, entry] of Array.from(this.inFlightRpcs.entries())) {
       if (forceRevalidate || !sameRoute || !nextKeys.has(key)) {
+        entry.invalidated = true;
         entry.abort.abort();
         this.inFlightRpcs.delete(key);
       }
@@ -497,6 +511,7 @@ export class Router<Metadata> {
 
     if (!sameRoute || forceRevalidate) {
       this.completedRpcKeys.clear();
+      this.registry?.clearHydrated();
     } else {
       for (const k of Array.from(this.completedRpcKeys)) {
         if (!nextKeys.has(k)) this.completedRpcKeys.delete(k);
@@ -519,6 +534,9 @@ export class Router<Metadata> {
     const commit = () => {
       if (pushHistory) {
         this.windowAPI.navigate(to, replace, wrapState(entryKey, nextState));
+        // Initial server-preload hydration phase ends once any navigation commits;
+        // surviving dependencies were already promoted into completedRpcKeys.
+        this.registry?.clearHydrated();
       }
       const parts = pushHistory ? this.readWindowParts() : targetParts;
       this.currentUrl = parts.pathname + parts.search + parts.hash;
@@ -595,7 +613,11 @@ export class Router<Metadata> {
     key: string,
   ): boolean {
     if (this.completedRpcKeys.has(key)) return true;
-    if (this.registry?.wasHydrated(decl.method, req)) return true;
+    // Consume one-shot hydration and promote into completedRpcKeys for THIS visit only
+    if (this.registry?.consumeHydrated(decl.method, req)) {
+      this.completedRpcKeys.add(key);
+      return true;
+    }
     return false;
   }
 
@@ -621,7 +643,7 @@ export class Router<Metadata> {
       if (sameRoute && !forceRevalidate) {
         // Reuse surviving in-flight request for unchanged dependency!
         const existing = this.inFlightRpcs.get(key);
-        if (existing) {
+        if (existing && !existing.invalidated) {
           promises.push(existing.promise);
           continue;
         }
@@ -631,6 +653,11 @@ export class Router<Metadata> {
       }
 
       const abort = new AbortController();
+      const entry: InFlightRpc = {
+        abort,
+        promise: Promise.resolve(),
+        invalidated: false,
+      };
       const internalCall = (resolved.target as Record<PropertyKey, any>)[
         GAPP_CALL_INTERNAL
       ];
@@ -639,18 +666,19 @@ export class Router<Metadata> {
           ? internalCall(resolved.methodName, req, {
               signal: abort.signal,
               suppressStale: true,
+              staleKey: key,
             })
           : Promise.resolve(resolved.target[resolved.methodName](req));
 
       const tracked = Promise.resolve(rawPromise)
         .then((val) => {
-          if (!abort.signal.aborted) {
+          if (!entry.invalidated && !abort.signal.aborted) {
             this.completedRpcKeys.add(key);
           }
           return val;
         })
         .catch((err) => {
-          if (!abort.signal.aborted) {
+          if (!entry.invalidated && !abort.signal.aborted) {
             this.onRpcError?.(
               err instanceof Error ? err : new Error(String(err)),
               decl,
@@ -658,12 +686,13 @@ export class Router<Metadata> {
           }
         })
         .finally(() => {
-          if (this.inFlightRpcs.get(key)?.abort === abort) {
+          if (this.inFlightRpcs.get(key) === entry) {
             this.inFlightRpcs.delete(key);
           }
         });
 
-      this.inFlightRpcs.set(key, { abort, promise: tracked });
+      entry.promise = tracked;
+      this.inFlightRpcs.set(key, entry);
       promises.push(tracked);
     }
     return promises;
@@ -862,16 +891,30 @@ export class Router<Metadata> {
     );
   }
 
-  /** Clears cached RPC dependency keys so the next navigation re-fetches matching RPCs. */
+  /** Invalidates completed, hydrated, AND in-flight dependencies (all or matching `method`). */
   invalidate(method?: string): void {
     if (!method) {
       this.completedRpcKeys.clear();
       this.registry?.clearHydrated();
+      for (const entry of this.inFlightRpcs.values()) {
+        entry.invalidated = true;
+        entry.abort.abort();
+      }
+      this.inFlightRpcs.clear();
       return;
     }
+
+    this.registry?.clearHydrated(method);
     for (const k of Array.from(this.completedRpcKeys)) {
-      if (k === method || k.startsWith(method + "?")) {
+      if (matchesRpcKey(k, method)) {
         this.completedRpcKeys.delete(k);
+      }
+    }
+    for (const [k, entry] of Array.from(this.inFlightRpcs.entries())) {
+      if (matchesRpcKey(k, method)) {
+        entry.invalidated = true;
+        entry.abort.abort();
+        this.inFlightRpcs.delete(k);
       }
     }
   }

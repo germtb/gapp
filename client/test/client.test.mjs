@@ -647,6 +647,195 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
   }
 });
 
+test("Regression P0/P1: hydrated Back re-fetches, targeted invalidate clears hydrated & in-flight, concurrent same-method params both deliver", async () => {
+  // P0: Load /decks/A hydrated -> navigate /decks/B -> Back to /decks/A -> MUST re-fetch A and restore store to A!
+  {
+    const rpcCalls = [];
+    const registry = new StoreRegistry();
+    class DeckStore extends Store {
+      reduceRpc(state, ev) {
+        if (ev.method === "GetDeck" && ev.result.ok) {
+          return { currentDeck: ev.result.value };
+        }
+        return state;
+      }
+    }
+    const store = registry.register(new DeckStore({ currentDeck: null }));
+    const rpc = createRpcProxy(
+      {
+        service: "cards.Decks",
+        async GetDeck(req) {
+          rpcCalls.push(req.id);
+          return `deck-${req.id}`;
+        },
+      },
+      { registry },
+    );
+
+    const entries = [{ pathname: "/decks/A", search: "", hash: "", state: null }];
+    let idx = 0;
+    const listeners = new Set();
+    const win = {
+      getPathname: () => entries[idx].pathname,
+      getSearch: () => entries[idx].search,
+      getHash: () => entries[idx].hash,
+      getState: () => entries[idx].state,
+      navigate: (to, replace, st) => {
+        const [p, s] = to.split("?");
+        const e = { pathname: p, search: s ? "?" + s : "", hash: "", state: st };
+        if (replace) entries[idx] = e;
+        else { entries.splice(idx + 1); entries.push(e); idx = entries.length - 1; }
+      },
+      go: (delta) => {
+        idx += delta;
+        for (const fn of listeners) fn();
+      },
+      addEventListener: (_t, fn) => listeners.add(fn),
+      removeEventListener: (_t, fn) => listeners.delete(fn),
+    };
+
+    const deckRoute = {
+      path: "/decks/:id",
+      factory: () => ({
+        rpcs: [{ method: "cards.Decks/GetDeck", params: { id: ":id" } }],
+      }),
+    };
+
+    registry.hydrate([{ method: "cards.Decks/GetDeck", request: { id: "A" }, response: "deck-A" }]);
+    const router = new Router([deckRoute], { windowAPI: win, rpc });
+    await router.loadInitial();
+    assert.equal(store.getState().currentDeck, "deck-A");
+    assert.deepEqual(rpcCalls, []);
+
+    await router.navigate("/decks/B");
+    assert.equal(store.getState().currentDeck, "deck-B");
+    assert.deepEqual(rpcCalls, ["B"]);
+
+    // Browser Back to /decks/A -> MUST re-fetch A so store restores deck-A (not stale deck-B!)
+    router.back();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(router.location().pathname, "/decks/A");
+    assert.equal(store.getState().currentDeck, "deck-A");
+    assert.deepEqual(rpcCalls, ["B", "A"]);
+    router.cleanup();
+  }
+
+  // P1a: Targeted invalidation clears previously hydrated AND in-flight entries
+  {
+    let count = 0;
+    let resolveSlow;
+    const registry = new StoreRegistry();
+    class StatsStore extends Store {
+      reduceRpc(state, ev) {
+        if (ev.method === "GetDeckStats" && ev.result.ok) {
+          return { version: ev.result.value };
+        }
+        return state;
+      }
+    }
+    const store = registry.register(new StatsStore({ version: 0 }));
+    const rpc = createRpcProxy(
+      {
+        service: "cards.Decks",
+        GetDeckStats() {
+          count++;
+          if (count === 2) {
+            return new Promise((r) => {
+              resolveSlow = () => r(2);
+            });
+          }
+          return Promise.resolve(count);
+        },
+      },
+      { registry },
+    );
+
+    const route = {
+      path: "/",
+      factory: () => ({ rpcs: [{ method: "cards.Decks/GetDeckStats" }] }),
+    };
+
+    registry.hydrate([{ method: "cards.Decks/GetDeckStats", request: {}, response: 0 }]);
+    const router = new Router([route], { rpc, waitForRpcs: false });
+    await router.loadInitial();
+    assert.equal(count, 0);
+
+    // Invalidate previously hydrated dependency -> query update MUST fetch fresh (#1)
+    router.invalidate("cards.Decks/GetDeckStats");
+    await router.updateSearchParams({ q: "brass" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(count, 1);
+    assert.equal(store.getState().version, 1);
+
+    // Start slow in-flight #2, invalidate mid-flight, let #2 resolve -> must NOT mark completed or overwrite store!
+    router.invalidate("cards.Decks/GetDeckStats");
+    await router.updateSearchParams({ q: "gear" });
+    assert.equal(count, 2);
+
+    router.invalidate("cards.Decks/GetDeckStats"); // mutation invalidates in-flight #2
+    resolveSlow();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(store.getState().version, 1); // obsolete #2 did NOT overwrite store
+
+    // Next query update MUST fire fresh #3 (proves obsolete #2 did NOT re-populate completedRpcKeys!)
+    await router.updateSearchParams({ q: "steam" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(count, 3);
+    assert.equal(store.getState().version, 3);
+    router.cleanup();
+  }
+
+  // P1b: Concurrent route RPCs to the same method with different params deliver BOTH A and B
+  {
+    const delivered = [];
+    const registry = new StoreRegistry();
+    class CompareStore extends Store {
+      reduceRpc(state, ev) {
+        if (ev.method === "GetDeck" && ev.result.ok) {
+          delivered.push(ev.result.value);
+          return { decks: { ...state.decks, [ev.request.id]: ev.result.value } };
+        }
+        return state;
+      }
+    }
+    const store = registry.register(new CompareStore({ decks: {} }));
+    const rpc = createRpcProxy(
+      {
+        service: "cards.Decks",
+        GetDeck(req) {
+          // Make A slightly slower than B to guarantee out-of-order arrival
+          return new Promise((r) =>
+            setTimeout(() => r(`deck-${req.id}`), req.id === "A" ? 20 : 5),
+          );
+        },
+      },
+      { registry },
+    );
+
+    const router = new Router(
+      [
+        { path: "/", factory: () => ({ name: "home" }) },
+        {
+          path: "/compare",
+          factory: () => ({
+            name: "compare",
+            rpcs: [
+              { method: "cards.Decks/GetDeck", params: { id: "A" } },
+              { method: "cards.Decks/GetDeck", params: { id: "B" } },
+            ],
+          }),
+        },
+      ],
+      { rpc },
+    );
+
+    await router.navigate("/compare");
+    assert.deepEqual(store.getState().decks, { A: "deck-A", B: "deck-B" });
+    assert.deepEqual(delivered.sort(), ["deck-A", "deck-B"]);
+    router.cleanup();
+  }
+});
+
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([

@@ -22,6 +22,7 @@ export const GAPP_REGISTRY = Symbol.for("gapp.registry");
 type InternalCallOptions = {
   signal?: AbortSignal;
   suppressStale?: boolean;
+  staleKey?: string;
 };
 
 // Wraps an RPC client so every unary call auto-dispatches send and ok/err results to stores.
@@ -53,8 +54,9 @@ export function createRpcProxy<T extends object>(
     callOpts?: InternalCallOptions,
   ) => {
     const fullMethod = detectedService ? `${detectedService}/${prop}` : prop;
-    const seq = (latestSeq.get(fullMethod) ?? 0) + 1;
-    latestSeq.set(fullMethod, seq);
+    const seqKey = callOpts?.staleKey ?? fullMethod;
+    const seq = (latestSeq.get(seqKey) ?? 0) + 1;
+    latestSeq.set(seqKey, seq);
     const dropStale = shouldDropStale(prop, callOpts?.suppressStale);
 
     registry.dispatchSendRpc({
@@ -74,7 +76,7 @@ export function createRpcProxy<T extends object>(
       if (callOpts?.signal?.aborted) {
         return response;
       }
-      if (dropStale && latestSeq.get(fullMethod) !== seq) {
+      if (dropStale && latestSeq.get(seqKey) !== seq) {
         return response;
       }
 
@@ -93,7 +95,7 @@ export function createRpcProxy<T extends object>(
       }
       const error =
         rawError instanceof Error ? rawError : new Error(String(rawError));
-      if (!dropStale || latestSeq.get(fullMethod) === seq) {
+      if (!dropStale || latestSeq.get(seqKey) === seq) {
         registry.dispatchRpc({
           service: detectedService,
           method: prop,
