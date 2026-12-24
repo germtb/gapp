@@ -38,6 +38,10 @@ func TestAppleSwiftWebSocketLifecycle(t *testing.T) {
 			},
 		},
 		func(ctx context.Context, conn *gapp.WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
+			// Push an unsolicited binary protobuf frame immediately after HTTP 101 (before reading from client)
+			if err := conn.Send(ctx, wrapperspb.String("server-first:authenticated")); err != nil {
+				return
+			}
 			for {
 				msg, err := conn.Recv(ctx)
 				if err != nil {

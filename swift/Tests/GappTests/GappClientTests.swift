@@ -259,7 +259,15 @@ final class GappWebSocketTests: XCTestCase {
             ws.close()
             XCTAssertEqual(ws.state, .closed)
             XCTAssertEqual(openFlags.all(), [false, true])
-            XCTAssertEqual(received.all(), ["echo:hello-1", "echo:after-reconnect"])
+            XCTAssertEqual(
+                received.all(),
+                [
+                    "server-first:authenticated",
+                    "echo:hello-1",
+                    "server-first:authenticated",
+                    "echo:after-reconnect",
+                ]
+            )
         }
 
         // 3. Rapid connect / close / connect sequences suppress all stale callbacks

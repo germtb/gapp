@@ -374,6 +374,16 @@ async fn main() {
                 let st = Arc::clone(&ws_handler_state);
                 async move {
                     let uid = conn.extensions().get::<String>().cloned().unwrap_or_default();
+                    // Push an unsolicited server-first binary frame immediately after HTTP 101
+                    if conn
+                        .send(&pb::MatchServerEvent {
+                            payload: Some(pb::match_server_event::Payload::PongTs(1)),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
                     while let Some(Ok(msg)) = conn.recv().await {
                         match msg.payload {
                             Some(pb::match_client_event::Payload::PingTs(ts)) => {

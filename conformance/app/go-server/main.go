@@ -374,6 +374,12 @@ func main() {
 			},
 		},
 		func(ctx context.Context, conn *gapp.WsConn[generated.MatchClientEvent, *generated.MatchServerEvent, *generated.MatchClientEvent]) {
+			// Push an unsolicited server-first binary frame immediately after HTTP 101
+			if err := conn.Send(ctx, &generated.MatchServerEvent{
+				Payload: &generated.MatchServerEvent_PongTs{PongTs: 1},
+			}); err != nil {
+				return
+			}
 			for {
 				msg, err := conn.Recv(ctx)
 				if err != nil {

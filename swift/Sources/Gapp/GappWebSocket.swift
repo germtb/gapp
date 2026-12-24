@@ -111,19 +111,26 @@ public final class GappWebSocket<
                         guard self.isCurrent(gen) else { throw CancellationError() }
 
                         let socket = self.session.webSocketTask(with: r)
+                        let openDelegate = WebSocketOpenDelegate()
+                        socket.delegate = openDelegate
                         self.setActiveTask(socket, gen: gen)
                         socket.resume()
                         do {
                             try await withTaskCancellationHandler {
-                                try await Self.rawSendPing(socket)
+                                try await openDelegate.wait()
                             } onCancel: {
                                 socket.cancel(with: .goingAway, reason: nil)
+                                openDelegate.finish(.failure(CancellationError()))
                             }
                             return socket
                         } catch {
-                            let httpStatus = (socket.response as? HTTPURLResponse)?.statusCode
+                            let httpStatus = (error as? HandshakeFailure)?.httpStatus
+                                ?? (socket.response as? HTTPURLResponse)?.statusCode
                             socket.cancel(with: .goingAway, reason: nil)
                             self.clearActiveTask(socket)
+                            if let hf = error as? HandshakeFailure {
+                                throw hf
+                            }
                             throw HandshakeFailure(underlying: error, httpStatus: httpStatus)
                         }
                     }
@@ -405,5 +412,61 @@ public final class GappWebSocket<
 private struct HandshakeFailure: Error {
     let underlying: Error
     let httpStatus: Int?
+}
+
+private final class WebSocketOpenDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var earlyResult: Result<Void, Error>?
+    private var settled = false
+
+    func wait() async throws {
+        try await withCheckedThrowingContinuation { cont in
+            lock.lock()
+            if let early = earlyResult {
+                earlyResult = nil
+                settled = true
+                lock.unlock()
+                cont.resume(with: early)
+                return
+            }
+            continuation = cont
+            lock.unlock()
+        }
+    }
+
+    func finish(_ result: Result<Void, Error>) {
+        lock.lock()
+        if settled {
+            lock.unlock()
+            return
+        }
+        settled = true
+        let cont = continuation
+        continuation = nil
+        if cont == nil {
+            earlyResult = result
+        }
+        lock.unlock()
+        cont?.resume(with: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocol: String?
+    ) {
+        finish(.success(()))
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        let httpStatus = (task.response as? HTTPURLResponse)?.statusCode
+        let err = error ?? URLError(.badServerResponse)
+        finish(.failure(HandshakeFailure(underlying: err, httpStatus: httpStatus)))
+    }
 }
 #endif

@@ -292,21 +292,19 @@ struct E2EClient {
                 ws.connect(
                     onMessage: { msg in
                         let count = wsBox.append(msg)
-                        if count == 2 {
+                        if count == 3 {
                             ws.close()
                             cont.resume()
                         }
                     },
-                    onStateChange: { st in
-                        if st == .open {
-                            Task {
-                                try? await ws.send(.with { $0.pingTs = 12345 })
-                                try? await ws.send(.with { $0.playCardID = "brass_bolt" })
-                            }
+                    onOpen: { _ in
+                        Task {
+                            try? await ws.send(.with { $0.pingTs = 12345 })
+                            try? await ws.send(.with { $0.playCardID = "brass_bolt" })
                         }
                     },
                     onError: { err in
-                        if wsBox.count() < 2 {
+                        if wsBox.count() < 3 {
                             ws.close()
                             cont.resume(throwing: err)
                         }
@@ -314,9 +312,10 @@ struct E2EClient {
                 )
             }
             let wsEvents = wsBox.all()
-            expect(wsEvents.count == 2, "expected 2 WS events")
-            expect(wsEvents[0].pongTs == 12345, "WS pong mismatch")
-            expect(wsEvents[1].reward.won && wsEvents[1].reward.profile.scrap == 650, "WS reward profile mismatch")
+            expect(wsEvents.count == 3, "expected 3 WS events")
+            expect(wsEvents[0].pongTs == 1, "WS server-first frame mismatch")
+            expect(wsEvents[1].pongTs == 12345, "WS pong mismatch")
+            expect(wsEvents[2].reward.won && wsEvents[2].reward.profile.scrap == 650, "WS reward profile mismatch")
             #endif
 
             // Emit identical canonical JSON summary (UTF-16 code unit count matches JS string .length)

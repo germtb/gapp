@@ -272,7 +272,7 @@ await new Promise<void>((resolve, reject) => {
     },
     onMessage: (msg) => {
       wsMessages.push(msg);
-      if (wsMessages.length === 2) {
+      if (wsMessages.length === 3) {
         clearTimeout(timer);
         ws.close();
         resolve();
@@ -286,9 +286,10 @@ await new Promise<void>((resolve, reject) => {
   });
   ws.connect();
 });
-assert.equal(wsMessages[0]?.pongTs, 12345);
-assert.equal(wsMessages[1]?.reward?.won, true);
-assert.equal(wsMessages[1]?.reward?.profile?.scrap, 650);
+assert.equal(wsMessages[0]?.pongTs, 1);
+assert.equal(wsMessages[1]?.pongTs, 12345);
+assert.equal(wsMessages[2]?.reward?.won, true);
+assert.equal(wsMessages[2]?.reward?.profile?.scrap, 650);
 
 // Canonical summary for cross-matrix equality assertion
 console.log(
