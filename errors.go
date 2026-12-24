@@ -69,7 +69,8 @@ func httpStatusForCode(code string) int {
 var hdrContentTypeJSON = []string{"application/json"}
 
 func writeRpcError(w http.ResponseWriter, rpcErr *RpcError) {
+	b, _ := json.Marshal(rpcErr)
 	w.Header()["Content-Type"] = hdrContentTypeJSON
 	w.WriteHeader(httpStatusForCode(rpcErr.Code))
-	_ = json.NewEncoder(w).Encode(rpcErr)
+	_, _ = w.Write(b)
 }

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
@@ -33,6 +33,7 @@ async fn main() {
     let assets_dir = format!("{pub_dir}/assets");
 
     let item_calls = Arc::new(AtomicUsize::new(0));
+    let notes = Arc::new(Mutex::new(Vec::<String>::new()));
     let mut d = Dispatcher::new().with_max_body_bytes(64);
 
     d.use_middleware(auth_middleware(|headers| {
@@ -88,6 +89,30 @@ async fn main() {
         Ok(StringValue::default())
     });
 
+    let notes_add = Arc::clone(&notes);
+    d.handle("AddNote", move |ctx, req: StringValue| {
+        let notes = Arc::clone(&notes_add);
+        async move {
+            let user = require_auth::<String>(&ctx)?.clone();
+            let mut list = notes.lock().unwrap();
+            list.push(format!("{user}:{}", req.value));
+            Ok(StringValue {
+                value: list.join("|"),
+            })
+        }
+    });
+
+    let notes_list = Arc::clone(&notes);
+    d.handle("ListNotes", move |_ctx, _req: StringValue| {
+        let notes = Arc::clone(&notes_list);
+        async move {
+            let list = notes.lock().unwrap();
+            Ok(StringValue {
+                value: list.join("|"),
+            })
+        }
+    });
+
     let dispatcher = d.into_shared();
 
     let build_request = Arc::new(|method: &str, params: &HashMap<String, String>| {
@@ -130,7 +155,10 @@ async fn main() {
         routes: vec![
             RouteSpec {
                 pattern: "/".to_string(),
-                rpcs: vec![],
+                rpcs: vec![RpcSpec {
+                    method: "ListNotes".to_string(),
+                    params: HashMap::new(),
+                }],
             },
             RouteSpec {
                 pattern: "/items/:id".to_string(),

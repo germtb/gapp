@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,8 +58,23 @@ func startGoParityServer(t *testing.T, pubDir string) string {
 		user, _ := AuthToken[string](ctx)
 		return wrapperspb.String(user), nil
 	}))
+	var notesMu sync.Mutex
+	var notes []string
+
 	Handle(d, "Boom", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
 		panic("intentional test panic")
+	})
+	Handle(d, "AddNote", RequireAuth(func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		user, _ := AuthToken[string](ctx)
+		notesMu.Lock()
+		defer notesMu.Unlock()
+		notes = append(notes, user+":"+req.Value)
+		return wrapperspb.String(strings.Join(notes, "|")), nil
+	}))
+	Handle(d, "ListNotes", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		notesMu.Lock()
+		defer notesMu.Unlock()
+		return wrapperspb.String(strings.Join(notes, "|")), nil
 	})
 
 	preload := NewPreloadEngine(PreloadEngineConfig{
@@ -77,7 +94,7 @@ func startGoParityServer(t *testing.T, pubDir string) string {
 			return PageMeta{}
 		},
 		Routes: []RouteSpec{
-			{Pattern: "/"},
+			{Pattern: "/", Rpcs: []RpcSpec{{Method: "ListNotes"}}},
 			{Pattern: "/items/:id", Rpcs: []RpcSpec{{Method: "GetItem", Params: map[string]string{"name": ":id"}}}},
 			{Pattern: "/items/about", Rpcs: []RpcSpec{{Method: "GetAbout"}}},
 			{Pattern: "/search", Rpcs: []RpcSpec{{Method: "Search", Params: map[string]string{"name": "?q", "number": "?page?"}}}},
@@ -616,4 +633,273 @@ func TestGoRustMetamorphicInvariants(t *testing.T) {
 			}
 		}
 	})
+}
+
+type traceStep struct {
+	Name        string            `json:"name"`
+	Action      string            `json:"action"` // "http", "rpc", "page_preload"
+	HTTPMethod  string            `json:"http_method,omitempty"`
+	Path        string            `json:"path,omitempty"`
+	RPCMethod   string            `json:"rpc_method,omitempty"`
+	UseHeader   bool              `json:"use_header,omitempty"`
+	User        string            `json:"user,omitempty"`
+	Gzip        bool              `json:"gzip,omitempty"`
+	StringBody  string            `json:"string_body,omitempty"`
+	RawBody     string            `json:"raw_body,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	ReplayToken bool              `json:"replay_token,omitempty"`
+}
+
+type stepTranscript struct {
+	Name       string
+	Status     int
+	Headers    map[string]string
+	Body       []byte
+	PreloadBin []byte
+	ReplayBin  []byte
+}
+
+var (
+	preloadIDRe = regexp.MustCompile(`id=[0-9a-f]{32}`)
+	traceFetch  = regexp.MustCompile(`fetch\("([^"]+)"`)
+)
+
+var contractHeaders = []string{
+	"Content-Type",
+	"Cache-Control",
+	"X-Content-Type-Options",
+	"X-Frame-Options",
+	"Referrer-Policy",
+	"Access-Control-Allow-Origin",
+}
+
+func captureHeaders(h http.Header) map[string]string {
+	out := make(map[string]string, len(contractHeaders))
+	for _, k := range contractHeaders {
+		if v := h.Get(k); v != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func replayStep(t *testing.T, client *http.Client, baseURL string, step traceStep) stepTranscript {
+	t.Helper()
+	tr := stepTranscript{Name: step.Name}
+
+	switch step.Action {
+	case "http":
+		hdrs := make(map[string]string, len(step.Headers)+1)
+		for k, v := range step.Headers {
+			hdrs[k] = v
+		}
+		if step.User != "" {
+			hdrs["X-User"] = step.User
+		}
+		res := doReq(t, client, step.HTTPMethod, baseURL+step.Path, hdrs, []byte(step.RawBody))
+		tr.Status = res.status
+		tr.Headers = captureHeaders(res.headers)
+		tr.Body = preloadIDRe.ReplaceAll(res.body, []byte("id=<TOKEN>"))
+
+	case "rpc":
+		hdrs := map[string]string{"Content-Type": "application/x-protobuf"}
+		if step.User != "" {
+			hdrs["X-User"] = step.User
+		}
+		if step.Gzip {
+			hdrs["Accept-Encoding"] = "gzip"
+		}
+		path := "/rpc/" + step.RPCMethod
+		if step.UseHeader {
+			path = "/rpc"
+			hdrs["X-Rpc-Method"] = step.RPCMethod
+		}
+		var body []byte
+		if step.StringBody != "" {
+			body, _ = proto.Marshal(wrapperspb.String(step.StringBody))
+		}
+		res := doReq(t, client, http.MethodPost, baseURL+path, hdrs, body)
+		tr.Status = res.status
+		tr.Headers = captureHeaders(res.headers)
+		if step.Gzip && res.headers.Get("Content-Encoding") == "gzip" {
+			gr, err := gzip.NewReader(bytes.NewReader(res.body))
+			if err != nil {
+				t.Fatalf("%s: gunzip failed: %v", step.Name, err)
+			}
+			dec, _ := io.ReadAll(gr)
+			_ = gr.Close()
+			tr.Body = dec
+		} else {
+			tr.Body = res.body
+		}
+		// Normalize trailing newline from Go json.Encoder vs serde_json::to_vec on JSON errors
+		if strings.Contains(res.headers.Get("Content-Type"), "application/json") {
+			tr.Body = bytes.TrimSpace(tr.Body)
+		}
+
+	case "page_preload":
+		hdrs := map[string]string{}
+		if step.User != "" {
+			hdrs["X-User"] = step.User
+		}
+		htmlRes := doReq(t, client, http.MethodGet, baseURL+step.Path, hdrs, nil)
+		tr.Status = htmlRes.status
+		tr.Headers = captureHeaders(htmlRes.headers)
+		tr.Body = preloadIDRe.ReplaceAll(htmlRes.body, []byte("id=<TOKEN>"))
+
+		if m := traceFetch.FindSubmatch(htmlRes.body); len(m) == 2 {
+			preURL := string(m[1])
+			preRes := doReq(t, client, http.MethodGet, baseURL+preURL, hdrs, nil)
+			if preRes.status != http.StatusOK {
+				t.Fatalf("%s: preload status = %d", step.Name, preRes.status)
+			}
+			tr.PreloadBin = preRes.body
+			if step.ReplayToken {
+				// Replaying the consumed single-use id must fall back to ?path= identically
+				replayRes := doReq(t, client, http.MethodGet, baseURL+preURL, hdrs, nil)
+				if replayRes.status != http.StatusOK {
+					t.Fatalf("%s: replay preload status = %d", step.Name, replayRes.status)
+				}
+				tr.ReplayBin = replayRes.body
+			}
+		}
+
+	default:
+		t.Fatalf("unknown trace action %q", step.Action)
+	}
+
+	return tr
+}
+
+func compareTranscripts(t *testing.T, idx int, g, r stepTranscript) {
+	t.Helper()
+	if g.Status != r.Status {
+		t.Fatalf("step #%d (%s): status go=%d rust=%d", idx, g.Name, g.Status, r.Status)
+	}
+	for _, k := range contractHeaders {
+		gv, rv := g.Headers[k], r.Headers[k]
+		if k == "Content-Type" {
+			gv, _, _ = strings.Cut(gv, ";")
+			rv, _, _ = strings.Cut(rv, ";")
+		}
+		if gv != rv {
+			t.Fatalf("step #%d (%s): header %s mismatch\n  go:   %q\n  rust: %q", idx, g.Name, k, g.Headers[k], r.Headers[k])
+		}
+	}
+	if !bytes.Equal(g.Body, r.Body) {
+		t.Fatalf("step #%d (%s): body mismatch\n  go:   %q\n  rust: %q", idx, g.Name, g.Body, r.Body)
+	}
+	if !bytes.Equal(g.PreloadBin, r.PreloadBin) {
+		t.Fatalf("step #%d (%s): preload binary mismatch\n  go:   %x\n  rust: %x", idx, g.Name, g.PreloadBin, r.PreloadBin)
+	}
+	if !bytes.Equal(g.ReplayBin, r.ReplayBin) {
+		t.Fatalf("step #%d (%s): replay preload binary mismatch\n  go:   %x\n  rust: %x", idx, g.Name, g.ReplayBin, r.ReplayBin)
+	}
+}
+
+// TestGoRustTraceReplay replays conformance/traces.json + an 80-step randomized stateful trace
+// against both Go and Rust, asserting byte-for-byte HTML, header, error, and binary parity,
+// and verifies @gapp/client hydrates identical store state from both backends' binary preloads.
+func TestGoRustTraceReplay(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("conformance", "traces.json"))
+	if err != nil {
+		t.Fatalf("read conformance/traces.json: %v", err)
+	}
+	var corpus []traceStep
+	if err := json.Unmarshal(raw, &corpus); err != nil {
+		t.Fatalf("parse conformance/traces.json: %v", err)
+	}
+
+	pubDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
+	_ = os.MkdirAll(filepath.Join(pubDir, "assets"), 0755)
+	_ = os.WriteFile(filepath.Join(pubDir, ".vite", "manifest.json"), []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "assets", "app.js"), []byte(`console.log("parity");`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("User-agent: *\nAllow: /\n"), 0644)
+
+	goURL := startGoParityServer(t, pubDir)
+	rustURL := startRustParityServer(t, pubDir)
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+
+	// 1. Replay committed conformance corpus
+	var lastGoPreload, lastRustPreload []byte
+	for i, step := range corpus {
+		gt := replayStep(t, client, goURL, step)
+		rt := replayStep(t, client, rustURL, step)
+		compareTranscripts(t, i, gt, rt)
+		if step.Name == "home_preload_and_token_replay" {
+			lastGoPreload = gt.PreloadBin
+			lastRustPreload = rt.PreloadBin
+		}
+	}
+
+	// 2. Replay 80-step deterministic randomized stateful trace
+	rng := rand.New(rand.NewPCG(2026, 777))
+	users := []string{"", "alice", "bob"}
+	words := []string{"alpha", "beta", "gamma", "urn:x:1", "hello"}
+	for i := range 80 {
+		var step traceStep
+		switch rng.IntN(5) {
+		case 0:
+			step = traceStep{Name: fmt.Sprintf("rand_%d_add", i), Action: "rpc", RPCMethod: "AddNote", User: users[rng.IntN(len(users))], StringBody: words[rng.IntN(len(words))]}
+		case 1:
+			step = traceStep{Name: fmt.Sprintf("rand_%d_list", i), Action: "rpc", RPCMethod: "ListNotes"}
+		case 2:
+			step = traceStep{Name: fmt.Sprintf("rand_%d_home", i), Action: "page_preload", Path: "/"}
+		case 3:
+			step = traceStep{Name: fmt.Sprintf("rand_%d_item", i), Action: "page_preload", Path: "/items/" + words[rng.IntN(len(words))], User: users[rng.IntN(len(users))]}
+		case 4:
+			step = traceStep{Name: fmt.Sprintf("rand_%d_search", i), Action: "page_preload", Path: fmt.Sprintf("/search?q=%s&page=%d", words[rng.IntN(len(words))], rng.IntN(10))}
+		}
+		gt := replayStep(t, client, goURL, step)
+		rt := replayStep(t, client, rustURL, step)
+		compareTranscripts(t, len(corpus)+i, gt, rt)
+	}
+
+	// 3. End-to-end client replay: feed Go & Rust binary preloads into @gapp/client StoreRegistry
+	if _, err := os.Stat(filepath.Join("client", "dist", "index.js")); err == nil {
+		if _, err := exec.LookPath("node"); err == nil {
+			script := `
+import assert from "node:assert/strict";
+import { Store, StoreRegistry, decodeAllPreloaded } from "./client/dist/index.js";
+
+function decodeStringValue(bytes) {
+  if (bytes.length >= 2 && bytes[0] === 0x0a) {
+    return { value: Buffer.from(bytes.subarray(2, 2 + bytes[1])).toString("utf8") };
+  }
+  return { value: "" };
+}
+
+async function hydrateFromBase64(b64) {
+  const raw = Buffer.from(b64, "base64");
+  const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+  globalThis.window = { __PRELOAD__: Promise.resolve(ab) };
+  class NoteStore extends Store {
+    reduceRpc(state, ev) {
+      if (ev.method === "ListNotes" && ev.result.ok) return { notes: ev.result.value.value };
+      return state;
+    }
+  }
+  const reg = new StoreRegistry();
+  const store = reg.register(new NoteStore({ notes: "" }));
+  const decoded = await decodeAllPreloaded({ ListNotes: decodeStringValue }, { ListNotes: decodeStringValue });
+  reg.hydrate(decoded);
+  return store.getState();
+}
+
+const goState = await hydrateFromBase64(process.argv[1]);
+const rustState = await hydrateFromBase64(process.argv[2]);
+assert.deepEqual(goState, { notes: "alice:first|bob:second" });
+assert.deepEqual(rustState, goState);
+`
+			cmd := exec.Command(
+				"node", "--input-type=module", "-e", script,
+				base64.StdEncoding.EncodeToString(lastGoPreload),
+				base64.StdEncoding.EncodeToString(lastRustPreload),
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("client replay failed: %v\n%s", err, out)
+			}
+		}
+	}
 }
