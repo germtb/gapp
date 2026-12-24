@@ -616,7 +616,12 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
       timeoutMs: 25,
       fetch: (_url, init) =>
         new Promise((_resolve, reject) => {
-          init.signal?.addEventListener("abort", () => reject(init.signal.reason));
+          // Node 22's AbortSignal.timeout() timer is unref'd; keep loop alive like a real socket would
+          const keepAlive = setTimeout(() => {}, 1000);
+          init.signal?.addEventListener("abort", () => {
+            clearTimeout(keepAlive);
+            reject(init.signal.reason);
+          });
         }),
     });
     const tRpc = createRpcProxy(new FakeTsProtoClient(tTransport), { registry: timeoutReg });
