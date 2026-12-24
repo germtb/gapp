@@ -1,6 +1,6 @@
 {
   "name": "@gapp/react",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "React bindings for the gapp full-stack framework",
   "type": "module",
   "main": "dist/index.cjs",
@@ -23,7 +23,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@gapp/client": "^0.4.2"
+    "@gapp/client": "^0.4.3"
   },
   "peerDependencies": {
     "react": ">=18.0.0"
