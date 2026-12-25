@@ -118,6 +118,11 @@ async fn composable_gapp_app_html_shell_and_preload_allowlist() {
     std::fs::create_dir_all(tmp.join("card-art")).unwrap();
     std::fs::write(tmp.join("static/bundle.js"), "console.log(1);").unwrap();
     std::fs::write(tmp.join("card-art/hero.png"), [1u8, 2, 3]).unwrap();
+    std::fs::write(
+        tmp.join("index.html"),
+        r#"<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" /><link rel="icon" href="/favicon.ico"></head><body><div id="root"></div></body></html>"#,
+    )
+    .unwrap();
 
     let mut d = Dispatcher::new();
     d.handle("cards.Catalog/List", |_ctx, _req: StrMsg| async move {
@@ -133,9 +138,7 @@ async fn composable_gapp_app_html_shell_and_preload_allowlist() {
     let dispatcher = d.into_shared();
 
     let preload = PreloadEngine::new(PreloadEngineConfig {
-        app_name: "Aether".to_string(),
-        viewport: "width=device-width, initial-scale=1.0, viewport-fit=cover".to_string(),
-        extra_head: r#"<link rel="icon" href="/favicon.ico">"#.to_string(),
+        public_dir: tmp.display().to_string(),
         skip_prefixes: vec!["/v1/".to_string()],
         allowed_methods: Some(HashSet::from(["cards.Catalog/List".to_string()])),
         dispatcher: Some(Arc::clone(&dispatcher)),
@@ -273,7 +276,6 @@ async fn rpc_observability_emits_bounded_events_and_response_extensions() {
     let d = d.into_shared();
 
     let preload = PreloadEngine::new(PreloadEngineConfig {
-        app_name: "Obs".into(),
         dispatcher: Some(Arc::clone(&d)),
         routes: vec![RouteSpec {
             pattern: "/".into(),

@@ -150,27 +150,22 @@ func GenerateRustMod(req *pluginpb.CodeGeneratorRequest, protoFiles []string, op
 	return b.String()
 }
 
-// indexMessageDescs indexes all top-level and nested message descriptors by full proto name (".pkg.Outer.Inner").
-func indexMessageDescs(req *pluginpb.CodeGeneratorRequest) map[string]*descriptorpb.DescriptorProto {
-	byFull := make(map[string]*descriptorpb.DescriptorProto)
-	for _, fd := range req.ProtoFile {
-		prefix := "."
-		if pkg := fd.GetPackage(); pkg != "" {
-			prefix = "." + pkg + "."
-		}
-		var walk func(scope string, msgs []*descriptorpb.DescriptorProto)
-		walk = func(scope string, msgs []*descriptorpb.DescriptorProto) {
-			for _, m := range msgs {
-				full := scope + m.GetName()
-				byFull[full] = m
-				if len(m.NestedType) > 0 {
-					walk(full+".", m.NestedType)
-				}
-			}
-		}
-		walk(prefix, fd.MessageType)
-	}
-	return byFull
+var rustScalarParseExpr = map[descriptorpb.FieldDescriptorProto_Type]string{
+	descriptorpb.FieldDescriptorProto_TYPE_STRING:   "v.clone()",
+	descriptorpb.FieldDescriptorProto_TYPE_BOOL:     "v.parse::<bool>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_INT32:    "v.parse::<i32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_SINT32:   "v.parse::<i32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_SFIXED32: "v.parse::<i32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_ENUM:     "v.parse::<i32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_INT64:    "v.parse::<i64>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_SINT64:   "v.parse::<i64>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_SFIXED64: "v.parse::<i64>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_UINT32:   "v.parse::<u32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_FIXED32:  "v.parse::<u32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_UINT64:   "v.parse::<u64>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_FIXED64:  "v.parse::<u64>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_FLOAT:    "v.parse::<f32>().map_err(|e| e.to_string())?",
+	descriptorpb.FieldDescriptorProto_TYPE_DOUBLE:   "v.parse::<f64>().map_err(|e| e.to_string())?",
 }
 
 // RustOptions configures optional Rust service codegen settings (matching prost_build::Config).
@@ -297,8 +292,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 
 	pkgs := collectRustPackages(req, protoFiles)
 	multiPkg := len(pkgs) > 1
-	msgDescs := indexMessageDescs(req)
-	msgFiles := indexMessageFiles(req)
+	msgFiles, msgDescs := indexMessages(req)
 
 	type rpcMethod struct {
 		shortName string
@@ -409,31 +403,14 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 				if jsonField != "" && jsonField != protoField {
 					lookup = fmt.Sprintf("params.get(%q).or_else(|| params.get(%q))", protoField, jsonField)
 				}
-				optional := isProstOptional(defFD, f)
-				assign := func(expr string) string {
-					if optional {
-						return fmt.Sprintf("req.%s = Some(%s);", rustField, expr)
-					}
-					return fmt.Sprintf("req.%s = %s;", rustField, expr)
+				expr, ok := rustScalarParseExpr[f.GetType()]
+				if !ok {
+					continue
 				}
-				switch f.GetType() {
-				case descriptorpb.FieldDescriptorProto_TYPE_STRING:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.clone()")))
-				case descriptorpb.FieldDescriptorProto_TYPE_BOOL:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<bool>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_INT32, descriptorpb.FieldDescriptorProto_TYPE_SINT32, descriptorpb.FieldDescriptorProto_TYPE_SFIXED32, descriptorpb.FieldDescriptorProto_TYPE_ENUM:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<i32>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_INT64, descriptorpb.FieldDescriptorProto_TYPE_SINT64, descriptorpb.FieldDescriptorProto_TYPE_SFIXED64:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<i64>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_UINT32, descriptorpb.FieldDescriptorProto_TYPE_FIXED32:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<u32>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_UINT64, descriptorpb.FieldDescriptorProto_TYPE_FIXED64:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<u64>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_FLOAT:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<f32>().map_err(|e| e.to_string())?")))
-				case descriptorpb.FieldDescriptorProto_TYPE_DOUBLE:
-					fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { %s }\n", lookup, assign("v.parse::<f64>().map_err(|e| e.to_string())?")))
+				if isProstOptional(defFD, f) {
+					expr = "Some(" + expr + ")"
 				}
+				fieldLines.WriteString(fmt.Sprintf("            if let Some(v) = %s { req.%s = %s; }\n", lookup, rustField, expr))
 			}
 		}
 		if fieldLines.Len() > 0 {

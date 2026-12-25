@@ -288,7 +288,7 @@ impl Dispatcher {
         }
 
         let with_cors = |mut resp: Response| {
-            resp.headers_mut().extend(cors_headers);
+            resp.headers_mut().extend(cors_headers.clone());
             resp
         };
 
@@ -300,6 +300,22 @@ impl Dispatcher {
         let raw_method = extract_rpc_method(req.uri().path());
         let resolved_method = self.resolve_method(&raw_method);
 
+        let reject = |mut resp: Response, method: Arc<str>, code: &'static str| -> Response {
+            let event = RpcEvent {
+                method,
+                source: RpcSource::Http,
+                duration: start.elapsed(),
+                status: resp.status().as_u16(),
+                error_code: Some(code.to_string()),
+                request_bytes: 0,
+                response_bytes: 0,
+                request_id: request_id.clone(),
+            };
+            self.emit(&event);
+            resp.extensions_mut().insert(event);
+            with_cors(resp)
+        };
+
         if !has_protobuf_content_type(req.headers()) {
             let mut resp = Response::new(Body::from(
                 r#"{"code":"VALIDATION_ERROR","message":"Content-Type must be application/x-protobuf"}"#,
@@ -309,53 +325,23 @@ impl Dispatcher {
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("application/json"),
             );
-            let event = RpcEvent {
-                method: resolved_method,
-                source: RpcSource::Http,
-                duration: start.elapsed(),
-                status: StatusCode::UNSUPPORTED_MEDIA_TYPE.as_u16(),
-                error_code: Some(CODE_VALIDATION_ERROR.to_string()),
-                request_bytes: 0,
-                response_bytes: 0,
-                request_id,
-            };
-            self.emit(&event);
-            resp.extensions_mut().insert(event);
-            return with_cors(resp);
+            return reject(resp, resolved_method, CODE_VALIDATION_ERROR);
         }
 
         if self.cors.is_none() && is_cross_site(req.headers()) {
-            let mut resp = RpcError::permission_denied("cross-site request blocked").into_response();
-            let event = RpcEvent {
-                method: resolved_method,
-                source: RpcSource::Http,
-                duration: start.elapsed(),
-                status: StatusCode::FORBIDDEN.as_u16(),
-                error_code: Some(CODE_PERMISSION_DENIED.to_string()),
-                request_bytes: 0,
-                response_bytes: 0,
-                request_id,
-            };
-            self.emit(&event);
-            resp.extensions_mut().insert(event);
-            return with_cors(resp);
+            return reject(
+                RpcError::permission_denied("cross-site request blocked").into_response(),
+                resolved_method,
+                CODE_PERMISSION_DENIED,
+            );
         }
 
         if raw_method.is_empty() {
-            let mut resp = RpcError::validation("missing RPC method").into_response();
-            let event = RpcEvent {
-                method: Arc::clone(&self.unknown_method),
-                source: RpcSource::Http,
-                duration: start.elapsed(),
-                status: StatusCode::BAD_REQUEST.as_u16(),
-                error_code: Some(CODE_VALIDATION_ERROR.to_string()),
-                request_bytes: 0,
-                response_bytes: 0,
-                request_id,
-            };
-            self.emit(&event);
-            resp.extensions_mut().insert(event);
-            return with_cors(resp);
+            return reject(
+                RpcError::validation("missing RPC method").into_response(),
+                Arc::clone(&self.unknown_method),
+                CODE_VALIDATION_ERROR,
+            );
         }
 
         let (parts, body) = req.into_parts();
@@ -367,19 +353,7 @@ impl Dispatcher {
                     header::CONTENT_TYPE,
                     HeaderValue::from_static("application/json"),
                 );
-                let event = RpcEvent {
-                    method: resolved_method,
-                    source: RpcSource::Http,
-                    duration: start.elapsed(),
-                    status: StatusCode::PAYLOAD_TOO_LARGE.as_u16(),
-                    error_code: Some(CODE_INTERNAL.to_string()),
-                    request_bytes: 0,
-                    response_bytes: 0,
-                    request_id,
-                };
-                self.emit(&event);
-                resp.extensions_mut().insert(event);
-                return with_cors(resp);
+                return reject(resp, resolved_method, CODE_INTERNAL);
             }
         };
 

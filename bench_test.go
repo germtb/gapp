@@ -89,7 +89,7 @@ func BenchmarkDispatcher_RPC_Gzip_100(b *testing.B) {
 }
 
 func BenchmarkPreload_ServeHTML_Static(b *testing.B) {
-	pe := NewPreloadEngine(PreloadEngineConfig{AppName: "BenchApp"})
+	pe := NewPreloadEngine(PreloadEngineConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	w := &benchWriter{h: make(http.Header, 4)}
 
@@ -107,7 +107,6 @@ func BenchmarkPreload_BinaryEndpoint_100(b *testing.B) {
 		return payload, nil
 	})
 	pe := NewPreloadEngine(PreloadEngineConfig{
-		AppName:    "BenchApp",
 		Dispatcher: d,
 		Routes:     []RouteSpec{{Pattern: "/", Rpcs: []RpcSpec{{Method: "GetItems"}}}},
 	})

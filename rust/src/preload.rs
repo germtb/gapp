@@ -9,26 +9,13 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use serde::Deserialize;
 use tokio::sync::watch;
 
 use crate::rpc::{Dispatcher, RpcSource};
 
 const PRELOAD_TTL: Duration = Duration::from_secs(10);
 const MAX_PENDING_PRELOADS: usize = 4096;
-
-#[derive(Deserialize)]
-struct ViteManifestEntry {
-    file: String,
-    #[serde(default)]
-    css: Vec<String>,
-}
-
-#[derive(Clone)]
-struct Assets {
-    js: String,
-    css: Vec<String>,
-}
+const DEFAULT_HTML_SHELL: &[u8] = br#"<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body><div id="root"></div></body></html>"#;
 
 /// Preload specification for a route pattern.
 #[derive(Clone, Debug)]
@@ -67,13 +54,9 @@ pub struct PreloadEngineConfig {
     pub build_request: Option<BuildRequestFn>,
     pub head_func: Option<HeadFn>,
     pub extend_context: Option<ExtendContextFn>,
-    /// Optional built `index.html` template path; splits at `</head>` to inject only the preload script.
+    /// Built `index.html` template path (defaults to `<public_dir>/index.html`).
     pub html_path: String,
-    pub manifest_path: String,
     pub public_dir: String,
-    pub app_name: String,
-    pub viewport: String,
-    pub extra_head: String,
     pub skip_prefixes: Vec<String>,
     pub allowed_methods: Option<HashSet<String>>,
 }
@@ -87,11 +70,7 @@ impl Default for PreloadEngineConfig {
             head_func: None,
             extend_context: None,
             html_path: String::new(),
-            manifest_path: "public/.vite/manifest.json".to_string(),
             public_dir: "public".to_string(),
-            app_name: String::new(),
-            viewport: "width=device-width, initial-scale=1.0".to_string(),
-            extra_head: String::new(),
             skip_prefixes: Vec::new(),
             allowed_methods: None,
         }
@@ -130,12 +109,8 @@ pub struct PreloadEngine {
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
     extend_context: Option<ExtendContextFn>,
-    app_name: String,
-    viewport: String,
-    extra_head: String,
     skip_prefixes: Vec<String>,
     allowed_methods: Option<HashSet<String>>,
-    assets: Assets,
     head_prefix: Vec<u8>,
     head_suffix: Vec<u8>,
     static_html: Bytes,
@@ -145,42 +120,22 @@ pub struct PreloadEngine {
 
 impl PreloadEngine {
     pub fn new(config: PreloadEngineConfig) -> Arc<Self> {
-        let manifest_path = if config.manifest_path.is_empty() {
-            "public/.vite/manifest.json".to_string()
-        } else {
-            config.manifest_path
-        };
         let public_dir = if config.public_dir.is_empty() {
             "public".to_string()
         } else {
             config.public_dir
         };
-        let app_name = if !config.app_name.is_empty() {
-            config.app_name
+        let html_path = if config.html_path.is_empty() {
+            Path::new(&public_dir).join("index.html")
         } else {
-            std::env::var("APP_NAME").unwrap_or_else(|_| "App".to_string())
-        };
-        let viewport = if config.viewport.is_empty() {
-            "width=device-width, initial-scale=1.0".to_string()
-        } else {
-            config.viewport
+            PathBuf::from(&config.html_path)
         };
 
-        let (assets, head_prefix, head_suffix) = if !config.html_path.is_empty()
-            && let Ok(raw) = std::fs::read(&config.html_path)
-        {
-            let (p, s) = split_html_template(&raw);
-            (Assets { js: String::new(), css: Vec::new() }, p, s)
-        } else {
-            let assets = load_assets_from_manifest(&manifest_path);
-            let default_meta = PageMeta {
-                title: app_name.clone(),
-                description: app_name.clone(),
-                ..Default::default()
-            };
-            let (p, s) = build_html_shell(&default_meta, &assets, &viewport, &config.extra_head);
-            (assets, p, s)
-        };
+        let raw = std::fs::read(&html_path)
+            .ok()
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| DEFAULT_HTML_SHELL.to_vec());
+        let (head_prefix, head_suffix) = split_html_template(&raw);
         let mut static_html = Vec::with_capacity(head_prefix.len() + head_suffix.len());
         static_html.extend_from_slice(&head_prefix);
         static_html.extend_from_slice(&head_suffix);
@@ -195,12 +150,8 @@ impl PreloadEngine {
             build_request: config.build_request,
             head_func: config.head_func,
             extend_context: config.extend_context,
-            app_name,
-            viewport,
-            extra_head: config.extra_head,
             skip_prefixes: config.skip_prefixes,
             allowed_methods: config.allowed_methods,
-            assets,
             head_prefix,
             head_suffix,
             static_html: Bytes::from(static_html),
@@ -254,14 +205,8 @@ impl PreloadEngine {
                     &empty_map
                 }
             };
-            let mut meta = head_fn(req.headers(), pattern, params_ref);
-            if meta.title.is_empty() {
-                meta.title = self.app_name.clone();
-            }
-            if meta.description.is_empty() {
-                meta.description = meta.title.clone();
-            }
-            append_head_prefix(&mut buf, &meta, &self.assets, &self.viewport, &self.extra_head);
+            let meta = head_fn(req.headers(), pattern, params_ref);
+            append_page_meta(&mut buf, &self.head_prefix, &meta);
         } else {
             buf.extend_from_slice(&self.head_prefix);
         }
@@ -600,24 +545,6 @@ fn index_root_static_files(public_dir: &str) -> HashMap<String, PathBuf> {
     files
 }
 
-fn load_assets_from_manifest(manifest_path: &str) -> Assets {
-    let mut assets = Assets {
-        js: "/assets/index.js".to_string(),
-        css: Vec::new(),
-    };
-    let Ok(data) = std::fs::read(manifest_path) else {
-        return assets;
-    };
-    let Ok(manifest) = serde_json::from_slice::<HashMap<String, ViteManifestEntry>>(&data) else {
-        return assets;
-    };
-    if let Some(entry) = manifest.get("index.html") {
-        assets.js = format!("/{}", entry.file);
-        assets.css = entry.css.iter().map(|c| format!("/{c}")).collect();
-    }
-    assets
-}
-
 fn html_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -633,30 +560,39 @@ fn html_escape(s: &str) -> String {
     out
 }
 
-fn append_head_prefix(
-    dst: &mut Vec<u8>,
-    meta: &PageMeta,
-    assets: &Assets,
-    viewport: &str,
-    extra_head: &str,
-) {
-    let title = html_escape(&meta.title);
-    let desc = html_escape(&meta.description);
-    let js = html_escape(&assets.js);
+fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
+    if !meta.title.is_empty() {
+        let lower = String::from_utf8_lossy(prefix).to_ascii_lowercase();
+        let title_esc = html_escape(&meta.title);
+        if let Some(s) = lower.find("<title>")
+            && let Some(e) = lower[s..].find("</title>")
+        {
+            dst.extend_from_slice(&prefix[..s]);
+            dst.extend_from_slice(b"<title>");
+            dst.extend_from_slice(title_esc.as_bytes());
+            dst.extend_from_slice(b"</title>");
+            dst.extend_from_slice(&prefix[s + e + "</title>".len()..]);
+        } else {
+            dst.extend_from_slice(prefix);
+            dst.extend_from_slice(b"<title>");
+            dst.extend_from_slice(title_esc.as_bytes());
+            dst.extend_from_slice(b"</title>");
+        }
+    } else {
+        dst.extend_from_slice(prefix);
+    }
 
-    dst.extend_from_slice(
-        br#"<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content=""#,
-    );
-    dst.extend_from_slice(html_escape(viewport).as_bytes());
-    dst.extend_from_slice(br#"" /><title>"#);
-    dst.extend_from_slice(title.as_bytes());
-    dst.extend_from_slice(b"</title>");
-    if !desc.is_empty() {
+    if !meta.description.is_empty() {
+        let desc = html_escape(&meta.description);
         dst.extend_from_slice(br#"<meta name="description" content=""#);
         dst.extend_from_slice(desc.as_bytes());
-        dst.extend_from_slice(br#""><meta property="og:title" content=""#);
-        dst.extend_from_slice(title.as_bytes());
-        dst.extend_from_slice(br#""><meta property="og:description" content=""#);
+        dst.extend_from_slice(br#"">"#);
+        if !meta.title.is_empty() {
+            dst.extend_from_slice(br#"<meta property="og:title" content=""#);
+            dst.extend_from_slice(html_escape(&meta.title).as_bytes());
+            dst.extend_from_slice(br#"">"#);
+        }
+        dst.extend_from_slice(br#"<meta property="og:description" content=""#);
         dst.extend_from_slice(desc.as_bytes());
         dst.extend_from_slice(br#"">"#);
     }
@@ -670,33 +606,6 @@ fn append_head_prefix(
         dst.extend_from_slice(html_escape(&meta.canonical).as_bytes());
         dst.extend_from_slice(br#"">"#);
     }
-    if !extra_head.is_empty() {
-        dst.extend_from_slice(extra_head.as_bytes());
-    }
-    dst.extend_from_slice(br#"<link rel="modulepreload" crossorigin href=""#);
-    dst.extend_from_slice(js.as_bytes());
-    dst.extend_from_slice(br#"">"#);
-    for css in &assets.css {
-        dst.extend_from_slice(br#"<link rel="stylesheet" crossorigin href=""#);
-        dst.extend_from_slice(html_escape(css).as_bytes());
-        dst.extend_from_slice(br#"">"#);
-    }
-}
-
-fn build_html_shell(
-    meta: &PageMeta,
-    assets: &Assets,
-    viewport: &str,
-    extra_head: &str,
-) -> (Vec<u8>, Vec<u8>) {
-    let mut prefix = Vec::with_capacity(512);
-    append_head_prefix(&mut prefix, meta, assets, viewport, extra_head);
-    let suffix = format!(
-        r#"<script type="module" crossorigin src="{}"></script></head><body><div id="root"></div></body></html>"#,
-        html_escape(&assets.js)
-    )
-    .into_bytes();
-    (prefix, suffix)
 }
 
 fn compile_route(spec: RouteSpec) -> CompiledRoute {

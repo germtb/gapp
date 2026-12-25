@@ -254,9 +254,7 @@ func TestPreloadEngineBinaryInFlightAndFallback(t *testing.T) {
 	}))
 
 	preload := NewPreloadEngine(PreloadEngineConfig{
-		AppName:      "TestApp",
-		ManifestPath: filepath.Join(t.TempDir(), "missing.json"),
-		Dispatcher:   d,
+		Dispatcher: d,
 		Routes: []RouteSpec{
 			{Pattern: "/docs/:slug?", Rpcs: []RpcSpec{{Method: "GetAbout"}}},
 			{Pattern: "/items/:id", Rpcs: []RpcSpec{{Method: "GetItem", Params: map[string]string{"name": ":id"}}}},
@@ -271,7 +269,7 @@ func TestPreloadEngineBinaryInFlightAndFallback(t *testing.T) {
 		t.Fatalf("expected /docs/:slug? to match /docs/intro?q=1, got %v %v", p, ok)
 	}
 
-	// ServeHTML flushes HTML with security headers + modulepreload + binary preload fetch
+	// ServeHTML flushes HTML with security headers + binary preload fetch
 	htmlReq := httptest.NewRequest(http.MethodGet, "/items/urn:foo:1", nil)
 	htmlReq.Header.Set("X-User", "bob")
 	rec := httptest.NewRecorder()
@@ -280,9 +278,6 @@ func TestPreloadEngineBinaryInFlightAndFallback(t *testing.T) {
 
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Errorf("missing security headers: %v", rec.Header())
-	}
-	if !strings.Contains(html, `<link rel="modulepreload"`) {
-		t.Errorf("HTML missing modulepreload: %s", html)
 	}
 	urlMatch := regexp.MustCompile(`fetch\("([^"]+)"`).FindStringSubmatch(html)
 	if len(urlMatch) != 2 {
@@ -326,14 +321,10 @@ func TestPreloadEngineBinaryInFlightAndFallback(t *testing.T) {
 func TestPreloadSEO404AndRootStaticFiles(t *testing.T) {
 	pubDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("User-agent: *\nAllow: /"), 0644)
-	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
-	manifestPath := filepath.Join(pubDir, ".vite", "manifest.json")
-	_ = os.WriteFile(manifestPath, []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "index.html"), []byte(`<!doctype html><html lang="en"><head><title>DefaultApp</title><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0644)
 
 	pe := NewPreloadEngine(PreloadEngineConfig{
-		AppName:      "DefaultApp",
-		PublicDir:    pubDir,
-		ManifestPath: manifestPath,
+		PublicDir: pubDir,
 		Routes: []RouteSpec{
 			{Pattern: "/"},
 			{Pattern: "/posts/:slug"},
@@ -562,7 +553,6 @@ func TestDispatcherObservability(t *testing.T) {
 
 	// 4. Preload invocation emits RpcSourcePreload
 	pe := NewPreloadEngine(PreloadEngineConfig{
-		AppName:    "Obs",
 		Dispatcher: d,
 		Routes: []RouteSpec{{
 			Pattern: "/",

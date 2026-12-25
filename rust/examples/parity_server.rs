@@ -29,7 +29,6 @@ struct QueryReq {
 async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "18991".to_string());
     let pub_dir = std::env::var("PUBLIC_DIR").expect("PUBLIC_DIR required");
-    let manifest_path = format!("{pub_dir}/.vite/manifest.json");
     let assets_dir = format!("{pub_dir}/assets");
 
     let item_calls = Arc::new(AtomicUsize::new(0));
@@ -146,8 +145,6 @@ async fn main() {
     });
 
     let preload = PreloadEngine::new(PreloadEngineConfig {
-        app_name: "ParityApp".to_string(),
-        manifest_path,
         public_dir: pub_dir,
         dispatcher: Some(Arc::clone(&dispatcher)),
         build_request: Some(build_request),

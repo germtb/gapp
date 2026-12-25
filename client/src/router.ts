@@ -316,10 +316,6 @@ function substituteRpcParams(
   return out;
 }
 
-function isWindowAPI(opt: RouterOptions | WindowAPI): opt is WindowAPI {
-  return typeof (opt as WindowAPI).getPathname === "function";
-}
-
 function detectRegistry(rpc?: Record<string, any>): StoreRegistry | undefined {
   if (!rpc) return undefined;
   const direct = (rpc as Record<PropertyKey, any>)[GAPP_REGISTRY];
@@ -360,22 +356,17 @@ export class Router<Metadata> {
 
   constructor(
     routes: Route<any, Metadata>[],
-    options?: RouterOptions | WindowAPI,
+    options?: RouterOptions,
   ) {
     if (routes.length === 0) {
       throw new Error("At least one route is required.");
     }
 
-    if (options && isWindowAPI(options)) {
-      this.windowAPI = options;
-      this.waitForRpcs = false;
-    } else {
-      this.windowAPI = options?.windowAPI ?? defaultWindowAPI();
-      this.rpc = options?.rpc as Record<string, any> | undefined;
-      this.registry = options?.registry ?? detectRegistry(this.rpc);
-      this.waitForRpcs = options?.waitForRpcs ?? Boolean(this.rpc);
-      this.onRpcError = options?.onRpcError;
-    }
+    this.windowAPI = options?.windowAPI ?? defaultWindowAPI();
+    this.rpc = options?.rpc as Record<string, any> | undefined;
+    this.registry = options?.registry ?? detectRegistry(this.rpc);
+    this.waitForRpcs = options?.waitForRpcs ?? Boolean(this.rpc);
+    this.onRpcError = options?.onRpcError;
 
     this.registered = new Set(routes);
     this.compiled = routes
@@ -561,11 +552,7 @@ export class Router<Metadata> {
       const svc = fullMethod.slice(0, slash);
       const short = fullMethod.slice(slash + 1);
       const svcClient = this.rpc[svc];
-      if (
-        svcClient &&
-        typeof svcClient === "object" &&
-        typeof svcClient[short] === "function"
-      ) {
+      if (svcClient && typeof svcClient[short] === "function") {
         return { target: svcClient, methodName: short };
       }
       if (typeof this.rpc[short] === "function") {
@@ -573,21 +560,9 @@ export class Router<Metadata> {
       }
       return null;
     }
-    if (typeof this.rpc[fullMethod] === "function") {
-      return { target: this.rpc, methodName: fullMethod };
-    }
-    let found: { target: Record<string, any>; methodName: string } | null = null;
-    for (const val of Object.values(this.rpc)) {
-      if (
-        val &&
-        typeof val === "object" &&
-        typeof val[fullMethod] === "function"
-      ) {
-        if (found) return null;
-        found = { target: val, methodName: fullMethod };
-      }
-    }
-    return found;
+    return typeof this.rpc[fullMethod] === "function"
+      ? { target: this.rpc, methodName: fullMethod }
+      : null;
   }
 
   private isDependencySatisfied(

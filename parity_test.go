@@ -78,10 +78,8 @@ func startGoParityServer(t *testing.T, pubDir string) string {
 	})
 
 	preload := NewPreloadEngine(PreloadEngineConfig{
-		AppName:      "ParityApp",
-		ManifestPath: filepath.Join(pubDir, ".vite", "manifest.json"),
-		PublicDir:    pubDir,
-		Dispatcher:   d,
+		PublicDir:  pubDir,
+		Dispatcher: d,
 		HeadFunc: func(r *http.Request, pattern string, params map[string]string) PageMeta {
 			if pattern == "/posts/:slug" {
 				return PageMeta{
@@ -199,7 +197,7 @@ func TestGoRustParity(t *testing.T) {
 	pubDir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
 	_ = os.MkdirAll(filepath.Join(pubDir, "assets"), 0755)
-	_ = os.WriteFile(filepath.Join(pubDir, ".vite", "manifest.json"), []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "index.html"), []byte(`<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>ParityApp</title><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "assets", "app.js"), []byte(`console.log("parity");`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("User-agent: *\nAllow: /\n"), 0644)
 
@@ -380,7 +378,7 @@ func TestGoRustDifferentialFuzz(t *testing.T) {
 	pubDir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
 	_ = os.MkdirAll(filepath.Join(pubDir, "assets"), 0755)
-	_ = os.WriteFile(filepath.Join(pubDir, ".vite", "manifest.json"), []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "index.html"), []byte(`<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>ParityApp</title><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "assets", "app.js"), []byte(`console.log(1);`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("ok\n"), 0644)
 
@@ -520,7 +518,7 @@ func TestGoRustMetamorphicInvariants(t *testing.T) {
 	pubDir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
 	_ = os.MkdirAll(filepath.Join(pubDir, "assets"), 0755)
-	_ = os.WriteFile(filepath.Join(pubDir, ".vite", "manifest.json"), []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "index.html"), []byte(`<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>ParityApp</title><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "assets", "app.js"), []byte(`console.log(1);`), 0644)
 
 	servers := map[string]string{
@@ -799,7 +797,7 @@ func TestGoRustTraceReplay(t *testing.T) {
 	pubDir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(pubDir, ".vite"), 0755)
 	_ = os.MkdirAll(filepath.Join(pubDir, "assets"), 0755)
-	_ = os.WriteFile(filepath.Join(pubDir, ".vite", "manifest.json"), []byte(`{"index.html":{"file":"assets/app.js"}}`), 0644)
+	_ = os.WriteFile(filepath.Join(pubDir, "index.html"), []byte(`<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>ParityApp</title><script type="module" src="/assets/app.js"></script></head><body><div id="root"></div></body></html>`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "assets", "app.js"), []byte(`console.log("parity");`), 0644)
 	_ = os.WriteFile(filepath.Join(pubDir, "robots.txt"), []byte("User-agent: *\nAllow: /\n"), 0644)
 

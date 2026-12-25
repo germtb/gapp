@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"html"
 	"log/slog"
 	"net/http"
@@ -25,6 +24,7 @@ import (
 const (
 	preloadTTL         = 10 * time.Second
 	maxPendingPreloads = 4096
+	defaultHTMLShell   = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body><div id="root"></div></body></html>`
 )
 
 var (
@@ -35,18 +35,6 @@ var (
 	hdrFrameDeny       = []string{"DENY"}
 	hdrReferrerPolicy  = []string{"strict-origin-when-cross-origin"}
 )
-
-type viteManifest map[string]viteManifestEntry
-
-type viteManifestEntry struct {
-	File string   `json:"file"`
-	CSS  []string `json:"css"`
-}
-
-type assets struct {
-	JS  string
-	CSS []string
-}
 
 type preloadedEntry struct {
 	method string
@@ -99,12 +87,8 @@ type PreloadEngineConfig struct {
 	Dispatcher     *Dispatcher
 	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
-	HtmlPath       string   // optional built index.html template (splits at </head> to inject preload script directly)
-	ManifestPath   string   // defaults to "public/.vite/manifest.json" (ignored when HtmlPath loads)
+	HtmlPath       string   // built index.html template (defaults to "<PublicDir>/index.html")
 	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
-	AppName        string   // defaults to APP_NAME env or "App"
-	Viewport       string   // defaults to "width=device-width, initial-scale=1.0"
-	ExtraHead      string   // optional raw HTML appended inside <head> (favicons, fonts, preload hints)
 	SkipPrefixes   []string // extra path prefixes excluded from SPA HTML fallback
 	AllowedMethods []string // optional allowlist of read-only RPC methods permitted during preload
 }
@@ -115,12 +99,8 @@ type PreloadEngine struct {
 	dispatcher     *Dispatcher
 	buildRequest   func(method string, params map[string]string) (proto.Message, error)
 	headFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
-	appName        string
-	viewport       string
-	extraHead      string
 	skipPrefixes   []string
 	allowedMethods map[string]struct{}
-	assets         assets
 	headPrefix     []byte
 	headSuffix     []byte
 	staticHTML     []byte
@@ -130,26 +110,15 @@ type PreloadEngine struct {
 	pending map[string]*pendingPreload
 }
 
-// NewPreloadEngine creates a PreloadEngine with pre-rendered HTML shell, root static file index, and sorted routes.
+// NewPreloadEngine creates a PreloadEngine from a built index.html template, root static files, and sorted routes.
 func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
-	manifestPath := config.ManifestPath
-	if manifestPath == "" {
-		manifestPath = "public/.vite/manifest.json"
-	}
 	publicDir := config.PublicDir
 	if publicDir == "" {
 		publicDir = "public"
 	}
-	appName := config.AppName
-	if appName == "" {
-		appName = os.Getenv("APP_NAME")
-	}
-	if appName == "" {
-		appName = "App"
-	}
-	viewport := config.Viewport
-	if viewport == "" {
-		viewport = "width=device-width, initial-scale=1.0"
+	htmlPath := config.HtmlPath
+	if htmlPath == "" {
+		htmlPath = filepath.Join(publicDir, "index.html")
 	}
 
 	var allowed map[string]struct{}
@@ -160,17 +129,11 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		}
 	}
 
-	var a assets
-	var prefix, suffix []byte
-	if config.HtmlPath != "" {
-		if raw, err := os.ReadFile(config.HtmlPath); err == nil {
-			prefix, suffix = splitHTMLTemplate(raw)
-		}
+	raw, err := os.ReadFile(htmlPath)
+	if err != nil || len(raw) == 0 {
+		raw = []byte(defaultHTMLShell)
 	}
-	if len(prefix) == 0 && len(suffix) == 0 {
-		a = loadAssetsFromManifest(manifestPath)
-		prefix, suffix = buildHTMLShell(PageMeta{Title: appName, Description: appName}, a, viewport, config.ExtraHead)
-	}
+	prefix, suffix := splitHTMLTemplate(raw)
 	staticHTML := make([]byte, len(prefix)+len(suffix))
 	copy(staticHTML, prefix)
 	copy(staticHTML[len(prefix):], suffix)
@@ -187,12 +150,8 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		dispatcher:     config.Dispatcher,
 		buildRequest:   config.BuildRequest,
 		headFunc:       config.HeadFunc,
-		appName:        appName,
-		viewport:       viewport,
-		extraHead:      config.ExtraHead,
 		skipPrefixes:   slices.Clone(config.SkipPrefixes),
 		allowedMethods: allowed,
-		assets:         a,
 		headPrefix:     prefix,
 		headSuffix:     suffix,
 		staticHTML:     staticHTML,
@@ -245,22 +204,40 @@ func compileRoute(spec RouteSpec) compiledRoute {
 	return compiledRoute{spec: spec, segments: segs, hasParams: hasParams}
 }
 
-func appendHeadPrefix(dst []byte, meta PageMeta, a assets, viewport, extraHead string) []byte {
-	title := html.EscapeString(meta.Title)
-	desc := html.EscapeString(meta.Description)
-	js := html.EscapeString(a.JS)
+func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
+	if meta.Title != "" {
+		lower := strings.ToLower(string(prefix))
+		if s := strings.Index(lower, "<title>"); s != -1 {
+			if e := strings.Index(lower[s:], "</title>"); e != -1 {
+				dst = append(dst, prefix[:s]...)
+				dst = append(dst, `<title>`...)
+				dst = append(dst, html.EscapeString(meta.Title)...)
+				dst = append(dst, `</title>`...)
+				dst = append(dst, prefix[s+e+len("</title>"):]...)
+			} else {
+				dst = append(dst, prefix...)
+			}
+		} else {
+			dst = append(dst, prefix...)
+			dst = append(dst, `<title>`...)
+			dst = append(dst, html.EscapeString(meta.Title)...)
+			dst = append(dst, `</title>`...)
+		}
+	} else {
+		dst = append(dst, prefix...)
+	}
 
-	dst = append(dst, `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="`...)
-	dst = append(dst, html.EscapeString(viewport)...)
-	dst = append(dst, `" /><title>`...)
-	dst = append(dst, title...)
-	dst = append(dst, `</title>`...)
-	if desc != "" {
+	if meta.Description != "" {
+		desc := html.EscapeString(meta.Description)
 		dst = append(dst, `<meta name="description" content="`...)
 		dst = append(dst, desc...)
-		dst = append(dst, `"><meta property="og:title" content="`...)
-		dst = append(dst, title...)
-		dst = append(dst, `"><meta property="og:description" content="`...)
+		dst = append(dst, `">`...)
+		if meta.Title != "" {
+			dst = append(dst, `<meta property="og:title" content="`...)
+			dst = append(dst, html.EscapeString(meta.Title)...)
+			dst = append(dst, `">`...)
+		}
+		dst = append(dst, `<meta property="og:description" content="`...)
 		dst = append(dst, desc...)
 		dst = append(dst, `">`...)
 	}
@@ -274,49 +251,7 @@ func appendHeadPrefix(dst []byte, meta PageMeta, a assets, viewport, extraHead s
 		dst = append(dst, html.EscapeString(meta.Canonical)...)
 		dst = append(dst, `">`...)
 	}
-	if extraHead != "" {
-		dst = append(dst, extraHead...)
-	}
-	dst = append(dst, `<link rel="modulepreload" crossorigin href="`...)
-	dst = append(dst, js...)
-	dst = append(dst, `">`...)
-	for _, css := range a.CSS {
-		dst = append(dst, `<link rel="stylesheet" crossorigin href="`...)
-		dst = append(dst, html.EscapeString(css)...)
-		dst = append(dst, `">`...)
-	}
 	return dst
-}
-
-func buildHTMLShell(meta PageMeta, a assets, viewport, extraHead string) (prefix, suffix []byte) {
-	prefix = appendHeadPrefix(make([]byte, 0, 512), meta, a, viewport, extraHead)
-	suffix = []byte(`<script type="module" crossorigin src="` + html.EscapeString(a.JS) + `"></script></head><body><div id="root"></div></body></html>`)
-	return prefix, suffix
-}
-
-func loadAssetsFromManifest(manifestPath string) assets {
-	a := assets{JS: "/assets/index.js"}
-
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		slog.Debug("Vite manifest not found, using default assets", "path", manifestPath)
-		return a
-	}
-
-	var manifest viteManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		slog.Error("Failed to parse Vite manifest", "error", err)
-		return a
-	}
-
-	if entry, ok := manifest["index.html"]; ok {
-		a.JS = "/" + entry.File
-		for _, css := range entry.CSS {
-			a.CSS = append(a.CSS, "/"+css)
-		}
-		slog.Info("Loaded assets from Vite manifest", "js", a.JS, "css", a.CSS)
-	}
-	return a
 }
 
 // ServeHTML serves root public files (favicon.ico, robots.txt) or flushes the HTML shell with in-flight binary preloads.
@@ -372,13 +307,7 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 			pattern = route.spec.Pattern
 		}
 		meta := p.headFunc(r, pattern, routeParams)
-		if meta.Title == "" {
-			meta.Title = p.appName
-		}
-		if meta.Description == "" {
-			meta.Description = meta.Title
-		}
-		buf = appendHeadPrefix(buf, meta, p.assets, p.viewport, p.extraHead)
+		buf = appendPageMeta(buf, p.headPrefix, meta)
 	} else {
 		buf = append(buf, p.headPrefix...)
 	}

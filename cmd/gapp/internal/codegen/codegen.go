@@ -138,8 +138,9 @@ func WriteResponse(resp *pluginpb.CodeGeneratorResponse, outDir string) ([]strin
 	return files, nil
 }
 
-func indexMessageFiles(req *pluginpb.CodeGeneratorRequest) map[string]*descriptorpb.FileDescriptorProto {
-	byMsg := make(map[string]*descriptorpb.FileDescriptorProto)
+func indexMessages(req *pluginpb.CodeGeneratorRequest) (map[string]*descriptorpb.FileDescriptorProto, map[string]*descriptorpb.DescriptorProto) {
+	byFile := make(map[string]*descriptorpb.FileDescriptorProto)
+	byDesc := make(map[string]*descriptorpb.DescriptorProto)
 	for _, fd := range req.ProtoFile {
 		prefix := "."
 		if pkg := fd.GetPackage(); pkg != "" {
@@ -149,7 +150,8 @@ func indexMessageFiles(req *pluginpb.CodeGeneratorRequest) map[string]*descripto
 		walk = func(scope string, msgs []*descriptorpb.DescriptorProto) {
 			for _, m := range msgs {
 				full := scope + m.GetName()
-				byMsg[full] = fd
+				byFile[full] = fd
+				byDesc[full] = m
 				if len(m.NestedType) > 0 {
 					walk(full+".", m.NestedType)
 				}
@@ -157,7 +159,7 @@ func indexMessageFiles(req *pluginpb.CodeGeneratorRequest) map[string]*descripto
 		}
 		walk(prefix, fd.MessageType)
 	}
-	return byMsg
+	return byFile, byDesc
 }
 
 func parseGoPackage(goPkg string) (importPath, alias string) {
@@ -226,7 +228,7 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 		return ""
 	}
 
-	msgFiles := indexMessageFiles(req)
+	msgFiles, _ := indexMessages(req)
 	svcGoPkg, _ := parseGoPackage(svcFD.GetOptions().GetGoPackage())
 
 	extraImports := make(map[string]string) // importPath -> alias
@@ -319,7 +321,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		targetSet[f] = struct{}{}
 	}
 
-	msgFiles := indexMessageFiles(req)
+	msgFiles, _ := indexMessages(req)
 
 	type unaryRPC struct {
 		qualified, reqType, respType string

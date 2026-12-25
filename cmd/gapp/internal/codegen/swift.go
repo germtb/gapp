@@ -56,8 +56,7 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 	for _, f := range protoFiles {
 		targetSet[f] = struct{}{}
 	}
-	msgFiles := indexMessageFiles(req)
-	msgDescs := indexMessageDescs(req)
+	msgFiles, msgDescs := indexMessages(req)
 
 	// Validate configured identityFields up front so bad config fails codegen immediately
 	customIdent := make(map[string]string, len(opt.IdentityFields)) // ".pkg.Msg" -> fieldName

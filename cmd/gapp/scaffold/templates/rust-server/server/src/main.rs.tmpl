@@ -62,7 +62,6 @@ async fn main() {
         routes: pb::preload_routes::route_preloads(),
         dispatcher: Some(Arc::clone(&dispatcher)),
         build_request: Some(Arc::new(build_preload_request)),
-        app_name: "<<.Name>>".to_string(),
         ..Default::default()
     });
 

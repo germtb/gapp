@@ -249,6 +249,25 @@ func (d *Dispatcher) emit(ctx context.Context, ev RpcEvent) {
 	}
 }
 
+func (d *Dispatcher) recordEvent(r *http.Request, method string, source RpcSource, start time.Time, status int, errCode string, reqLen, respLen int) {
+	if len(d.observers) == 0 {
+		return
+	}
+	if method == "" {
+		method = UnknownRPCMethod
+	}
+	d.emit(r.Context(), RpcEvent{
+		Method:        method,
+		Source:        source,
+		Duration:      time.Since(start),
+		Status:        status,
+		ErrorCode:     errCode,
+		RequestBytes:  reqLen,
+		ResponseBytes: respLen,
+		RequestID:     extractRequestID(r),
+	})
+}
+
 func extractRequestID(r *http.Request) string {
 	id := strings.TrimSpace(r.Header.Get("X-Request-ID"))
 	if len(id) > maxRequestIDLen {
@@ -285,20 +304,12 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 		if fh, ok := d.fastHandlers[method]; ok {
 			out, err = fh(r.Context(), body, dst)
 			if observe {
-				ev := RpcEvent{
-					Method:       method,
-					Source:       source,
-					Duration:     time.Since(start),
-					Status:       http.StatusOK,
-					RequestBytes: len(body),
-					RequestID:    extractRequestID(r),
-				}
 				if err != nil {
-					ev.Status, ev.ErrorCode = classifyErr(err)
+					st, code := classifyErr(err)
+					d.recordEvent(r, method, source, start, st, code, len(body), 0)
 				} else {
-					ev.ResponseBytes = len(out) - len(dst)
+					d.recordEvent(r, method, source, start, http.StatusOK, "", len(body), len(out)-len(dst))
 				}
-				d.emit(r.Context(), ev)
 			}
 			return out, err
 		}
@@ -310,20 +321,12 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	req := r.WithContext(context.WithValue(r.Context(), rpcMethodKey, method))
 	out, err = d.chain(dw, req, body)
 	if observe {
-		ev := RpcEvent{
-			Method:       d.resolvedLabel(method),
-			Source:       source,
-			Duration:     time.Since(start),
-			Status:       http.StatusOK,
-			RequestBytes: len(body),
-			RequestID:    extractRequestID(r),
-		}
 		if err != nil {
-			ev.Status, ev.ErrorCode = classifyErr(err)
+			st, code := classifyErr(err)
+			d.recordEvent(r, d.resolvedLabel(method), source, start, st, code, len(body), 0)
 		} else {
-			ev.ResponseBytes = len(out)
+			d.recordEvent(r, d.resolvedLabel(method), source, start, http.StatusOK, "", len(body), len(out))
 		}
-		d.emit(r.Context(), ev)
 	}
 	if err != nil {
 		return nil, err
@@ -427,18 +430,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			slog.Error("RPC handler panicked", "panic", rec, "method", method, "stack", string(debug.Stack()))
 			writeRpcError(w, ErrInternal("Internal server error"))
 			if observe {
-				if resolvedMethod == "" {
-					resolvedMethod = UnknownRPCMethod
-				}
-				d.emit(r.Context(), RpcEvent{
-					Method:       resolvedMethod,
-					Source:       RpcSourceHTTP,
-					Duration:     time.Since(start),
-					Status:       http.StatusInternalServerError,
-					ErrorCode:    CodeInternal,
-					RequestBytes: reqLen,
-					RequestID:    extractRequestID(r),
-				})
+				d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusInternalServerError, CodeInternal, reqLen, 0)
 			}
 		}
 	}()
@@ -466,14 +458,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		_, _ = w.Write([]byte(`{"code":"VALIDATION_ERROR","message":"Content-Type must be application/x-protobuf"}`))
 		if observe {
-			d.emit(r.Context(), RpcEvent{
-				Method:    resolvedMethod,
-				Source:    RpcSourceHTTP,
-				Duration:  time.Since(start),
-				Status:    http.StatusUnsupportedMediaType,
-				ErrorCode: CodeValidationError,
-				RequestID: extractRequestID(r),
-			})
+			d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusUnsupportedMediaType, CodeValidationError, 0, 0)
 		}
 		return
 	}
@@ -481,14 +466,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if d.cors == nil && isCrossSiteRequest(r) {
 		writeRpcError(w, ErrPermissionDenied("cross-site request blocked"))
 		if observe {
-			d.emit(r.Context(), RpcEvent{
-				Method:    resolvedMethod,
-				Source:    RpcSourceHTTP,
-				Duration:  time.Since(start),
-				Status:    http.StatusForbidden,
-				ErrorCode: CodePermissionDenied,
-				RequestID: extractRequestID(r),
-			})
+			d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusForbidden, CodePermissionDenied, 0, 0)
 		}
 		return
 	}
@@ -496,14 +474,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if method == "" {
 		writeRpcError(w, ErrValidation("missing RPC method"))
 		if observe {
-			d.emit(r.Context(), RpcEvent{
-				Method:    UnknownRPCMethod,
-				Source:    RpcSourceHTTP,
-				Duration:  time.Since(start),
-				Status:    http.StatusBadRequest,
-				ErrorCode: CodeValidationError,
-				RequestID: extractRequestID(r),
-			})
+			d.recordEvent(r, UnknownRPCMethod, RpcSourceHTTP, start, http.StatusBadRequest, CodeValidationError, 0, 0)
 		}
 		return
 	}
@@ -523,28 +494,14 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				w.Header()["Content-Type"] = hdrContentTypeJSON
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 				if observe {
-					d.emit(r.Context(), RpcEvent{
-						Method:    resolvedMethod,
-						Source:    RpcSourceHTTP,
-						Duration:  time.Since(start),
-						Status:    http.StatusRequestEntityTooLarge,
-						ErrorCode: CodeInternal,
-						RequestID: extractRequestID(r),
-					})
+					d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusRequestEntityTooLarge, CodeInternal, 0, 0)
 				}
 				return
 			}
 			slog.Error("Failed to read request body", "error", bodyErr)
 			writeRpcError(w, ErrValidation("failed to read request body"))
 			if observe {
-				d.emit(r.Context(), RpcEvent{
-					Method:    resolvedMethod,
-					Source:    RpcSourceHTTP,
-					Duration:  time.Since(start),
-					Status:    http.StatusBadRequest,
-					ErrorCode: CodeValidationError,
-					RequestID: extractRequestID(r),
-				})
+				d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusBadRequest, CodeValidationError, 0, 0)
 			}
 			return
 		}
@@ -565,15 +522,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				writeHandlerError(w, method, len(body), err)
 				if observe {
 					st, code := classifyErr(err)
-					d.emit(r.Context(), RpcEvent{
-						Method:       resolvedMethod,
-						Source:       RpcSourceHTTP,
-						Duration:     time.Since(start),
-						Status:       st,
-						ErrorCode:    code,
-						RequestBytes: reqLen,
-						RequestID:    extractRequestID(r),
-					})
+					d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, st, code, reqLen, 0)
 				}
 				return
 			}
@@ -584,15 +533,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			respLen := len(out)
 			putBuf(respBp)
 			if observe {
-				d.emit(r.Context(), RpcEvent{
-					Method:        resolvedMethod,
-					Source:        RpcSourceHTTP,
-					Duration:      time.Since(start),
-					Status:        http.StatusOK,
-					RequestBytes:  reqLen,
-					ResponseBytes: respLen,
-					RequestID:     extractRequestID(r),
-				})
+				d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusOK, "", reqLen, respLen)
 			}
 			return
 		}
@@ -604,15 +545,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeHandlerError(w, method, len(body), err)
 		if observe {
 			st, code := classifyErr(err)
-			d.emit(r.Context(), RpcEvent{
-				Method:       resolvedMethod,
-				Source:       RpcSourceHTTP,
-				Duration:     time.Since(start),
-				Status:       st,
-				ErrorCode:    code,
-				RequestBytes: reqLen,
-				RequestID:    extractRequestID(r),
-			})
+			d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, st, code, reqLen, 0)
 		}
 		return
 	}
@@ -621,15 +554,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(responseBytes)
 	if observe {
-		d.emit(r.Context(), RpcEvent{
-			Method:        resolvedMethod,
-			Source:        RpcSourceHTTP,
-			Duration:      time.Since(start),
-			Status:        http.StatusOK,
-			RequestBytes:  reqLen,
-			ResponseBytes: len(responseBytes),
-			RequestID:     extractRequestID(r),
-		})
+		d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusOK, "", reqLen, len(responseBytes))
 	}
 }
 

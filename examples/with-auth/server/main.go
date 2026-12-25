@@ -106,7 +106,6 @@ func main() {
 	preload := gapp.NewPreloadEngine(gapp.PreloadEngineConfig{
 		Routes:     pb.RoutePreloads,
 		Dispatcher: dispatcher,
-		AppName:    "with-auth",
 	})
 
 	mux := http.NewServeMux()
