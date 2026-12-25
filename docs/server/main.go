@@ -277,6 +277,7 @@ func main() {
 			meta := gapp.PageMeta{
 				Title:       "gapp — Unified App Framework",
 				Description: "Native UI on every platform. One protobuf core underneath — one gapp server, web app, and native mobile & desktop clients.",
+				OGImage:     baseURL + "/og-image.png",
 			}
 			if baseURL != "" {
 				meta.Canonical = baseURL + "/"

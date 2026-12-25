@@ -263,6 +263,7 @@ export const router = new Router([
 export const routes = [{ path: "/posts/:slug", rpcs: [{ method: "app.Sdk/Shadow" }] }];
 `), 0644)
 	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
+  "$schema": "https://raw.githubusercontent.com/germtb/gapp/main/gapp.schema.json",
   "proto": "proto",
   "server": { "lang": "go", "dir": "server" },
   "clients": {

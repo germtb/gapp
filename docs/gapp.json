@@ -1,4 +1,5 @@
 {
+  "$schema": "../gapp.schema.json",
   "proto": "proto",
   "server": {
     "lang": "go",

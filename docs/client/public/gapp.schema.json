@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/germtb/gapp/main/gapp.schema.json",
+  "title": "gapp.json",
+  "description": "Project topology and codegen configuration for a gapp application.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URL for editor autocomplete and validation."
+    },
+    "proto": {
+      "type": "string",
+      "default": "proto",
+      "description": "Directory containing .proto schema files."
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Server layout, build targets, and server codegen options.",
+      "properties": {
+        "lang": {
+          "type": "string",
+          "enum": ["go", "rust"],
+          "description": "Server language (auto-detected from Cargo.toml vs main.go if omitted)."
+        },
+        "dir": {
+          "type": "string",
+          "default": "server",
+          "description": "Server source directory."
+        },
+        "out": {
+          "type": "string",
+          "description": "Generated server code directory (default: <dir>/generated for Go, <dir>/src/generated for Rust)."
+        },
+        "preloadOut": {
+          "type": "string",
+          "description": "Generated preload routes file path (default: <out>/preload_routes.{go,rs})."
+        },
+        "assets": {
+          "type": "string",
+          "description": "Built web assets directory bundled by `gapp build` (default: <dir>/public)."
+        },
+        "buildOut": {
+          "type": "string",
+          "default": "build",
+          "description": "Production output directory for `gapp build`."
+        },
+        "cargoPackage": {
+          "type": "string",
+          "description": "Rust Cargo workspace package name (-p)."
+        },
+        "cargoBin": {
+          "type": "string",
+          "description": "Rust Cargo binary target name (--bin)."
+        },
+        "sharedModels": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Rust: .proto files compiled in a shared models crate via gapp_build::compile_shared_models()."
+        },
+        "externPaths": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Rust: proto path -> Rust path mappings forwarded to prost_build::Config::extern_path."
+        },
+        "typeAttributes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Rust: proto path -> attribute mappings forwarded to prost_build::Config::type_attribute."
+        },
+        "fieldAttributes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "Rust: proto field path -> attribute mappings forwarded to prost_build::Config::field_attribute."
+        },
+        "btreeMap": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Rust: proto paths using BTreeMap instead of HashMap."
+        }
+      }
+    },
+    "clients": {
+      "type": "object",
+      "description": "Named client targets (e.g. web, admin, ios).",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["lang"],
+        "additionalProperties": false,
+        "properties": {
+          "lang": {
+            "type": "string",
+            "enum": ["ts", "swift"],
+            "description": "Client target language."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Client root directory (used by `gapp run --client` and `gapp build --client`)."
+          },
+          "out": {
+            "type": "string",
+            "description": "Generated client code output directory."
+          },
+          "routes": {
+            "type": "string",
+            "description": "TypeScript routes directory or file scanned for web preloads (set \"\" to opt out)."
+          },
+          "protos": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional subset of .proto files to generate for this client (transitive local imports included)."
+          },
+          "options": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Extra/override protoc plugin options (e.g. snakeToCamel=false or Visibility=Internal)."
+          },
+          "identityFields": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Swift: map of full proto message name -> scalar field name for SwiftUI Identifiable conformance."
+          }
+        }
+      }
+    }
+  }
+}

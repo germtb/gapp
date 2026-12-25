@@ -11,6 +11,7 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 
 ```json
 {
+  "$schema": "https://raw.githubusercontent.com/germtb/gapp/main/gapp.schema.json",
   "proto": "proto",
   "server": {
     "lang": "rust",
@@ -54,6 +55,7 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 
 | Field | Default | Description |
 |---|---|---|
+| `$schema` | *(optional)* | JSON Schema URL (`gapp.schema.json`) for VS Code / Cursor autocomplete |
 | `proto` | `proto` | Directory containing `.proto` files |
 | `server` | `server/` | Server layout, build targets, and server codegen config |
 | `clients` | `web` (`client/`) | Map of named client targets (each owns its `lang`, `dir`, `out`, and options) |

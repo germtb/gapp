@@ -129,7 +129,8 @@ func RunInit(args []string) error {
 	}
 
 	cfgFile := ProjectConfigFile{
-		Proto: "proto",
+		Schema: DefaultSchemaURL,
+		Proto:  "proto",
 		Server: &ServerConfig{
 			Lang: string(srvLang),
 			Dir:  "server",

@@ -39,8 +39,12 @@ type ClientConfig struct {
 	IdentityFields map[string]string `json:"identityFields,omitempty"` // Swift: proto full message name -> scalar field for Identifiable
 }
 
+// DefaultSchemaURL points IDE validators at the canonical gapp.json JSON Schema.
+const DefaultSchemaURL = "https://raw.githubusercontent.com/germtb/gapp/main/gapp.schema.json"
+
 // ProjectConfigFile represents optional gapp.json at a repository root.
 type ProjectConfigFile struct {
+	Schema  string                  `json:"$schema,omitempty"`
 	Proto   string                  `json:"proto,omitempty"`   // default: "proto"
 	Server  *ServerConfig           `json:"server,omitempty"`  // default: { dir: "server" }
 	Clients map[string]ClientConfig `json:"clients,omitempty"` // named client targets
