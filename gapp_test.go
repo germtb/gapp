@@ -16,7 +16,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -750,5 +752,93 @@ func TestResponseHeaderAndSetCookieHelpers(t *testing.T) {
 	d.ServeHTTP(recErr, newRpcReq("/rpc/cards.Account/Login", failBody))
 	if recErr.Code != http.StatusUnauthorized || len(recErr.Header().Values("Set-Cookie")) != 2 || recErr.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("err response: code=%d ct=%q cookies=%v", recErr.Code, recErr.Header().Get("Content-Type"), recErr.Header().Values("Set-Cookie"))
+	}
+}
+
+func TestCompressBypassesWebSocketUpgrade(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("/ws", HandleWs[wrapperspb.StringValue, *wrapperspb.StringValue](
+		WsConfig{},
+		func(ctx context.Context, conn *WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
+			msg, err := conn.Recv(ctx)
+			if err != nil {
+				return
+			}
+			_ = conn.Send(ctx, wrapperspb.String("ws:"+msg.Value))
+		},
+	))
+	srv := httptest.NewServer(Compress(mux))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	wsURL := strings.Replace(srv.URL, "http://", "ws://", 1) + "/ws"
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Accept-Encoding": []string{"gzip"}},
+	})
+	if err != nil {
+		t.Fatalf("WebSocket dial through Compress(mux) failed: %v", err)
+	}
+	defer conn.CloseNow()
+
+	payload, _ := proto.Marshal(wrapperspb.String("hi"))
+	if err := conn.Write(ctx, websocket.MessageBinary, payload); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, gotBytes, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var got wrapperspb.StringValue
+	_ = proto.Unmarshal(gotBytes, &got)
+	if got.Value != "ws:hi" {
+		t.Fatalf("got %q, want ws:hi", got.Value)
+	}
+}
+
+func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "app.Slow/Wait", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+			return wrapperspb.String("done"), nil
+		case <-ctx.Done():
+			return nil, ErrInternal("timeout")
+		}
+	})
+	Handle(d, "app.Posts/Get", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("post"), nil
+	})
+
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		Dispatcher:     d,
+		PreloadTimeout: 30 * time.Millisecond,
+		HeadFunc: func(_ *http.Request, _ string, _ map[string]string) PageMeta {
+			return PageMeta{Title: "Only Title"} // empty Description must still emit og:title!
+		},
+		Routes: []RouteSpec{
+			{Pattern: "/post", Rpcs: []RpcSpec{{Method: "app.Posts/Get"}}},
+			{Pattern: "/slow", Rpcs: []RpcSpec{{Method: "app.Slow/Wait", Inline: true}}},
+		},
+	})
+
+	w := httptest.NewRecorder()
+	pe.ServeHTML(w, httptest.NewRequest(http.MethodGet, "/post", nil))
+	htmlBody := w.Body.String()
+	if !strings.Contains(htmlBody, `<meta property="og:title" content="Only Title">`) {
+		t.Fatalf("missing og:title when Description empty: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, `window.__PRELOAD_METHODS__=["app.Posts/Get"];`) {
+		t.Fatalf("missing window.__PRELOAD_METHODS__: %s", htmlBody)
+	}
+
+	start := time.Now()
+	wSlow := httptest.NewRecorder()
+	pe.ServeHTML(wSlow, httptest.NewRequest(http.MethodGet, "/slow", nil))
+	if elapsed := time.Since(start); elapsed > 180*time.Millisecond {
+		t.Fatalf("PreloadTimeout(30ms) took %v", elapsed)
+	}
+	if strings.Contains(wSlow.Body.String(), "__PRELOAD_INLINE__") {
+		t.Fatalf("timed-out inline preload should be omitted")
 	}
 }

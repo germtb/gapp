@@ -530,6 +530,7 @@ async fn preload_global_inline_and_parallel_overlap() {
     assert!(html_cookie.contains("session=refreshed-alice"), "missing refreshed cookie: {html_cookie}");
     let h_auth = String::from_utf8(axum::body::to_bytes(r_auth.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(h_auth.contains("window.__PRELOAD_INLINE__=\""), "{h_auth}");
+    assert!(h_auth.contains(r#"window.__PRELOAD_METHODS__=["cards.Events/HallOfFame"];"#), "{h_auth}");
     assert!(h_auth.contains("window.__PRELOAD__=fetch("), "{h_auth}");
 
     // In-flight /__preload?id=... forwards parallel RPC Set-Cookie

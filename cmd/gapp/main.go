@@ -36,6 +36,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
 			os.Exit(1)
 		}
+	case "call":
+		if err := cmd.RunCall(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
+			os.Exit(1)
+		}
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -56,6 +61,7 @@ Commands:
   codegen        Run proto codegen (Go + TypeScript)
   run [path]     Start server and client dev server
   build [path]   Build for production
+  call           Invoke a binary protobuf RPC from the CLI with JSON input/output
   help           Show this help message
 
 Init Options:

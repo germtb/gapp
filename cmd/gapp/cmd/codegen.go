@@ -268,11 +268,22 @@ func RunCodegen(args []string) error {
 		}
 	}
 
-	// Step 4: Always emit a valid preload routes file (even if routesDir does not exist)
+	// Step 4: Always emit a valid preload routes file (explicit gapp.json `preloads` takes precedence over TS route scanning)
 	if preloadOut != "" {
 		var routes []codegen.RoutePreload
 		var globals []codegen.RpcSpec
-		if routesDir != "" {
+		if layout.Preloads != nil && !setFlags["routes-dir"] {
+			for _, g := range layout.Preloads.Global {
+				globals = append(globals, codegen.RpcSpec{Method: g.Method, Params: g.Params, Inline: g.Inline})
+			}
+			for _, r := range layout.Preloads.Routes {
+				rp := codegen.RoutePreload{Path: r.Path}
+				for _, s := range r.Rpcs {
+					rp.Rpcs = append(rp.Rpcs, codegen.RpcSpec{Method: s.Method, Params: s.Params, Inline: s.Inline})
+				}
+				routes = append(routes, rp)
+			}
+		} else if routesDir != "" {
 			if _, err := os.Stat(routesDir); err == nil {
 				var err error
 				routes, globals, err = codegen.ScanPreloads(routesDir)

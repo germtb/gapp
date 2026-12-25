@@ -1,15 +1,16 @@
 # gapp
 
-Full-stack protobuf RPC framework with Go & Rust servers, TypeScript/React web clients, and a SwiftPM iOS/macOS client.
+Minimal multiplatform application structure built on a single `.proto` contract: single-binary Go or Rust servers, batched binary preloading without Node SSR, typed binary WebSockets, a 13 KB web client, and a native Swift client.
+
+> Live docs (running on a single Go gapp binary): **https://gapp.5-222-32-14.nip.io**
 
 ## Features
 
-- **Type-safe RPCs** — Single `.proto` schema generates Go, Rust, TypeScript (`RpcCallOptions`), and Swift (`GappCallOptions`) interfaces over canonical `POST /rpc/<pkg>.<Service>/<Method>`
-- **Code generation** — Single `gapp codegen` command compiles `proto/` with embedded `protocompile` (no `protoc` needed) and configures Go, Rust, TS, Swift, and preload routes via `gapp.json`
-- **Binary preloading** — Serves built Vite `index.html` with parallel binary `/__preload` fetches plus optional synchronous `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`), hydrated via a single `hydrate(registry, router)` call
-- **Typed protobuf WebSockets** — Binary-frame WebSockets across Go (`HandleWs`), Rust (`GappApp::ws`), TypeScript (`createRpcWebSocket`), and Swift (`GappWebSocket`) with header/subprotocol auth (never URL tokens), deadlines, and jittered reconnect
-- **Client routing & React bindings** — Flat typed router (`globalRpcs`, selective revalidation, cancellation) + `RouterProvider`, `Link`, `RouteView`, `useStore`, `useParams`, `useSearchParams`, `useNavigate`
-- **Production defaults** — Pooled gzip (`gapp.Compress`), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability (`Observe` / `observe` + Axum response extensions), and response headers / `SetCookie` helpers
+- **Single `.proto` contract, zero `protoc` required** — Compiles `proto/` with embedded `protocompile` / `protox` into Go interfaces, Rust Axum/Prost traits (`gapp-build`), TypeScript (`RpcCallOptions`), and Swift (`GappCallOptions`, `Identifiable`) over canonical `POST /rpc/<pkg>.<Service>/<Method>`
+- **Batched binary preloading without Node SSR** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`). Works via one-line `hydrate(registry, router)` or framework-agnostic `withPreload(transport)` (for TanStack Query, SWR, Zustand, or plain clients)
+- **Typed binary WebSockets** — Full-duplex protobuf frames across Go (`HandleWs`), Rust (`GappApp::ws`), TypeScript (`createRpcWebSocket`), and Swift (`GappWebSocket`) with header/cookie/subprotocol auth (never `?token=` in URLs), deadlines, and jittered reconnect
+- **Light client-side runtime** — `@gapp/client` (11.2 KB gz, 0 deps) + `@gapp/react` (1.8 KB gz), or bring your own client router/query layer with `withPreload(transport)` + `gapp.json` `preloads`
+- **Production defaults** — Pooled gzip (`gapp.Compress`, WebSocket-safe), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers (including preload cookie forwarding), and `gapp call` CLI inspector
 
 ## Quick Start
 
@@ -83,6 +84,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 | `gapp codegen` | Generate Go/Rust + TypeScript + optional Swift from `proto/` (`--project`, `--proto`, `--backend`, `--swift-out`, `--preload-only`) |
 | `gapp run [path]` | Start Go or Rust server + Vite dev server with hot reload (`-p`/`--port`) |
 | `gapp build [path]` | Build single production binary + assets (`-o`) |
+| `gapp call <url> <pkg.Svc/Method> [json]` | Invoke a binary protobuf RPC from the CLI using JSON input/output |
 
 ## Deployment
 

@@ -23,9 +23,10 @@ import (
 )
 
 const (
-	preloadTTL         = 10 * time.Second
-	maxPendingPreloads = 4096
-	defaultHTMLShell   = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body><div id="root"></div></body></html>`
+	preloadTTL            = 10 * time.Second
+	defaultPreloadTimeout = 2 * time.Second
+	maxPendingPreloads    = 4096
+	defaultHTMLShell      = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body><div id="root"></div></body></html>`
 )
 
 var (
@@ -59,11 +60,12 @@ type compiledSegment struct {
 }
 
 type compiledRoute struct {
-	spec         RouteSpec
-	segments     []compiledSegment
-	hasParams    bool
-	inlineRpcs   []RpcSpec
-	parallelRpcs []RpcSpec
+	spec              RouteSpec
+	segments          []compiledSegment
+	hasParams         bool
+	inlineRpcs        []RpcSpec
+	parallelRpcs      []RpcSpec
+	parallelMethodsJS []byte
 }
 
 // RouteSpec defines preload configuration for a route pattern.
@@ -98,24 +100,27 @@ type PreloadEngineConfig struct {
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
 	HtmlPath       string   // built index.html template (defaults to "<PublicDir>/index.html")
 	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
-	SkipPrefixes   []string // extra path prefixes excluded from SPA HTML fallback
-	AllowedMethods []string // optional allowlist of read-only RPC methods permitted during preload
+	SkipPrefixes   []string      // extra path prefixes excluded from SPA HTML fallback
+	AllowedMethods []string      // optional allowlist of read-only RPC methods permitted during preload
+	PreloadTimeout time.Duration // max execution time per preload batch (defaults to 2s)
 }
 
 // PreloadEngine handles route-based binary RPC preloading and early-flushed HTML serving.
 type PreloadEngine struct {
-	routes         []compiledRoute
-	globalInline   []RpcSpec
-	globalParallel []RpcSpec
-	dispatcher     *Dispatcher
-	buildRequest   func(method string, params map[string]string) (proto.Message, error)
-	headFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
-	skipPrefixes   []string
-	allowedMethods map[string]struct{}
-	headPrefix     []byte
-	headSuffix     []byte
-	staticHTML     []byte
-	staticFiles    map[string]string // "/favicon.ico" -> "public/favicon.ico"
+	routes            []compiledRoute
+	globalInline      []RpcSpec
+	globalParallel    []RpcSpec
+	globalMethodsJS   []byte
+	dispatcher        *Dispatcher
+	buildRequest      func(method string, params map[string]string) (proto.Message, error)
+	headFunc          func(r *http.Request, pattern string, params map[string]string) PageMeta
+	skipPrefixes      []string
+	allowedMethods    map[string]struct{}
+	preloadTimeout    time.Duration
+	headPrefix        []byte
+	headSuffix        []byte
+	staticHTML        []byte
+	staticFiles       map[string]string // "/favicon.ico" -> "public/favicon.ico"
 
 	mu      sync.Mutex
 	pending map[string]*pendingPreload
@@ -158,6 +163,11 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		}
 	}
 
+	preloadTimeout := config.PreloadTimeout
+	if preloadTimeout <= 0 {
+		preloadTimeout = defaultPreloadTimeout
+	}
+
 	sorted := slices.Clone(config.Routes)
 	slices.SortFunc(sorted, compareRouteSpec)
 	compiled := make([]compiledRoute, len(sorted))
@@ -166,19 +176,21 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 	}
 
 	return &PreloadEngine{
-		routes:         compiled,
-		globalInline:   globalInline,
-		globalParallel: globalParallel,
-		dispatcher:     config.Dispatcher,
-		buildRequest:   config.BuildRequest,
-		headFunc:       config.HeadFunc,
-		skipPrefixes:   slices.Clone(config.SkipPrefixes),
-		allowedMethods: allowed,
-		headPrefix:     prefix,
-		headSuffix:     suffix,
-		staticHTML:     staticHTML,
-		staticFiles:    indexRootStaticFiles(publicDir),
-		pending:        make(map[string]*pendingPreload),
+		routes:          compiled,
+		globalInline:    globalInline,
+		globalParallel:  globalParallel,
+		globalMethodsJS: buildPreloadMethodsJS(globalParallel),
+		dispatcher:      config.Dispatcher,
+		buildRequest:    config.BuildRequest,
+		headFunc:        config.HeadFunc,
+		skipPrefixes:    slices.Clone(config.SkipPrefixes),
+		allowedMethods:  allowed,
+		preloadTimeout:  preloadTimeout,
+		headPrefix:      prefix,
+		headSuffix:      suffix,
+		staticHTML:      staticHTML,
+		staticFiles:     indexRootStaticFiles(publicDir),
+		pending:         make(map[string]*pendingPreload),
 	}
 }
 
@@ -233,12 +245,38 @@ func compileRoute(spec RouteSpec, globalInline, globalParallel []RpcSpec) compil
 		}
 	}
 	return compiledRoute{
-		spec:         spec,
-		segments:     segs,
-		hasParams:    hasParams,
-		inlineRpcs:   inlineRpcs,
-		parallelRpcs: parallelRpcs,
+		spec:              spec,
+		segments:          segs,
+		hasParams:         hasParams,
+		inlineRpcs:        inlineRpcs,
+		parallelRpcs:      parallelRpcs,
+		parallelMethodsJS: buildPreloadMethodsJS(parallelRpcs),
 	}
+}
+
+func buildPreloadMethodsJS(specs []RpcSpec) []byte {
+	if len(specs) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("window.__PRELOAD_METHODS__=[")
+	seen := make(map[string]struct{}, len(specs))
+	first := true
+	for _, s := range specs {
+		if _, dup := seen[s.Method]; dup {
+			continue
+		}
+		seen[s.Method] = struct{}{}
+		if !first {
+			b.WriteByte(',')
+		}
+		first = false
+		b.WriteByte('"')
+		b.WriteString(strings.ReplaceAll(strings.ReplaceAll(s.Method, `\`, `\\`), `"`, `\"`))
+		b.WriteByte('"')
+	}
+	b.WriteString("];")
+	return []byte(b.String())
 }
 
 func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
@@ -260,6 +298,9 @@ func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
 			dst = append(dst, html.EscapeString(meta.Title)...)
 			dst = append(dst, `</title>`...)
 		}
+		dst = append(dst, `<meta property="og:title" content="`...)
+		dst = append(dst, html.EscapeString(meta.Title)...)
+		dst = append(dst, `">`...)
 	} else {
 		dst = append(dst, prefix...)
 	}
@@ -268,13 +309,7 @@ func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
 		desc := html.EscapeString(meta.Description)
 		dst = append(dst, `<meta name="description" content="`...)
 		dst = append(dst, desc...)
-		dst = append(dst, `">`...)
-		if meta.Title != "" {
-			dst = append(dst, `<meta property="og:title" content="`...)
-			dst = append(dst, html.EscapeString(meta.Title)...)
-			dst = append(dst, `">`...)
-		}
-		dst = append(dst, `<meta property="og:description" content="`...)
+		dst = append(dst, `"><meta property="og:description" content="`...)
 		dst = append(dst, desc...)
 		dst = append(dst, `">`...)
 	}
@@ -328,13 +363,16 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var inlineSpecs, parallelSpecs []RpcSpec
+	var parallelMethodsJS []byte
 	if p.dispatcher != nil {
 		if route != nil {
 			inlineSpecs = route.inlineRpcs
 			parallelSpecs = route.parallelRpcs
+			parallelMethodsJS = route.parallelMethodsJS
 		} else if len(p.routes) == 0 {
 			inlineSpecs = p.globalInline
 			parallelSpecs = p.globalParallel
+			parallelMethodsJS = p.globalMethodsJS
 		}
 	}
 
@@ -356,8 +394,10 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	var inlineB64 string
 	var inlineCookies []string
 	if len(inlineSpecs) > 0 {
+		inCtx, cancel := context.WithTimeout(r.Context(), p.preloadTimeout)
 		inlineBp := getBuf(0)
-		inlineData, cookies := p.executeSpecsBytes(r, inlineSpecs, routeParams, rawQuery, *inlineBp)
+		inlineData, cookies := p.executeSpecsBytes(r.WithContext(inCtx), inlineSpecs, routeParams, rawQuery, *inlineBp)
+		cancel()
 		*inlineBp = inlineData
 		inlineCookies = cookies
 		if len(inlineData) > 0 {
@@ -378,7 +418,7 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + len(inlineB64) + 256)
+	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + len(inlineB64) + len(parallelMethodsJS) + 256)
 	buf := *bp
 	if p.headFunc != nil {
 		pattern := ""
@@ -404,7 +444,9 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		}
 		escapedPath := url.QueryEscape(fullPath)
 
-		buf = append(buf, `<script>window.__PRELOAD__=fetch("/__preload?`...)
+		buf = append(buf, `<script>`...)
+		buf = append(buf, parallelMethodsJS...)
+		buf = append(buf, `window.__PRELOAD__=fetch("/__preload?`...)
 		if preloadID != "" {
 			buf = append(buf, `id=`...)
 			buf = append(buf, preloadID...)
@@ -452,7 +494,7 @@ func (p *PreloadEngine) startBackgroundPreload(r *http.Request, specs []RpcSpec,
 	p.pending[id] = entry
 	p.mu.Unlock()
 
-	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+	bgCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), p.preloadTimeout)
 	bgReq := r.Clone(bgCtx)
 
 	go func() {

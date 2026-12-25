@@ -25,10 +25,10 @@ var gzipRespWriterPool = sync.Pool{
 	New: func() any { return new(gzipResponseWriter) },
 }
 
-// Compress wraps an http.Handler with pooled gzip response compression.
+// Compress wraps an http.Handler with pooled gzip response compression (bypasses WebSocket upgrades).
 func Compress(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if r.Header.Get("Upgrade") != "" || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -69,12 +69,16 @@ type gzipResponseWriter struct {
 	bypass      bool
 }
 
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
 func (g *gzipResponseWriter) WriteHeader(code int) {
 	if g.wroteHeader {
 		return
 	}
 	g.wroteHeader = true
-	if code == http.StatusNoContent || code == http.StatusNotModified || g.Header().Get("Content-Encoding") != "" {
+	if code == http.StatusSwitchingProtocols || code == http.StatusNoContent || code == http.StatusNotModified || g.Header().Get("Content-Encoding") != "" {
 		g.bypass = true
 		g.ResponseWriter.WriteHeader(code)
 		return

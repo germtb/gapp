@@ -14,6 +14,7 @@ use tokio::sync::watch;
 use crate::rpc::{Dispatcher, RpcSource};
 
 const PRELOAD_TTL: Duration = Duration::from_secs(10);
+const DEFAULT_PRELOAD_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_PENDING_PRELOADS: usize = 4096;
 const DEFAULT_HTML_SHELL: &[u8] = br#"<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body><div id="root"></div></body></html>"#;
 
@@ -64,6 +65,8 @@ pub struct PreloadEngineConfig {
     pub public_dir: String,
     pub skip_prefixes: Vec<String>,
     pub allowed_methods: Option<HashSet<String>>,
+    /// Maximum execution duration for each preload batch (defaults to 2s).
+    pub preload_timeout: Duration,
 }
 
 impl Default for PreloadEngineConfig {
@@ -79,6 +82,7 @@ impl Default for PreloadEngineConfig {
             public_dir: "public".to_string(),
             skip_prefixes: Vec::new(),
             allowed_methods: None,
+            preload_timeout: DEFAULT_PRELOAD_TIMEOUT,
         }
     }
 }
@@ -97,6 +101,7 @@ struct CompiledRoute {
     segments: Vec<CompiledSegment>,
     inline_rpcs: Vec<RpcSpec>,
     parallel_rpcs: Vec<RpcSpec>,
+    parallel_methods_js: Vec<u8>,
 }
 
 #[derive(Clone, Default)]
@@ -121,12 +126,14 @@ pub struct PreloadEngine {
     routes: Vec<CompiledRoute>,
     global_inline: Vec<RpcSpec>,
     global_parallel: Vec<RpcSpec>,
+    global_methods_js: Vec<u8>,
     dispatcher: Option<Arc<Dispatcher>>,
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
     extend_context: Option<ExtendContextFn>,
     skip_prefixes: Vec<String>,
     allowed_methods: Option<HashSet<String>>,
+    preload_timeout: Duration,
     head_prefix: Vec<u8>,
     head_suffix: Vec<u8>,
     static_html: Bytes,
@@ -166,6 +173,13 @@ impl PreloadEngine {
             }
         }
 
+        let preload_timeout = if config.preload_timeout.is_zero() {
+            DEFAULT_PRELOAD_TIMEOUT
+        } else {
+            config.preload_timeout
+        };
+        let global_methods_js = build_preload_methods_js(&global_parallel);
+
         let mut sorted = config.routes;
         sorted.sort_by(compare_route_spec);
         let routes = sorted
@@ -177,12 +191,14 @@ impl PreloadEngine {
             routes,
             global_inline,
             global_parallel,
+            global_methods_js,
             dispatcher: config.dispatcher,
             build_request: config.build_request,
             head_func: config.head_func,
             extend_context: config.extend_context,
             skip_prefixes: config.skip_prefixes,
             allowed_methods: config.allowed_methods,
+            preload_timeout,
             head_prefix,
             head_suffix,
             static_html: Bytes::from(static_html),
@@ -213,17 +229,18 @@ impl PreloadEngine {
             StatusCode::OK
         };
 
-        let (inline_specs, parallel_specs): (&[RpcSpec], &[RpcSpec]) = if self.dispatcher.is_some() {
-            if let Some((r, _)) = &matched {
-                (&r.inline_rpcs, &r.parallel_rpcs)
-            } else if self.routes.is_empty() {
-                (&self.global_inline, &self.global_parallel)
+        let (inline_specs, parallel_specs, parallel_methods_js): (&[RpcSpec], &[RpcSpec], &[u8]) =
+            if self.dispatcher.is_some() {
+                if let Some((r, _)) = &matched {
+                    (&r.inline_rpcs, &r.parallel_rpcs, &r.parallel_methods_js)
+                } else if self.routes.is_empty() {
+                    (&self.global_inline, &self.global_parallel, &self.global_methods_js)
+                } else {
+                    (&[], &[], &[])
+                }
             } else {
-                (&[], &[])
-            }
-        } else {
-            (&[], &[])
-        };
+                (&[], &[], &[])
+            };
 
         if inline_specs.is_empty() && parallel_specs.is_empty() && self.head_func.is_none() {
             return html_response(status, self.static_html.clone(), &[]);
@@ -247,7 +264,7 @@ impl PreloadEngine {
 
         let (inline_b64, inline_cookies) = if !inline_specs.is_empty() {
             let result = tokio::time::timeout(
-                Duration::from_secs(2),
+                self.preload_timeout,
                 self.execute_specs(req.headers(), inline_specs, route_params, raw_query),
             )
             .await
@@ -270,6 +287,7 @@ impl PreloadEngine {
             self.head_prefix.len()
                 + self.head_suffix.len()
                 + inline_b64.as_ref().map_or(0, String::len)
+                + parallel_methods_js.len()
                 + 256,
         );
         if let Some(head_fn) = &self.head_func {
@@ -295,7 +313,9 @@ impl PreloadEngine {
                 format!("{path}?{raw_query}")
             };
             let escaped = query_escape(&full_path);
-            buf.extend_from_slice(br#"<script>window.__PRELOAD__=fetch("/__preload?"#);
+            buf.extend_from_slice(b"<script>");
+            buf.extend_from_slice(parallel_methods_js);
+            buf.extend_from_slice(br#"window.__PRELOAD__=fetch("/__preload?"#);
             if let Some(tok) = preload_id {
                 buf.extend_from_slice(b"id=");
                 buf.extend_from_slice(tok.as_bytes());
@@ -346,7 +366,7 @@ impl PreloadEngine {
         let engine = Arc::clone(self);
         tokio::spawn(async move {
             let result = tokio::time::timeout(
-                Duration::from_secs(2),
+                engine.preload_timeout,
                 engine.execute_specs(&headers, &specs, &route_params, &raw_query),
             )
             .await
@@ -409,7 +429,7 @@ impl PreloadEngine {
         }
 
         let result = tokio::time::timeout(
-            Duration::from_secs(2),
+            self.preload_timeout,
             self.execute_specs(req.headers(), specs, route_params, route_query),
         )
         .await
@@ -680,6 +700,9 @@ fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
             dst.extend_from_slice(title_esc.as_bytes());
             dst.extend_from_slice(b"</title>");
         }
+        dst.extend_from_slice(br#"<meta property="og:title" content=""#);
+        dst.extend_from_slice(title_esc.as_bytes());
+        dst.extend_from_slice(br#"">"#);
     } else {
         dst.extend_from_slice(prefix);
     }
@@ -688,13 +711,7 @@ fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
         let desc = html_escape(&meta.description);
         dst.extend_from_slice(br#"<meta name="description" content=""#);
         dst.extend_from_slice(desc.as_bytes());
-        dst.extend_from_slice(br#"">"#);
-        if !meta.title.is_empty() {
-            dst.extend_from_slice(br#"<meta property="og:title" content=""#);
-            dst.extend_from_slice(html_escape(&meta.title).as_bytes());
-            dst.extend_from_slice(br#"">"#);
-        }
-        dst.extend_from_slice(br#"<meta property="og:description" content=""#);
+        dst.extend_from_slice(br#""><meta property="og:description" content=""#);
         dst.extend_from_slice(desc.as_bytes());
         dst.extend_from_slice(br#"">"#);
     }
@@ -708,6 +725,35 @@ fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
         dst.extend_from_slice(html_escape(&meta.canonical).as_bytes());
         dst.extend_from_slice(br#"">"#);
     }
+}
+
+fn build_preload_methods_js(specs: &[RpcSpec]) -> Vec<u8> {
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let mut out = String::from("window.__PRELOAD_METHODS__=[");
+    let mut seen = HashSet::with_capacity(specs.len());
+    let mut first = true;
+    for s in specs {
+        if !seen.insert(s.method.as_str()) {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push('"');
+        for ch in s.method.chars() {
+            match ch {
+                '\\' => out.push_str(r"\\"),
+                '"' => out.push_str(r#"\""#),
+                _ => out.push(ch),
+            }
+        }
+        out.push('"');
+    }
+    out.push_str("];");
+    out.into_bytes()
 }
 
 fn compile_route(
@@ -746,11 +792,13 @@ fn compile_route(
             parallel_rpcs.push(r.clone());
         }
     }
+    let parallel_methods_js = build_preload_methods_js(&parallel_rpcs);
     CompiledRoute {
         spec,
         segments,
         inline_rpcs,
         parallel_rpcs,
+        parallel_methods_js,
     }
 }
 

@@ -33,23 +33,41 @@ type RustCodegenConfig struct {
 	SharedModels    []string          `json:"sharedModels,omitempty"`    // optional .proto files compiled in a shared models crate
 }
 
+type PreloadRpcConfig struct {
+	Method string            `json:"method"`
+	Params map[string]string `json:"params,omitempty"`
+	Inline bool              `json:"inline,omitempty"`
+}
+
+type PreloadRouteConfig struct {
+	Path string             `json:"path"`
+	Rpcs []PreloadRpcConfig `json:"rpcs,omitempty"`
+}
+
+// PreloadsConfig allows declaring preload routes explicitly in gapp.json (e.g. when using TanStack Router).
+type PreloadsConfig struct {
+	Global []PreloadRpcConfig   `json:"global,omitempty"`
+	Routes []PreloadRouteConfig `json:"routes,omitempty"`
+}
+
 // ProjectConfigFile represents optional gapp.json at a project root for custom layouts & Cargo workspaces.
 type ProjectConfigFile struct {
-	Backend      string        `json:"backend,omitempty"`      // "go" | "rust"
-	Proto        string        `json:"proto,omitempty"`        // default: "proto"
-	Server       string        `json:"server,omitempty"`       // default: "server"
-	Client       string        `json:"client,omitempty"`       // default: "client"
-	GoOut        string        `json:"goOut,omitempty"`        // default: "<server>/generated"
-	RustOut      string        `json:"rustOut,omitempty"`      // default: "<server>/src/generated"
-	TSOut        string        `json:"tsOut,omitempty"`        // default: "<client>/src/generated"
-	SwiftOut     string        `json:"swiftOut,omitempty"`     // optional
-	RoutesDir    string        `json:"routesDir,omitempty"`    // default: "<client>/src/routes"
-	PreloadOut   string        `json:"preloadOut,omitempty"`   // default: "<goOut>/preload_routes.go" or "<rustOut>/preload_routes.rs"
-	CargoPackage string        `json:"cargoPackage,omitempty"` // optional workspace member package (-p)
-	CargoBin     string        `json:"cargoBin,omitempty"`     // optional binary target (--bin)
-	AssetsDir    string        `json:"assetsDir,omitempty"`    // built client assets dir (default: "<server>/public")
-	BuildOut     string        `json:"buildOut,omitempty"`     // default: "build"
-	Codegen      CodegenConfig `json:"codegen,omitempty"`
+	Backend      string          `json:"backend,omitempty"`      // "go" | "rust"
+	Proto        string          `json:"proto,omitempty"`        // default: "proto"
+	Server       string          `json:"server,omitempty"`       // default: "server"
+	Client       string          `json:"client,omitempty"`       // default: "client"
+	GoOut        string          `json:"goOut,omitempty"`        // default: "<server>/generated"
+	RustOut      string          `json:"rustOut,omitempty"`      // default: "<server>/src/generated"
+	TSOut        string          `json:"tsOut,omitempty"`        // default: "<client>/src/generated"
+	SwiftOut     string          `json:"swiftOut,omitempty"`     // optional
+	RoutesDir    string          `json:"routesDir,omitempty"`    // default: "<client>/src/routes"
+	PreloadOut   string          `json:"preloadOut,omitempty"`   // default: "<goOut>/preload_routes.go" or "<rustOut>/preload_routes.rs"
+	CargoPackage string          `json:"cargoPackage,omitempty"` // optional workspace member package (-p)
+	CargoBin     string          `json:"cargoBin,omitempty"`     // optional binary target (--bin)
+	AssetsDir    string          `json:"assetsDir,omitempty"`    // built client assets dir (default: "<server>/public")
+	BuildOut     string          `json:"buildOut,omitempty"`     // default: "build"
+	Codegen      CodegenConfig   `json:"codegen,omitempty"`
+	Preloads     *PreloadsConfig `json:"preloads,omitempty"`
 }
 
 type resolvedLayout struct {
@@ -69,6 +87,7 @@ type resolvedLayout struct {
 	AssetsDir    string
 	BuildOut     string
 	Codegen      CodegenConfig
+	Preloads     *PreloadsConfig
 }
 
 func resolveFromRoot(root, p string) string {
@@ -171,6 +190,7 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 		AssetsDir:    assetsDir,
 		BuildOut:     buildOut,
 		Codegen:      cfg.Codegen,
+		Preloads:     cfg.Preloads,
 	}, nil
 }
 

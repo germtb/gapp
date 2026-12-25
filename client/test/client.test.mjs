@@ -8,6 +8,8 @@ import {
   createRpcTransport,
   createRpcWebSocket,
   hydratePreloaded,
+  readInlinePreloads,
+  withPreload,
 } from "../dist/index.js";
 
 function encodeBinaryBatch(entries) {
@@ -1517,6 +1519,61 @@ test("hydratePreloaded hydrates inline synchronously on frame 0, then parallel +
     assert.equal(getMeCalls, 1);
   } finally {
     router.cleanup();
+    delete globalThis.window;
+  }
+});
+
+test("withPreload wraps RpcTransport one-shot for framework-agnostic clients (TanStack Query, SWR, plain clients)", async () => {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const batchBuf = encodeBinaryBatch([
+    { method: "app.Posts/GetPost", req: "slug=42", resp: "preloaded-post-42" },
+  ]);
+
+  let resolvePreload;
+  globalThis.window = {
+    __PRELOAD_METHODS__: ["app.Posts/GetPost"],
+    __PRELOAD__: new Promise((r) => {
+      resolvePreload = () => r(batchBuf);
+    }),
+  };
+
+  const networkCalls = [];
+  const baseTransport = {
+    async request(service, method, data) {
+      networkCalls.push(`${service}/${method}:${dec.decode(data)}`);
+      return enc.encode(`net:${method}:${dec.decode(data)}`);
+    },
+  };
+
+  try {
+    const transport = withPreload(baseTransport);
+
+    // Non-preloaded RPC / mutation bypasses pending /__preload immediately!
+    const mutRes = await transport.request("app.Posts", "CreatePost", enc.encode("new"));
+    assert.equal(dec.decode(mutRes), "net:CreatePost:new");
+    assert.equal(networkCalls.length, 1);
+
+    // Preloaded RPC awaits in-flight /__preload and returns binary bytes one-shot with ZERO network call
+    const p1 = transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
+    resolvePreload();
+    assert.equal(dec.decode(await p1), "preloaded-post-42");
+    assert.equal(networkCalls.length, 1);
+
+    // Second call for same method hits real transport (one-shot consumed!)
+    const p2 = await transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
+    assert.equal(dec.decode(p2), "net:GetPost:slug=42");
+    assert.equal(networkCalls.length, 2);
+
+    // readInlinePreloads works synchronously without StoreRegistry
+    const inlineBuf = encodeBinaryBatch([{ method: "app.Account/GetMe", req: "", resp: "alice" }]);
+    globalThis.window.__PRELOAD_INLINE__ = Buffer.from(inlineBuf).toString("base64");
+    const inline = readInlinePreloads(
+      { "app.Account/GetMe": (b) => dec.decode(b) },
+      { "app.Account/GetMe": (b) => dec.decode(b) },
+    );
+    assert.deepEqual(inline, [{ method: "app.Account/GetMe", request: {}, response: "alice" }]);
+  } finally {
     delete globalThis.window;
   }
 });

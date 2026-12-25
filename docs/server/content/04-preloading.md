@@ -56,11 +56,20 @@ createRoot(document.getElementById("root")!).render(<App />);
 1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into `registry` before returning — so `createRoot().render()` already has frame-0 data on its very first render.
 2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into `registry`, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
 
-## HTML templates, SEO, and `Set-Cookie`
+## Using with TanStack Query, SWR, or custom clients
+
+You do **not** have to use gapp's `Store` or `Router` to benefit from binary preloading:
+
+- Wrap your transport with `withPreload(transport)` — it reads `window.__PRELOAD_METHODS__` and intercepts matching calls one-shot from the in-flight `/__preload` binary batch with zero generated decoder maps.
+- Use `readInlinePreloads(requestDecoders, responseDecoders)` before `createRoot().render()` to seed external caches (e.g. `queryClient.setQueryData(...)`) synchronously on frame 0.
+- Declare preload routes directly in `gapp.json` under `"preloads"` if you use TanStack Router or React Router instead of gapp's route scanner.
+
+## HTML templates, SEO, timeouts & multi-replica notes
 
 - `PreloadEngine` reads your built Vite `index.html` (`HtmlPath` / `html_path`, defaulting to `<public_dir>/index.html`) and injects only preload tags before `</head>`.
-- `HeadFunc` / `head_func` injects per-route `<title>`, `<meta name="description">`, Open Graph tags, and `<link rel="canonical">`.
-- Unmatched routes return a real HTTP `404` status alongside the SPA shell.
+- `HeadFunc` / `head_func` injects per-route `<title>`, `og:title`, `<meta name="description">`, `og:description`, `og:image`, and `<link rel="canonical">`.
+- Configure `PreloadTimeout` / `preload_timeout` (defaults to `2s`) to bound preload RPC latency.
+- On a single binary or behind sticky sessions, `GET /__preload?id=...` reuses the exact in-flight task started during `GET /`. Behind a non-sticky multi-replica load balancer, a miss safely falls back to `path=` and executes on the receiving replica.
 - `Set-Cookie` headers written by preload handlers (such as sliding session renewal or clearing an expired cookie on `401`) are forwarded onto `GET /` (inline) and `GET /__preload` (parallel).
 
 > **Note:** Keep preloaded RPCs read-only. Never create database records or mutate state on `GET /`, because bots, link previewers, and browser prefetchers issue `GET` requests automatically.

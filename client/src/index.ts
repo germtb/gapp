@@ -35,6 +35,8 @@ export {
 } from "./ws";
 export {
   hydratePreloaded,
+  readInlinePreloads,
+  withPreload,
   type HydratePreloadOptions,
   type RpcDeclaration,
   type DecoderMap,

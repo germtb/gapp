@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/germtb/gapp/cmd/gapp/cmd"
 	"github.com/germtb/gapp/cmd/gapp/internal/codegen"
 	"github.com/germtb/gapp/cmd/gapp/scaffold"
 )
@@ -150,5 +151,31 @@ func TestScaffoldedServerCodegenAndGoBuild(t *testing.T) {
 	build.Dir = filepath.Join(projectDir, "server")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("scaffolded server go build failed: %v\n%s", err, out)
+	}
+}
+
+func TestCodegenExplicitPreloadsInGappJson(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "server", "generated"), 0755)
+	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
+  "backend": "go",
+  "preloads": {
+    "global": [{ "method": "app.Account/GetMe", "inline": true }],
+    "routes": [
+      { "path": "/posts/:slug", "rpcs": [{ "method": "app.Posts/GetPost", "params": { "slug": ":slug" } }] }
+    ]
+  }
+}`), 0644)
+
+	if err := cmd.RunCodegen([]string{"--project", dir, "--preload-only"}); err != nil {
+		t.Fatalf("RunCodegen --preload-only failed: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "server", "generated", "preload_routes.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(raw)
+	if !strings.Contains(out, `{Method: "app.Account/GetMe", Params: nil, Inline: true}`) || !strings.Contains(out, `Pattern: "/posts/:slug"`) {
+		t.Fatalf("unexpected generated preload_routes.go:\n%s", out)
 	}
 }

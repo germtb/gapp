@@ -1,9 +1,11 @@
 import type { StoreRegistry } from "./registry";
+import type { RpcCallOptions, RpcTransport } from "./rpcTransport";
 import type { DecodedRpc } from "./store";
 
 declare global {
   interface Window {
     __PRELOAD_INLINE__?: string;
+    __PRELOAD_METHODS__?: string[];
     __PRELOAD__?: Promise<ArrayBuffer | null>;
   }
 }
@@ -29,19 +31,20 @@ export type HydratePreloadOptions = {
   onError?: (error: unknown, method: string) => void;
 };
 
+type RawPreloadFrame = {
+  method: string;
+  req: Uint8Array;
+  resp: Uint8Array;
+};
+
 const textDecoder = new TextDecoder();
 
-// Zero-copy decoder for binary-framed preloads:
+// Zero-copy parser for binary-framed preloads:
 // repeated [uint32 methodLen][method UTF-8][uint32 reqLen][req bytes][uint32 respLen][resp bytes]
-function decodeBinaryBatch(
-  buf: ArrayBuffer,
-  requestDecoders: DecoderMap,
-  responseDecoders: DecoderMap,
-  options?: HydratePreloadOptions,
-): DecodedRpc[] {
+function parseRawFrames(buf: ArrayBuffer): RawPreloadFrame[] {
   const view = new DataView(buf);
   const len = buf.byteLength;
-  const results: DecodedRpc[] = [];
+  const frames: RawPreloadFrame[] = [];
   let off = 0;
 
   while (off < len) {
@@ -49,40 +52,53 @@ function decodeBinaryBatch(
     const methodLen = view.getUint32(off, false);
     off += 4;
     if (off + methodLen > len) break;
-    const fullMethod = textDecoder.decode(new Uint8Array(buf, off, methodLen));
+    const method = textDecoder.decode(new Uint8Array(buf, off, methodLen));
     off += methodLen;
 
     if (off + 4 > len) break;
     const reqLen = view.getUint32(off, false);
     off += 4;
     if (off + reqLen > len) break;
-    const reqSlice = new Uint8Array(buf, off, reqLen);
+    const req = new Uint8Array(buf, off, reqLen);
     off += reqLen;
 
     if (off + 4 > len) break;
     const respLen = view.getUint32(off, false);
     off += 4;
     if (off + respLen > len) break;
-    const respSlice = new Uint8Array(buf, off, respLen);
+    const resp = new Uint8Array(buf, off, respLen);
     off += respLen;
 
-    const reqDecoder = requestDecoders[fullMethod];
-    const resDecoder = responseDecoders[fullMethod];
-    if (!resDecoder) {
-      console.warn(`[Preload] No decoder for method: ${fullMethod}`);
-      continue;
-    }
-
-    try {
-      const request = reqLen > 0 && reqDecoder ? reqDecoder(reqSlice) : {};
-      const response = resDecoder(respSlice);
-      results.push({ method: fullMethod, request, response });
-    } catch (err) {
-      options?.onError?.(err, fullMethod);
-      console.error(`[Preload] Failed to decode ${fullMethod}:`, err);
-    }
+    frames.push({ method, req, resp });
   }
 
+  return frames;
+}
+
+function decodeFrames(
+  frames: RawPreloadFrame[],
+  requestDecoders: DecoderMap,
+  responseDecoders: DecoderMap,
+  options?: HydratePreloadOptions,
+): DecodedRpc[] {
+  const results: DecodedRpc[] = [];
+  for (const frame of frames) {
+    const reqDecoder = requestDecoders[frame.method];
+    const resDecoder = responseDecoders[frame.method];
+    if (!resDecoder) {
+      console.warn(`[Preload] No decoder for method: ${frame.method}`);
+      continue;
+    }
+    try {
+      const request =
+        frame.req.byteLength > 0 && reqDecoder ? reqDecoder(frame.req) : {};
+      const response = resDecoder(frame.resp);
+      results.push({ method: frame.method, request, response });
+    } catch (err) {
+      options?.onError?.(err, frame.method);
+      console.error(`[Preload] Failed to decode ${frame.method}:`, err);
+    }
+  }
   return results;
 }
 
@@ -95,10 +111,22 @@ function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function decodeInline(
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Synchronously decodes and consumes inline HTML preloads (`window.__PRELOAD_INLINE__`).
+ * Useful for seeding external caches (e.g. TanStack Query `queryClient.setQueryData`) before first render.
+ */
+export function readInlinePreloads(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
-  options?: HydratePreloadOptions,
+  options?: Omit<HydratePreloadOptions, "router">,
 ): DecodedRpc[] {
   if (typeof window === "undefined") return [];
   const b64 = window.__PRELOAD_INLINE__;
@@ -106,8 +134,8 @@ function decodeInline(
   delete window.__PRELOAD_INLINE__;
 
   try {
-    return decodeBinaryBatch(
-      decodeBase64ToArrayBuffer(b64),
+    return decodeFrames(
+      parseRawFrames(decodeBase64ToArrayBuffer(b64)),
       requestDecoders,
       responseDecoders,
       options,
@@ -119,6 +147,88 @@ function decodeInline(
   }
 }
 
+/**
+ * Wraps any `RpcTransport` to consume in-flight parallel `/__preload` binary frames one-shot.
+ * Works automatically with TanStack Query, SWR, Zustand, plain generated clients, and `@gapp/client`
+ * without requiring StoreRegistry or generated decoder maps.
+ */
+export function withPreload(transport: RpcTransport): RpcTransport {
+  const pendingMethods = new Set<string>(
+    typeof window !== "undefined" && Array.isArray(window.__PRELOAD_METHODS__)
+      ? window.__PRELOAD_METHODS__
+      : [],
+  );
+  if (typeof window !== "undefined") {
+    delete window.__PRELOAD_METHODS__;
+  }
+
+  let batchPromise: Promise<Map<string, RawPreloadFrame[]>> | null = null;
+  const loadBatch = (): Promise<Map<string, RawPreloadFrame[]>> => {
+    if (!batchPromise) {
+      const pending =
+        typeof window !== "undefined" ? window.__PRELOAD__ : undefined;
+      if (typeof window !== "undefined") {
+        delete window.__PRELOAD__;
+      }
+      batchPromise = pending
+        ? pending
+            .then((buf) => {
+              const byMethod = new Map<string, RawPreloadFrame[]>();
+              if (!buf || buf.byteLength === 0) return byMethod;
+              for (const frame of parseRawFrames(buf)) {
+                const list = byMethod.get(frame.method);
+                if (list) list.push(frame);
+                else byMethod.set(frame.method, [frame]);
+              }
+              return byMethod;
+            })
+            .catch(() => new Map<string, RawPreloadFrame[]>())
+        : Promise.resolve(new Map<string, RawPreloadFrame[]>());
+    }
+    return batchPromise;
+  };
+
+  return {
+    async request(
+      service: string,
+      method: string,
+      data: Uint8Array,
+      options?: RpcCallOptions,
+    ): Promise<Uint8Array> {
+      const fullMethod =
+        service && !method.includes("/") ? `${service}/${method}` : method;
+      if (!pendingMethods.has(fullMethod)) {
+        return transport.request(service, method, data, options);
+      }
+
+      const batch = await loadBatch();
+      if (options?.signal?.aborted) {
+        throw (
+          options.signal.reason ??
+          Object.assign(new Error("The operation was aborted."), {
+            name: "AbortError",
+          })
+        );
+      }
+
+      const entries = batch.get(fullMethod);
+      if (entries) {
+        const idx = entries.findIndex((e) => bytesEqual(e.req, data));
+        if (idx !== -1) {
+          const [hit] = entries.splice(idx, 1);
+          if (entries.length === 0) {
+            batch.delete(fullMethod);
+            pendingMethods.delete(fullMethod);
+          }
+          return hit!.resp;
+        }
+      }
+      pendingMethods.delete(fullMethod);
+      return transport.request(service, method, data, options);
+    },
+  };
+}
+
 async function decodeParallel(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
@@ -128,11 +238,17 @@ async function decodeParallel(
   const pending = window.__PRELOAD__;
   if (!pending) return [];
   delete window.__PRELOAD__;
+  delete window.__PRELOAD_METHODS__;
 
   try {
     const buf = await pending;
     if (!buf || buf.byteLength === 0) return [];
-    return decodeBinaryBatch(buf, requestDecoders, responseDecoders, options);
+    return decodeFrames(
+      parseRawFrames(buf),
+      requestDecoders,
+      responseDecoders,
+      options,
+    );
   } catch (err) {
     options?.onError?.(err, "__preload");
     console.warn("[Preload] Failed to load preload data:", err);
@@ -151,7 +267,7 @@ export function hydratePreloaded(
   responseDecoders: DecoderMap,
   options?: HydratePreloadOptions,
 ): Promise<DecodedRpc[]> {
-  const inline = decodeInline(requestDecoders, responseDecoders, options);
+  const inline = readInlinePreloads(requestDecoders, responseDecoders, options);
   if (inline.length > 0) {
     registry.hydrate(inline);
   }
