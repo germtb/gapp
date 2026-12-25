@@ -54,32 +54,32 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 
 | Field | Default | Description |
 |---|---|---|
-| `proto` | `"proto"` | Directory containing `.proto` files |
-| `server` | `{ "dir": "server" }` | Server layout, build targets, and server codegen config |
-| `clients` | `{ "web": { "lang": "ts", "dir": "client" } }` | Map of named client targets (each owns its `lang`, `dir`, `out`, and generator options) |
+| `proto` | `proto` | Directory containing `.proto` files |
+| `server` | `server/` | Server layout, build targets, and server codegen config |
+| `clients` | `web` (`client/`) | Map of named client targets (each owns its `lang`, `dir`, `out`, and options) |
 
 ## `server` fields
 
 | Field | Default | Description |
 |---|---|---|
-| `lang` | auto-detected | Server language (`"go"` or `"rust"`) |
-| `dir` | `"server"` | Server source directory |
-| `out` | `<dir>/generated` or `<dir>/src/generated` | Generated server code directory |
-| `preloadOut` | `<out>/preload_routes.{go,rs}` | Generated server preload routes file |
+| `lang` | auto | Server language (`go` or `rust`) |
+| `dir` | `server` | Server source directory |
+| `out` | `<dir>/generated` | Generated server code (`<dir>/src/generated` for Rust) |
+| `preloadOut` | `<out>/preload_routes.*` | Generated server preload routes file |
 | `assets` | `<dir>/public` | Built web assets directory bundled by `gapp build` |
-| `buildOut` | `"build"` | Production output directory for `gapp build` |
-| `cargoPackage`, `cargoBin` | auto-detected | Cargo workspace package (`-p`) and binary (`--bin`) |
+| `buildOut` | `build` | Production output directory for `gapp build` |
+| `cargoPackage`, `cargoBin` | auto | Cargo workspace package (`-p`) and binary (`--bin`) |
 | `sharedModels`, `externPaths`, `typeAttributes`, `fieldAttributes`, `btreeMap` | empty | Shared Prost config consumed by both `gapp codegen` and `gapp-build` |
 
 ## `clients.<name>` fields
 
 | Field | Default | Description |
 |---|---|---|
-| `lang` | *(required)* | Client target language (`"ts"` or `"swift"`) |
-| `dir` | `""` | Client root directory (used by `gapp run --client <name>` and `gapp build --client <name>`) |
-| `out` | `<dir>/src/generated` (ts) / `<dir>/Generated` (swift) | Generated client code directory |
-| `routes` | `<dir>/src/routes` (ts) | TypeScript routes directory scanned for web HTML preloads |
-| `options` | `[]` (ts) / `["Visibility=Public"]` (swift) | Extra/override protoc plugin options |
+| `lang` | required | Client target language (`ts` or `swift`) |
+| `dir` | none | Client root directory (used by `gapp run --client` and `gapp build --client`) |
+| `out` | derived | `<dir>/src/generated` (ts) or `<dir>/Generated` (swift) |
+| `routes` | `<dir>/src/routes` | TypeScript routes directory scanned for web HTML preloads |
+| `options` | defaults | Extra/override protoc plugin options (`Visibility=Public` default for Swift) |
 | `identityFields` | `{}` | Swift: validated proto message → scalar field map for SwiftUI `Identifiable` |
 
-> **Note:** Unknown keys in `gapp.json` are rejected strictly at parse time so typos and outdated fields fail loudly.
+> **Note:** `gapp.json` is strictly project layout & codegen config (web preload routes stay typed in TypeScript under `clients.<name>.routes`). Unknown keys are rejected strictly at parse time.

@@ -72,3 +72,7 @@ router.subscribe(render);
 - Deadlines cover the **entire** call: async `headers()`, async `authToken()`, `fetch()`, and body reads.
 - If a deadline expires or `signal` aborts while an async token provider is pending, the caller settles immediately and `fetch()` is never invoked.
 - Caller aborts (`AbortError`) and timeouts (`TimeoutError`) remain cleanly distinguishable, and mutations are never silently retried.
+
+## Using with custom state or routers
+
+If you don't use `@gapp/client`'s `Store` or `Router`, wrap your transport with `withPreload(transport)` to consume parallel `/__preload` binary frames automatically, and call `readInline()` from `./generated/preload` to decode frame-0 inline preloads synchronously.

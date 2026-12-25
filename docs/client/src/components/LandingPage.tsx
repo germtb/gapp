@@ -3,19 +3,15 @@ import {
   Badge,
   BaseView,
   Button,
-  Card,
   Column,
-  Divider,
   H1,
-  H2,
   Link,
   Row,
   Tabs,
   Text,
   cssVar,
 } from "aidos-ui";
-import { Link as GappLink } from "@gapp/react";
-import { CodeBlock } from "./MarkdownView";
+import { CardLink, CodeBlock } from "./MarkdownView";
 
 const SHOWCASE_TABS = [
   {
@@ -114,117 +110,33 @@ const PILLARS = [
   {
     badge: "Unified Core",
     title: "One .proto across every client",
-    body: "Stop maintaining separate web and mobile API glue. First-party runtimes ship for Go, Rust, Vanilla JS, React, and Swift — and any protobuf language (Kotlin, Python, Dart) speaks the plain HTTP + Protobuf wire spec.",
+    body: "Define services and messages once. Generate typed bindings for your server and every client — web, iOS, macOS, or any language speaking the plain HTTP + Protobuf wire spec.",
     href: "/docs/protobuf-and-codegen",
-  },
-  {
-    badge: "Web Without SSR",
-    title: "Batched binary preloading + hydrate()",
-    body: "Treat web as a first-class native client without running Node.js in production. Parallel binary /__preload overlaps with JS download, tiny inline RPCs hydrate synchronously on frame 0, and withPreload() works with TanStack Query too.",
-    href: "/docs/preloading",
   },
   {
     badge: "Real-Time",
     title: "Typed binary WebSockets",
-    body: "Full-duplex protobuf frames across server, browser, and native apps. Authenticates via headers, cookies, or subprotocols (never ?token= in URLs), with handshake & heartbeat deadlines and jittered reconnect.",
+    body: "Full-duplex protobuf frames across server, browser, and native apps. Authenticates via headers, cookies, or subprotocols (never ?token= in URLs), with deadlines and jittered reconnect.",
     href: "/docs/websockets",
+  },
+  {
+    badge: "Web Performance",
+    title: "Batched binary preloading",
+    body: "Overlap web route RPCs with JS download over /__preload and hydrate tiny RPCs like GetMe synchronously on frame 0 — works with gapp's router or withPreload() for TanStack Query.",
+    href: "/docs/preloading",
   },
   {
     badge: "Operations",
     title: "One server, minimal footprint",
-    body: "Your gapp server handles RPCs, WebSockets, and web assets directly — no Node.js SSR layer in production. Ships with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded-cardinality RPC observability, and gapp call CLI inspection.",
+    body: "Your gapp server serves RPCs, WebSockets, and web assets directly with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded observability, and gapp call CLI inspection.",
     href: "/docs/deployment",
   },
 ];
 
-const SPA_WATERFALL = [
-  { label: "GET HTML", start: 0, width: 16 },
-  { label: "Download JS", start: 16, width: 32 },
-  { label: "Auth (GetMe)", start: 48, width: 24 },
-  { label: "Route RPCs", start: 72, width: 28 },
-] as const;
-
-const GAPP_WATERFALL = [
-  { label: "HTML + GetMe", start: 0, width: 20, accent: true },
-  { label: "Download JS", start: 20, width: 32, accent: false },
-  { label: "/__preload", start: 14, width: 34, accent: true },
-] as const;
-
-function WaterfallRows({
-  rows,
-  finishAt,
-}: {
-  rows: ReadonlyArray<{ label: string; start: number; width: number; accent?: boolean }>;
-  finishAt?: number;
-}) {
-  return (
-    <BaseView jss={{ position: "relative", display: "flex", flexDirection: "column", gap: 8 }}>
-      {rows.map((row) => (
-        <BaseView
-          key={row.label}
-          jss={{
-            display: "grid",
-            gridTemplateColumns: "110px minmax(0, 1fr)",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          <Text
-            size="small"
-            color={row.accent ? "primary" : "secondary"}
-            ellipsis={false}
-            jss={{
-              fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-              whiteSpace: "nowrap",
-            }}
-          >
-            {row.label}
-          </Text>
-          <BaseView
-            jss={{
-              position: "relative",
-              height: 10,
-              borderRadius: 999,
-              backgroundColor: "color-mix(in srgb, var(--primary-text) 5%, transparent)",
-              overflow: "hidden",
-            }}
-          >
-            <BaseView
-              jss={{
-                position: "absolute",
-                top: 0,
-                bottom: 0,
-                left: `${row.start}%`,
-                width: `${row.width}%`,
-                borderRadius: 999,
-                backgroundColor: row.accent
-                  ? cssVar("--highlight")
-                  : "color-mix(in srgb, var(--primary-text) 28%, transparent)",
-              }}
-            />
-          </BaseView>
-        </BaseView>
-      ))}
-      {finishAt != null && (
-        <BaseView
-          jss={{
-            pointerEvents: "none",
-            position: "absolute",
-            top: -4,
-            bottom: -4,
-            left: `calc(122px + (100% - 122px) * ${finishAt / 100})`,
-            borderInlineStart: "1px dashed color-mix(in srgb, var(--highlight) 55%, transparent)",
-          }}
-        />
-      )}
-    </BaseView>
-  );
-}
-
 const STATS = [
-  { value: "13 KB", label: "Client runtime (gz)", note: "@gapp/client + @gapp/react, 0 deps" },
-  { value: "~15 MB", label: "Server RSS at rest", note: "Single static server binary" },
-  { value: "0", label: "SSR servers needed", note: "Static Vite HTML + binary preload" },
+  { value: "1", label: "Shared .proto contract", note: "Server, web, mobile, and desktop" },
+  { value: "13 KB", label: "Web runtime (gz)", note: "@gapp/client + @gapp/react, 0 deps" },
+  { value: "~15 MB", label: "Server RSS at rest", note: "Single compiled server binary" },
 ];
 
 export function LandingPage() {
@@ -241,9 +153,9 @@ export function LandingPage() {
   };
 
   return (
-    <Column gap="xxlarge" jss={{ maxWidth: 920, paddingTop: 12 }}>
+    <Column gap="xxlarge" jss={{ maxWidth: 920, width: "100%", minWidth: 0, paddingTop: 12 }}>
       {/* Hero */}
-      <Column gap="large">
+      <Column gap="large" jss={{ minWidth: 0 }}>
         <Row align="center" gap="small" wrap>
           <Badge size="small" tone="info">
             v0.6.1
@@ -268,11 +180,7 @@ export function LandingPage() {
           >
             Native UI on every platform. One protobuf core underneath.
           </H1>
-          <Text
-            color="secondary"
-            ellipsis={false}
-            jss={{ lineHeight: 1.6 }}
-          >
+          <Text color="secondary" ellipsis={false} jss={{ lineHeight: 1.6 }}>
             Keep real native UI everywhere — React or Vanilla on web, SwiftUI on iOS &amp; macOS,
             native Android or desktop — unified around one{" "}
             <code
@@ -288,13 +196,22 @@ export function LandingPage() {
             >
               .proto
             </code>{" "}
-            contract, one gapp server, binary preloading, and typed WebSockets.
+            contract, one gapp server, typed WebSockets, and fast binary web preloading.
           </Text>
         </Column>
 
         <Row align="center" gap="small" wrap>
           <Link color="primary" href="/docs/quick-start" icon="arrow-right" iconPosition="right">
             Get Started
+          </Link>
+          <Link
+            color="secondary"
+            icon="github"
+            href="https://github.com/germtb/gapp"
+            target="_blank"
+            rel="noreferrer"
+          >
+            GitHub
           </Link>
           <Button
             color="secondary"
@@ -307,90 +224,35 @@ export function LandingPage() {
           >
             {copiedInstall ? "Copied CLI install" : "go install gapp@v0.6.1"}
           </Button>
-          <Link
-            color="secondary"
-            icon="github"
-            href="https://github.com/germtb/gapp"
-            target="_blank"
-            rel="noreferrer"
-          >
-            GitHub
-          </Link>
         </Row>
       </Column>
 
       {/* Interactive end-to-end code showcase */}
-      <Column gap="small">
+      <Column gap="small" jss={{ minWidth: 0, width: "100%" }}>
         <Row align="center" justify="space-between" wrap gap="small">
           <Text size="small" bold color="secondary" ellipsis={false}>
             One schema across server, web, and native
           </Text>
-          <Tabs
-            aria-controls="hero-code-panel"
-            variant="segmented"
-            tabs={SHOWCASE_TABS.map((t) => ({
-              id: t.id,
-              label: t.label,
-              selected: t.id === activeTab,
-              onClick: () => setActiveTab(t.id),
-            }))}
-          />
+          <BaseView jss={{ maxWidth: "100%", overflowX: "auto" }}>
+            <Tabs
+              aria-controls="hero-code-panel"
+              variant="segmented"
+              tabs={SHOWCASE_TABS.map((t) => ({
+                id: t.id,
+                label: t.label,
+                selected: t.id === activeTab,
+                onClick: () => setActiveTab(t.id),
+              }))}
+            />
+          </BaseView>
         </Row>
-        <div id="hero-code-panel">
+        <BaseView id="hero-code-panel" jss={{ minWidth: 0, width: "100%" }}>
           <CodeBlock
             code={currentTab.code}
             lang={currentTab.lang}
             filename={currentTab.filename}
           />
-        </div>
-      </Column>
-
-      {/* Visual preload timeline */}
-      <Column gap="medium">
-        <Column gap="xsmall">
-          <H2 bold jss={{ margin: 0, letterSpacing: "-0.02em" }}>
-            No SSR server. No cold-load waterfall.
-          </H2>
-          <Text color="secondary" ellipsis={false} jss={{ lineHeight: 1.6 }}>
-            Instead of executing React on the server or waiting for JS to boot before fetching
-            data, gapp overlaps binary protobuf preloading with asset download.
-          </Text>
-        </Column>
-
-        <Card padding="large">
-          <Column gap="large">
-            <Column gap="small">
-              <Row align="center" justify="space-between" gap="small">
-                <Text size="small" bold color="secondary" ellipsis={false}>
-                  Typical SPA
-                </Text>
-                <Text size="small" color="secondary" ellipsis={false}>
-                  4 sequential round-trips
-                </Text>
-              </Row>
-              <WaterfallRows rows={SPA_WATERFALL} />
-            </Column>
-
-            <Divider />
-
-            <Column gap="small">
-              <Row align="center" justify="space-between" gap="small">
-                <Text size="small" bold color="primary" ellipsis={false}>
-                  gapp
-                </Text>
-                <Text
-                  size="small"
-                  bold
-                  ellipsis={false}
-                  jss={{ color: cssVar("--highlight-text") }}
-                >
-                  Frame-0 auth + parallel binary preload
-                </Text>
-              </Row>
-              <WaterfallRows rows={GAPP_WATERFALL} finishAt={52} />
-            </Column>
-          </Column>
-        </Card>
+        </BaseView>
       </Column>
 
       {/* Balanced 2x2 pillar cards */}
@@ -399,52 +261,56 @@ export function LandingPage() {
           display: "grid",
           gridTemplateColumns: "1fr",
           gap: 16,
+          width: "100%",
           "@media (min-width: 680px)": {
             gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
           },
         }}
       >
         {PILLARS.map((f) => (
-          <GappLink key={f.title} to={f.href} className="gapp-card-link">
-            <Card padding="large" jss={{ height: "100%" }}>
-              <Column gap="small" jss={{ height: "100%" }}>
-                <Row align="center" justify="space-between">
-                  <Badge size="small" tone="neutral">
-                    {f.badge}
-                  </Badge>
-                  <Text size="small" color="secondary" ellipsis={false}>
-                    →
-                  </Text>
-                </Row>
-                <Text bold ellipsis={false} jss={{ marginTop: 2 }}>
-                  {f.title}
+          <CardLink key={f.title} href={f.href}>
+            <Column gap="small" jss={{ height: "100%" }}>
+              <Row align="center" justify="space-between">
+                <Badge size="small" tone="neutral">
+                  {f.badge}
+                </Badge>
+                <Text size="small" color="secondary" ellipsis={false}>
+                  →
                 </Text>
-                <Text
-                  color="secondary"
-                  ellipsis={false}
-                  jss={{ lineHeight: 1.6 }}
-                >
-                  {f.body}
-                </Text>
-              </Column>
-            </Card>
-          </GappLink>
+              </Row>
+              <Text bold ellipsis={false} jss={{ marginTop: 2 }}>
+                {f.title}
+              </Text>
+              <Text color="secondary" ellipsis={false} jss={{ lineHeight: 1.6 }}>
+                {f.body}
+              </Text>
+            </Column>
+          </CardLink>
         ))}
       </BaseView>
 
-      {/* Footprint summary (grounded engineering numbers, no synthetic req/s hype) */}
+      {/* Footprint summary */}
       <BaseView
         jss={{
           display: "grid",
           gridTemplateColumns: "1fr",
           gap: 12,
+          width: "100%",
           "@media (min-width: 680px)": {
             gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
           },
         }}
       >
         {STATS.map((s) => (
-          <Card key={s.label} padding="large">
+          <BaseView
+            key={s.label}
+            jss={{
+              padding: "18px 20px",
+              borderRadius: cssVar("--border-radius-l"),
+              backgroundColor: cssVar("--overlay-background"),
+              border: `1px solid ${cssVar("--divider")}`,
+            }}
+          >
             <Column gap="xsmall">
               <Text
                 bold
@@ -464,7 +330,7 @@ export function LandingPage() {
                 {s.note}
               </Text>
             </Column>
-          </Card>
+          </BaseView>
         ))}
       </BaseView>
     </Column>

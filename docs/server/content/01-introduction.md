@@ -24,8 +24,8 @@ gapp takes the middle path: **keep native UI on every platform, unify everything
 ## What gapp gives you
 
 1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. Any language with a Protobuf compiler can implement a gapp server or client via the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol), alongside first-party SDKs under **Backends** and **Clients**.
-2. **Web without Node SSR**: On `GET /route`, your gapp server immediately serves your built Vite `index.html`, kicks off route RPCs through the same `Dispatcher` and auth middleware, and streams binary length-framed protobufs over `GET /__preload` in parallel with JS download. Tiny RPCs like `GetMe` can use `preload: "inline"` to hydrate synchronously on frame 0 via `hydrate()` — or use `withPreload(transport)` with TanStack Query / SWR.
-3. **Typed binary WebSockets**: Full-duplex protobuf frames with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
+2. **Typed binary WebSockets**: Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
+3. **Fast web cold loads**: For web clients, your gapp server serves built Vite assets directly and overlaps binary route preloading (`/__preload`) with JS download — with optional frame-0 inline hydration (`preload: "inline"`) and `withPreload(transport)` for TanStack Query / SWR.
 4. **Minimal, inspectable footprint**: One server handles RPCs, WebSockets, and static assets directly (~12–25 MB RSS on compiled backends), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
 
 > **Note:** This documentation site itself runs on a gapp server + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.
@@ -34,7 +34,7 @@ gapp takes the middle path: **keep native UI on every platform, unify everything
 
 | Metric | Value |
 |---|---|
+| Shared contract | 1 `.proto` schema across server, web, and native |
 | Web runtime (`@gapp/client` + `@gapp/react`) | **13.0 KB gzipped** (0 runtime dependencies) |
 | Server memory (idle compiled binary) | **~12–25 MB RSS** |
 | Wire encoding | Binary `application/x-protobuf` |
-| Production server requirement | Your gapp server alone (no Node.js SSR runtime) |

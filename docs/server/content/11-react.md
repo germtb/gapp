@@ -55,3 +55,7 @@ const RouterLink = React.forwardRef<HTMLAnchorElement, { href?: string }>(
   </BaseLinkComponentOverrideContext.Provider>
 </RouterProvider>
 ```
+
+## Using with TanStack Query or SWR
+
+You can skip `@gapp/react` and use generated `ts-proto` clients directly inside TanStack Query or SWR hooks — wrap `createRpcTransport(...)` with `withPreload(transport)` and call `readInline()` from `./generated/preload` before mounting React to seed initial query data on frame 0.

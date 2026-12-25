@@ -217,7 +217,7 @@ export function DocsLayout({ children }: { children: ReactNode }) {
                   minWidth: 0,
                   flexShrink: 0,
                   marginInline: "auto",
-                  padding: "0 clamp(20px, 4vw, 48px) 72px",
+                  padding: "0 clamp(16px, 4vw, 48px) 72px",
                   overflowX: "clip",
                   " [id]": { scrollMarginTop: "76px" },
                 }}

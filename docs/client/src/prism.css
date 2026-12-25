@@ -78,3 +78,75 @@
 .gapp-code .token.italic {
   font-style: italic;
 }
+
+.gapp-code-pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--primary-text);
+  tab-size: 2;
+  outline: none;
+}
+
+.gapp-code-pre.gapp-code-bare {
+  padding: 14px 44px 14px 18px;
+}
+
+.gapp-table :is(th, td) {
+  vertical-align: top;
+}
+
+.gapp-table td:last-child {
+  min-width: 190px;
+}
+
+@media (max-width: 640px) {
+  .gapp-code-pre {
+    padding: 12px 14px;
+    font-size: 12px;
+  }
+  .gapp-code-pre.gapp-code-bare {
+    padding: 12px 40px 12px 14px;
+  }
+  .gapp-table thead {
+    display: none;
+  }
+  .gapp-table table,
+  .gapp-table tbody,
+  .gapp-table tr,
+  .gapp-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .gapp-table tbody tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--divider) 65%, transparent);
+  }
+  .gapp-table tbody tr:last-child {
+    border-bottom: none;
+  }
+  .gapp-table td {
+    padding: 3px 0 !important;
+    border-bottom: none !important;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .gapp-table td:first-child {
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  .gapp-table td:not(:first-child)::before {
+    content: attr(data-label) " — ";
+    color: var(--secondary-text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .gapp-table td code {
+    white-space: normal;
+    word-break: break-word;
+  }
+}

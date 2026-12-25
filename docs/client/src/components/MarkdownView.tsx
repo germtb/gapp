@@ -30,8 +30,171 @@ import {
   Text,
   cssVar,
 } from "aidos-ui";
-import { Link as GappLink } from "@gapp/react";
 import type { DocPage } from "../generated/docs";
+
+export function CardLink({
+  href,
+  padding = "large",
+  children,
+}: {
+  href: string;
+  padding?: "medium" | "large";
+  children: React.ReactNode;
+}) {
+  return (
+    <BaseLink
+      bare
+      color="secondary"
+      href={href}
+      jss={{
+        display: "block",
+        width: "100%",
+        height: "100%",
+        padding: 0,
+        color: "inherit",
+        textDecoration: "none",
+        borderRadius: cssVar("--border-radius-l"),
+        " > *": {
+          height: "100%",
+          transition: "background-color 140ms ease, border-color 140ms ease",
+        },
+        ":hover > *": {
+          backgroundColor:
+            "color-mix(in srgb, var(--primary-text) 2.5%, var(--overlay-background))",
+          borderColor:
+            "color-mix(in srgb, var(--primary-text) 22%, var(--divider))",
+        },
+      }}
+    >
+      <Card padding={padding}>{children}</Card>
+    </BaseLink>
+  );
+}
+
+const SPA_WATERFALL = [
+  { label: "GET HTML", start: 0, width: 16 },
+  { label: "Download JS", start: 16, width: 32 },
+  { label: "Auth (GetMe)", start: 48, width: 24 },
+  { label: "Route RPCs", start: 72, width: 28 },
+] as const;
+
+const GAPP_WATERFALL = [
+  { label: "HTML + GetMe", start: 0, width: 20, accent: true },
+  { label: "Download JS", start: 20, width: 32, accent: false },
+  { label: "/__preload", start: 14, width: 34, accent: true },
+] as const;
+
+function WaterfallRows({
+  rows,
+  finishAt,
+}: {
+  rows: ReadonlyArray<{ label: string; start: number; width: number; accent?: boolean }>;
+  finishAt?: number;
+}) {
+  return (
+    <BaseView jss={{ position: "relative", display: "flex", flexDirection: "column", gap: 8 }}>
+      {rows.map((row) => (
+        <BaseView
+          key={row.label}
+          jss={{
+            display: "grid",
+            gridTemplateColumns: "96px minmax(0, 1fr)",
+            alignItems: "center",
+            gap: 10,
+            "@media (min-width: 520px)": {
+              gridTemplateColumns: "110px minmax(0, 1fr)",
+              gap: 12,
+            },
+          }}
+        >
+          <Text
+            size="small"
+            color={row.accent ? "primary" : "secondary"}
+            ellipsis={false}
+            jss={{
+              fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+              whiteSpace: "nowrap",
+            }}
+          >
+            {row.label}
+          </Text>
+          <BaseView
+            jss={{
+              position: "relative",
+              height: 10,
+              borderRadius: 999,
+              backgroundColor: "color-mix(in srgb, var(--primary-text) 5%, transparent)",
+              overflow: "hidden",
+            }}
+          >
+            <BaseView
+              jss={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: `${row.start}%`,
+                width: `${row.width}%`,
+                borderRadius: 999,
+                backgroundColor: row.accent
+                  ? cssVar("--highlight")
+                  : "color-mix(in srgb, var(--primary-text) 28%, transparent)",
+              }}
+            />
+          </BaseView>
+        </BaseView>
+      ))}
+      {finishAt != null && (
+        <BaseView
+          jss={{
+            pointerEvents: "none",
+            position: "absolute",
+            top: -4,
+            bottom: -4,
+            left: `calc(106px + (100% - 106px) * ${finishAt / 100})`,
+            borderInlineStart: "1px dashed color-mix(in srgb, var(--highlight) 55%, transparent)",
+            "@media (min-width: 520px)": {
+              left: `calc(122px + (100% - 122px) * ${finishAt / 100})`,
+            },
+          }}
+        />
+      )}
+    </BaseView>
+  );
+}
+
+function PreloadWaterfall() {
+  return (
+    <Card padding="large" jss={{ marginBlock: 8 }}>
+      <Column gap="large">
+        <Column gap="small">
+          <Row align="center" justify="space-between" wrap gap="xsmall">
+            <Text size="small" bold color="secondary" ellipsis={false}>
+              Typical SPA
+            </Text>
+            <Text size="small" color="secondary" ellipsis={false}>
+              4 sequential round-trips
+            </Text>
+          </Row>
+          <WaterfallRows rows={SPA_WATERFALL} />
+        </Column>
+
+        <Divider />
+
+        <Column gap="small">
+          <Row align="center" justify="space-between" wrap gap="xsmall">
+            <Text size="small" bold color="primary" ellipsis={false}>
+              gapp
+            </Text>
+            <Text size="small" bold ellipsis={false} jss={{ color: cssVar("--highlight-text") }}>
+              Frame-0 auth + parallel binary preload
+            </Text>
+          </Row>
+          <WaterfallRows rows={GAPP_WATERFALL} finishAt={52} />
+        </Column>
+      </Column>
+    </Card>
+  );
+}
 
 const LANG_ALIAS: Record<string, string> = {
   ts: "typescript",
@@ -103,6 +266,9 @@ export function CodeBlock({
     <BaseView
       jss={{
         position: "relative",
+        width: "100%",
+        maxWidth: "100%",
+        minWidth: 0,
         margin: `${cssVar("--spacing-m")} 0`,
         borderRadius: cssVar("--border-radius-l"),
         backgroundColor: cssVar("--overlay-background"),
@@ -115,7 +281,7 @@ export function CodeBlock({
           align="center"
           justify="space-between"
           jss={{
-            padding: "6px 10px 6px 16px",
+            padding: "6px 10px 6px 14px",
             borderBottom: `1px solid ${cssVar("--divider")}`,
             backgroundColor: "color-mix(in srgb, var(--primary-text) 2.5%, transparent)",
           }}
@@ -146,17 +312,7 @@ export function CodeBlock({
       )}
       <pre
         tabIndex={-1}
-        className={`gapp-code language-${prismLang || "text"}`}
-        style={{
-          margin: 0,
-          padding: filename ? "14px 16px" : "14px 44px 14px 18px",
-          overflowX: "auto",
-          fontSize: 13,
-          lineHeight: 1.65,
-          color: cssVar("--primary-text"),
-          tabSize: 2,
-          outline: "none",
-        }}
+        className={`gapp-code gapp-code-pre${filename ? "" : " gapp-code-bare"} language-${prismLang || "text"}`}
       >
         {highlighted != null ? (
           <code dangerouslySetInnerHTML={{ __html: highlighted }} />
@@ -475,30 +631,37 @@ export function DocPageView({ page }: { page: DocPage }) {
               );
             case "table":
               return (
-                <Table key={idx}>
-                  <thead>
-                    <tr>
-                      {block.headers.map((h, j) => (
-                        <th key={j}>{renderInline(h, "table")}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.rows.map((row, r) => (
-                      <tr key={r}>
-                        {row.map((cell, c) => (
-                          <td key={c}>{renderInline(cell, "table")}</td>
+                <div key={idx} className="gapp-table" style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
+                  <Table>
+                    <thead>
+                      <tr>
+                        {block.headers.map((h, j) => (
+                          <th key={j}>{renderInline(h, "table")}</th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </Table>
+                    </thead>
+                    <tbody>
+                      {block.rows.map((row, r) => (
+                        <tr key={r}>
+                          {row.map((cell, c) => (
+                            <td key={c} data-label={block.headers[c] ?? ""}>
+                              {renderInline(cell, "table")}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </div>
               );
             case "p":
               return (
-                <P key={idx} jss={{ color: cssVar("--secondary-text"), lineHeight: 1.72, margin: 0 }}>
-                  {renderInline(block.text)}
-                </P>
+                <React.Fragment key={idx}>
+                  <P jss={{ color: cssVar("--secondary-text"), lineHeight: 1.72, margin: 0 }}>
+                    {renderInline(block.text)}
+                  </P>
+                  {page.slug === "preloading" && idx === 1 && <PreloadWaterfall />}
+                </React.Fragment>
               );
           }
         })}
@@ -508,40 +671,44 @@ export function DocPageView({ page }: { page: DocPage }) {
         <BaseView
           jss={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "1fr",
             gap: 12,
             width: "100%",
+            "@media (min-width: 560px)": {
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+            },
           }}
         >
           {page.prev ? (
-            <GappLink to={`/docs/${page.prev.slug}`} className="gapp-card-link">
-              <Card padding="medium" jss={{ height: "100%" }}>
-                <Column gap="xsmall">
-                  <Text size="small" color="secondary" ellipsis={false}>
-                    ← Previous
-                  </Text>
-                  <Text bold ellipsis={false}>
-                    {page.prev.title}
-                  </Text>
-                </Column>
-              </Card>
-            </GappLink>
+            <CardLink href={`/docs/${page.prev.slug}`} padding="medium">
+              <Column gap="xsmall">
+                <Text size="small" color="secondary" ellipsis={false}>
+                  ← Previous
+                </Text>
+                <Text bold ellipsis={false}>
+                  {page.prev.title}
+                </Text>
+              </Column>
+            </CardLink>
           ) : (
-            <div />
+            <BaseView
+              jss={{
+                display: "none",
+                "@media (min-width: 560px)": { display: "block" },
+              }}
+            />
           )}
           {page.next && (
-            <GappLink to={`/docs/${page.next.slug}`} className="gapp-card-link">
-              <Card padding="medium" jss={{ height: "100%", textAlign: "right" }}>
-                <Column gap="xsmall" align="flex-end">
-                  <Text size="small" color="secondary" ellipsis={false}>
-                    Next →
-                  </Text>
-                  <Text bold ellipsis={false}>
-                    {page.next.title}
-                  </Text>
-                </Column>
-              </Card>
-            </GappLink>
+            <CardLink href={`/docs/${page.next.slug}`} padding="medium">
+              <Column gap="xsmall" align="flex-end" jss={{ textAlign: "right" }}>
+                <Text size="small" color="secondary" ellipsis={false}>
+                  Next →
+                </Text>
+                <Text bold ellipsis={false}>
+                  {page.next.title}
+                </Text>
+              </Column>
+            </CardLink>
           )}
         </BaseView>
       </Column>
