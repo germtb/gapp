@@ -17,16 +17,16 @@ description: Zero-dependency @gapp/client for Vanilla TypeScript/JavaScript apps
 import { configure, rpc } from "./generated/preload";
 
 // Optional — defaults to { url: "/rpc", credentials: "include", timeoutMs: 30_000 }
+// Web apps use HttpOnly cookies automatically; pass `authToken` only for Node or cross-origin Bearer setups.
 configure({
   timeoutMs: 15_000,
-  authToken: () => getToken(),
   onUnauthorized: () => handleExpiredSession(),
 });
 
 // Short timeout for startup fallback
 await rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
 
-// Skip existing Authorization header and onUnauthorized hook on login
+// Suppress onUnauthorized hook (and any Bearer header) on login
 await rpc.Account.Login({ username, password }, { skipAuth: true });
 
 // Cancel when leaving a view, plus custom correlation header

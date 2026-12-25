@@ -58,8 +58,7 @@ export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
     transport: {
-      url: "/rpc", // default; set a full URL if your server is on another origin
-      authToken: () => getToken(),
+      url: "/rpc", // default; HttpOnly cookies are sent automatically
       timeoutMs: 15_000,
       onUnauthorized: () => signOut(),
     },
@@ -120,7 +119,7 @@ export const taskStore = new TaskStore();
 // await rpc.Tasks.CreateTask({ title: "Ship web" });
 ```
 
-- **Non-router apps**: If you call `rpc.<Service>.*` without `createRouter`, call `configure({ url, authToken, timeoutMs, onUnauthorized })` directly.
+- **Non-router apps**: If you call `rpc.<Service>.*` without `createRouter`, call `configure({ url, timeoutMs, onUnauthorized })` directly (and pass `authToken` only for non-cookie / Node / cross-origin Bearer setups).
 - **Cancellation vs timeouts**: Caller cancellation (`AbortController`) is intentionally quiet (does not dispatch errors to stores); `TimeoutError` propagates to stores and `onError` so UI loading states recover cleanly.
 
 > **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).
