@@ -9,7 +9,7 @@ let package = Package(
         .macOS(.v14),
     ],
     dependencies: [
-        <<if .GappSwiftPath>>.package(path: "<<.GappSwiftPath>>"),<<else>>.package(url: "https://github.com/germtb/gapp", from: "0.6.1"),<<end>>
+        <<if .GappSwiftPath>>.package(path: "<<.GappSwiftPath>>"),<<else>>.package(url: "https://github.com/germtb/gapp", from: "0.7.0"),<<end>>
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.28.0"),
     ],
     targets: [
