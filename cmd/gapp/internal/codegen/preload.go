@@ -26,17 +26,17 @@ type RoutePreload struct {
 }
 
 var (
-	constStrRe      = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `)`)
-	constArrRe      = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*\[`)
-	pathPropRe      = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
-	factoryPropRe   = regexp.MustCompile(`\bfactory\s*:`)
-	rpcsPropRe      = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
+	constStrRe       = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `)`)
+	constArrRe       = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*\[`)
+	pathPropRe       = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	factoryPropRe    = regexp.MustCompile(`\bfactory\s*:`)
+	rpcsPropRe       = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
 	globalRpcsPropRe = regexp.MustCompile(`\bglobalRpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
-	methodRe        = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
-	preloadFalseRe  = regexp.MustCompile(`\bpreload\s*:\s*false\b`)
-	preloadInlineRe = regexp.MustCompile(`\bpreload\s*:\s*(?:"inline"|'inline')`)
-	paramsRe        = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
-	paramKV         = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	methodRe         = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	preloadFalseRe   = regexp.MustCompile(`\bpreload\s*:\s*false\b`)
+	preloadInlineRe  = regexp.MustCompile(`\bpreload\s*:\s*(?:"inline"|'inline')`)
+	paramsRe         = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
+	paramKV          = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
 // ParseRouteFile extracts route definitions (including 0-RPC routes for HTTP 404/HeadFunc) from a TS route file.
@@ -66,7 +66,11 @@ func ParseRouteFileWithGlobals(filePath string) ([]RoutePreload, []RpcSpec, erro
 	}
 
 	var globals []RpcSpec
+	matchedGlobalProp := false
 	for _, loc := range globalRpcsPropRe.FindAllStringSubmatchIndex(content, -1) {
+		if isConstDecl(content, loc[0]) {
+			continue
+		}
 		var arrayContent string
 		if loc[2] != -1 {
 			val := content[loc[2]:loc[3]]
@@ -81,6 +85,12 @@ func ParseRouteFileWithGlobals(filePath string) ([]RoutePreload, []RpcSpec, erro
 			arrayContent = constArrays["globalRpcs"]
 		}
 		if arrayContent != "" {
+			matchedGlobalProp = true
+			globals = append(globals, parseRpcArray(arrayContent, constStrings)...)
+		}
+	}
+	if !matchedGlobalProp {
+		if arrayContent := constArrays["globalRpcs"]; arrayContent != "" {
 			globals = append(globals, parseRpcArray(arrayContent, constStrings)...)
 		}
 	}
@@ -166,6 +176,24 @@ func findEnclosingOpenBrace(s string, pos int) int {
 		}
 	}
 	return -1
+}
+
+// isConstDecl reports whether the identifier at idx is immediately preceded by a JS/TS variable keyword.
+func isConstDecl(s string, idx int) bool {
+	prefix := strings.TrimRight(s[:idx], " \t\r\n")
+	for _, kw := range []string{"const", "let", "var"} {
+		if strings.HasSuffix(prefix, kw) {
+			before := len(prefix) - len(kw)
+			if before == 0 || !isIdentChar(prefix[before-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$'
 }
 
 func parseRpcArray(arrayContent string, constStrings map[string]string) []RpcSpec {

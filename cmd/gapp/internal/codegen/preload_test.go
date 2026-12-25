@@ -142,8 +142,13 @@ func TestParseRouteFilePlainPathAndRpcsWithoutFactory(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "preloads.ts")
 	src := `
-export const globalRpcs = [{ method: "app.Account/GetMe", preload: "inline" }];
-export const preloadRoutes = [
+import type { AppRpcDeclaration } from "../generated/preload";
+
+export const globalRpcs: AppRpcDeclaration[] = [
+  { method: "app.Account/GetMe", preload: "inline" },
+];
+
+export const preloadRoutes: Array<{ path: string; rpcs: AppRpcDeclaration[] }> = [
   { path: "/posts/:slug", rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }] },
   { path: "/about", rpcs: [] },
 ];
@@ -160,6 +165,21 @@ const unrelated = { path: "/ignored", label: "Not a route" };
 	}
 	if len(routes) != 2 || routes[0].Path != "/posts/:slug" || len(routes[0].Rpcs) != 1 || routes[1].Path != "/about" {
 		t.Fatalf("unexpected routes: %+v", routes)
+	}
+
+	// Typed const globalRpcs also passed shorthand to new Router must NOT duplicate
+	file2 := filepath.Join(dir, "router.ts")
+	src2 := `
+const globalRpcs: AppRpcDeclaration[] = [{ method: "app.Account/GetMe", preload: "inline" }];
+export const router = new Router([{ path: "/", factory: () => ({}) }], { globalRpcs });
+`
+	_ = os.WriteFile(file2, []byte(src2), 0644)
+	_, globals2, err := ParseRouteFileWithGlobals(file2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(globals2) != 1 || globals2[0].Method != "app.Account/GetMe" {
+		t.Fatalf("expected single globalRpcs without duplication, got: %+v", globals2)
 	}
 }
 

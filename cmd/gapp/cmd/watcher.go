@@ -33,23 +33,37 @@ func WatchRustFiles(dir string, debounce time.Duration, onChange func()) (*fsnot
 	)
 }
 
-// WatchCodegenFiles watches .proto files in protoDir, .ts/.tsx files in routesDirs, and configFile (e.g. gapp.json).
-func WatchCodegenFiles(protoDir string, routesDirs []string, configFile string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+// WatchCodegenFiles watches .proto files in protoDir, .ts/.tsx files or directories in routesTargets, and configFile (e.g. gapp.json).
+func WatchCodegenFiles(protoDir string, routesTargets []string, configFile string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	cleanProto := absClean(protoDir)
-	cleanRoutes := make([]string, 0, len(routesDirs))
-	recursiveDirs := make([]string, 0, 1+len(routesDirs))
+	var cleanRouteDirs []string
+	var cleanRouteFiles []string
+	recursiveDirs := make([]string, 0, 1+len(routesTargets))
 	recursiveDirs = append(recursiveDirs, protoDir)
-	for _, rd := range routesDirs {
-		if rd != "" {
-			cleanRoutes = append(cleanRoutes, absClean(rd))
-			recursiveDirs = append(recursiveDirs, rd)
+	var shallowDirs []string
+	if configFile != "" {
+		shallowDirs = append(shallowDirs, filepath.Dir(absClean(configFile)))
+	}
+	for _, rt := range routesTargets {
+		if rt == "" {
+			continue
+		}
+		clean := absClean(rt)
+		isFile := strings.HasSuffix(clean, ".ts") || strings.HasSuffix(clean, ".tsx")
+		if info, err := os.Stat(clean); err == nil {
+			isFile = !info.IsDir()
+		}
+		if isFile {
+			cleanRouteFiles = append(cleanRouteFiles, clean)
+			shallowDirs = append(shallowDirs, filepath.Dir(clean))
+		} else {
+			cleanRouteDirs = append(cleanRouteDirs, clean)
+			recursiveDirs = append(recursiveDirs, rt)
 		}
 	}
 	cleanConfig := ""
-	var shallowDirs []string
 	if configFile != "" {
 		cleanConfig = absClean(configFile)
-		shallowDirs = []string{filepath.Dir(cleanConfig)}
 	}
 	return watchFiles(
 		recursiveDirs,
@@ -62,8 +76,13 @@ func WatchCodegenFiles(protoDir string, routesDirs []string, configFile string, 
 			if isUnderDir(clean, cleanProto) && strings.HasSuffix(clean, ".proto") {
 				return true
 			}
+			for _, rf := range cleanRouteFiles {
+				if clean == rf {
+					return true
+				}
+			}
 			if strings.HasSuffix(clean, ".ts") || strings.HasSuffix(clean, ".tsx") {
-				for _, rd := range cleanRoutes {
+				for _, rd := range cleanRouteDirs {
 					if isUnderDir(clean, rd) {
 						return true
 					}

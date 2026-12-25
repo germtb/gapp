@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/germtb/gapp/cmd/gapp/cmd"
 	"github.com/germtb/gapp/cmd/gapp/internal/codegen"
@@ -393,5 +394,36 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	var decoded map[string]string
 	if err := json.Unmarshal(outBytes, &decoded); err != nil || decoded["message"] != "world" {
 		t.Fatalf("unexpected stdout JSON (%v):\n%s", err, string(outBytes))
+	}
+}
+
+func TestWatchCodegenFilesSingleRouteFile(t *testing.T) {
+	dir := t.TempDir()
+	protoDir := filepath.Join(dir, "proto")
+	srcDir := filepath.Join(dir, "web", "src")
+	_ = os.MkdirAll(protoDir, 0755)
+	_ = os.MkdirAll(srcDir, 0755)
+	preloadsFile := filepath.Join(srcDir, "preloads.ts")
+	_ = os.WriteFile(preloadsFile, []byte("export const preloadRoutes = [];\n"), 0644)
+
+	triggered := make(chan struct{}, 1)
+	w, err := cmd.WatchCodegenFiles(protoDir, []string{preloadsFile}, filepath.Join(dir, "gapp.json"), 20*time.Millisecond, func() {
+		select {
+		case triggered <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatalf("WatchCodegenFiles failed: %v", err)
+	}
+	defer w.Close()
+
+	if err := os.WriteFile(preloadsFile, []byte("export const preloadRoutes = [{ path: '/', rpcs: [] }];\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-triggered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("editing single-file routes target did not trigger WatchCodegenFiles")
 	}
 }
