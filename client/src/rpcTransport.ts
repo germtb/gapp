@@ -48,6 +48,9 @@ export interface RpcTransport {
 /** Internal symbol exposing a transport's default timeoutMs to wrappers like `withPreload`. */
 export const TRANSPORT_DEFAULT_TIMEOUT_MS = Symbol("gapp.defaultTimeoutMs");
 
+/** Internal symbol suppressing `onUnauthorized`/`onError` callbacks for speculative prefetches. */
+export const RPC_SILENT = Symbol.for("gapp.rpcSilent");
+
 export function makeAbortError(name: "AbortError" | "TimeoutError", message: string): Error {
   if (typeof DOMException !== "undefined") {
     return new DOMException(message, name);
@@ -212,13 +215,16 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
 
         if (!res.ok) {
           const rpcErr = await raceWithSignal(parseRpcError(res), deadlineSignal);
-          if (
-            !skipAuth &&
-            (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
-          ) {
-            await config.onUnauthorized?.(rpcErr);
+          const silent = Boolean((callOpts as Record<PropertyKey, unknown>)[RPC_SILENT]);
+          if (!silent) {
+            if (
+              !skipAuth &&
+              (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
+            ) {
+              await config.onUnauthorized?.(rpcErr);
+            }
+            config.onError?.(rpcErr, { service, method });
           }
-          config.onError?.(rpcErr, { service, method });
           throw rpcErr;
         }
 

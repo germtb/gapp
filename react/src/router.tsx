@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
 } from "react";
 import type {
@@ -127,6 +128,8 @@ export type LinkProps = Omit<
   router?: Router<any>;
 };
 
+const HOVER_PREFETCH_DWELL_MS = 55;
+
 export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
   function Link(
     {
@@ -140,6 +143,7 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
       className,
       onClick,
       onPointerEnter,
+      onPointerLeave,
       onPointerDown,
       onFocus,
       target,
@@ -150,33 +154,56 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
   ) {
     const router = useRouter(explicitRouter);
     const active = useIsActive(to, { exact }, router);
+    const dwellTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const triggerPrefetch = () => {
-      if (
-        prefetch !== "none" &&
-        (!target || target === "_self") &&
-        download === undefined
-      ) {
+    const cancelDwell = useCallback(() => {
+      if (dwellTimerRef.current !== null) {
+        clearTimeout(dwellTimerRef.current);
+        dwellTimerRef.current = null;
+      }
+    }, []);
+
+    useEffect(() => cancelDwell, [cancelDwell]);
+
+    const canPrefetch =
+      prefetch !== "none" &&
+      (!target || target === "_self") &&
+      download === undefined;
+
+    const triggerPrefetchNow = () => {
+      cancelDwell();
+      if (canPrefetch) {
         void router.prefetch(to);
       }
     };
 
     const handlePointerEnter = (e: React.PointerEvent<HTMLAnchorElement>) => {
       onPointerEnter?.(e);
-      triggerPrefetch();
+      if (!canPrefetch) return;
+      cancelDwell();
+      dwellTimerRef.current = setTimeout(() => {
+        dwellTimerRef.current = null;
+        void router.prefetch(to);
+      }, HOVER_PREFETCH_DWELL_MS);
+    };
+
+    const handlePointerLeave = (e: React.PointerEvent<HTMLAnchorElement>) => {
+      onPointerLeave?.(e);
+      cancelDwell();
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLAnchorElement>) => {
       onPointerDown?.(e);
-      triggerPrefetch();
+      triggerPrefetchNow();
     };
 
     const handleFocus = (e: React.FocusEvent<HTMLAnchorElement>) => {
       onFocus?.(e);
-      triggerPrefetch();
+      triggerPrefetchNow();
     };
 
     const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+      cancelDwell();
       onClick?.(e);
       if (
         e.defaultPrevented ||
@@ -212,6 +239,7 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
         aria-current={active ? "page" : undefined}
         data-active={active ? "true" : undefined}
         onPointerEnter={handlePointerEnter}
+        onPointerLeave={handlePointerLeave}
         onPointerDown={handlePointerDown}
         onFocus={handleFocus}
         onClick={handleClick}

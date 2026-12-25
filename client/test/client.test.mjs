@@ -1790,10 +1790,114 @@ test("Router: prefetch joins in-flight RPCs, caches fresh results, respects stal
   await Promise.all([pf, nav]);
   assert.equal(router.current().slug, "slow");
 
-  // 4. invalidate() clears cachedRpcKeys so revisit re-fetches
+  // 4. invalidate() clears cachedRpcs so revisit re-fetches
   router.invalidate("GetDoc");
   await router.navigate("/docs/a");
   assert.deepEqual(calls, ["a", "b", "slow", "a"]);
+
+  router.cleanup();
+});
+
+test("Router: buffered prefetch never clobbers single-slot Store or triggers onUnauthorized/onError on hover", async () => {
+  const registry = new StoreRegistry();
+  let sendCount = 0;
+  let unauthorizedCount = 0;
+  let errorCount = 0;
+
+  class SingleSlotStore extends Store {
+    constructor() {
+      super({ active: null, loading: false });
+      registry.register(this);
+    }
+    reduceSendRpc(state) {
+      sendCount++;
+      return { ...state, loading: true };
+    }
+    reduceRpc(state, ev) {
+      if (!ev.result.ok) return { ...state, loading: false };
+      return { active: ev.result.value.slug, loading: false };
+    }
+  }
+  const store = new SingleSlotStore();
+
+  const transport = createRpcTransport({
+    url: "/rpc",
+    onUnauthorized: () => {
+      unauthorizedCount++;
+    },
+    onError: () => {
+      errorCount++;
+    },
+    fetch: async (_url, init) => {
+      const slug = new TextDecoder().decode(init.body);
+      if (slug === "secret") {
+        return new Response(JSON.stringify({ code: "UNAUTHENTICATED", message: "no" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(new TextEncoder().encode(slug), { status: 200 });
+    },
+  });
+
+  const rawClient = {
+    service: "docs.Docs",
+    GetDoc: async (req, opts) => {
+      const bytes = await transport.request("docs.Docs", "GetDoc", new TextEncoder().encode(req.slug), opts);
+      return { slug: new TextDecoder().decode(bytes) };
+    },
+  };
+  const proxied = createRpcProxy(rawClient, { registry });
+
+  let curPath = "/docs/a";
+  const win = {
+    getPathname: () => curPath,
+    getSearch: () => "",
+    getState: () => null,
+    navigate: (to) => {
+      curPath = to;
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  const router = new Router(
+    [
+      {
+        path: "/docs/:slug",
+        factory: ({ slug }) => ({
+          slug,
+          rpcs: [{ method: "docs.Docs/GetDoc", params: { slug: ":slug" } }],
+        }),
+      },
+    ],
+    { windowAPI: win, rpc: { "docs.Docs": proxied }, staleTimeMs: 5000 },
+  );
+
+  await router.loadInitial();
+  assert.deepEqual(store.getState(), { active: "a", loading: false });
+  assert.equal(sendCount, 1);
+
+  // Hovering /docs/b buffers silently: ZERO sendRpc flicker, ZERO overwrite of active="a"!
+  await router.prefetch("/docs/b");
+  assert.deepEqual(store.getState(), { active: "a", loading: false });
+  assert.equal(sendCount, 1);
+
+  // Hovering a 401 route triggers ZERO onUnauthorized or onError callbacks!
+  await router.prefetch("/docs/secret");
+  assert.equal(unauthorizedCount, 0);
+  assert.equal(errorCount, 0);
+  assert.deepEqual(store.getState(), { active: "a", loading: false });
+
+  // Clicking /docs/b commits buffered "b" directly into the single-slot store!
+  await router.navigate("/docs/b");
+  assert.deepEqual(store.getState(), { active: "b", loading: false });
+  assert.equal(sendCount, 1);
+
+  // Navigating back to /docs/a replays cached "a" into the single-slot store with 0 network calls!
+  await router.navigate("/docs/a");
+  assert.deepEqual(store.getState(), { active: "a", loading: false });
+  assert.equal(sendCount, 1);
 
   router.cleanup();
 });

@@ -2,7 +2,11 @@ import { createCallbackSet } from "./callbackSet";
 import type { RpcDeclaration } from "./preload";
 import type { StoreRegistry } from "./registry";
 import { canonicalRpcKey, matchesRpcMethod } from "./rpcKey";
-import { GAPP_CALL_INTERNAL, GAPP_REGISTRY } from "./rpcProxy";
+import {
+  GAPP_CALL_INTERNAL,
+  GAPP_COMMIT_RESULT,
+  GAPP_REGISTRY,
+} from "./rpcProxy";
 
 type ExtractSegmentParams<S extends string> = S extends `:${infer Param}?`
   ? { [k in Param]?: string }
@@ -337,6 +341,12 @@ function detectRegistry(rpc?: Record<string, any>): StoreRegistry | undefined {
 
 const MAX_CACHED_RPC_KEYS = 256;
 
+type CachedRpc = {
+  expiresAt: number;
+  /** Replays the buffered response into StoreRegistry when navigation commits. */
+  commit?: () => void;
+};
+
 type InFlightRpc = {
   abort: AbortController;
   promise: Promise<unknown>;
@@ -364,7 +374,7 @@ export class Router<Metadata> {
   private activeRoutePattern: string | null;
   private completedGlobalKeys = new Set<string>();
   private completedRpcKeys = new Set<string>();
-  private cachedRpcKeys = new Map<string, number>();
+  private cachedRpcs = new Map<string, CachedRpc>();
   private inFlightRpcs = new Map<string, InFlightRpc>();
   private pending = false;
   private navSeq = 0;
@@ -611,25 +621,25 @@ export class Router<Metadata> {
       : null;
   }
 
-  private recordCache(key: string, ttlMs: number): void {
+  private recordCache(key: string, ttlMs: number, commit?: () => void): void {
     if (ttlMs <= 0) return;
     const expiresAt = ttlMs === Infinity ? Infinity : Date.now() + ttlMs;
-    this.cachedRpcKeys.delete(key);
-    this.cachedRpcKeys.set(key, expiresAt);
-    if (this.cachedRpcKeys.size > MAX_CACHED_RPC_KEYS) {
-      const oldest = this.cachedRpcKeys.keys().next().value;
-      if (oldest !== undefined) this.cachedRpcKeys.delete(oldest);
+    this.cachedRpcs.delete(key);
+    this.cachedRpcs.set(key, { expiresAt, commit });
+    if (this.cachedRpcs.size > MAX_CACHED_RPC_KEYS) {
+      const oldest = this.cachedRpcs.keys().next().value;
+      if (oldest !== undefined) this.cachedRpcs.delete(oldest);
     }
   }
 
-  private isCacheFresh(key: string): boolean {
-    const exp = this.cachedRpcKeys.get(key);
-    if (exp === undefined) return false;
-    if (exp !== Infinity && Date.now() >= exp) {
-      this.cachedRpcKeys.delete(key);
-      return false;
+  private getFreshCache(key: string): CachedRpc | null {
+    const entry = this.cachedRpcs.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt !== Infinity && Date.now() >= entry.expiresAt) {
+      this.cachedRpcs.delete(key);
+      return null;
     }
-    return true;
+    return entry;
   }
 
   private isDependencySatisfied(
@@ -670,12 +680,19 @@ export class Router<Metadata> {
     const internalCall = (resolved.target as Record<PropertyKey, any>)[
       GAPP_CALL_INTERNAL
     ];
+    const commitResult = (resolved.target as Record<PropertyKey, any>)[
+      GAPP_COMMIT_RESULT
+    ] as
+      | ((method: string, request: unknown, result: { ok: true; value: unknown } | { ok: false; error: Error }) => void)
+      | undefined;
+
     const rawPromise =
       typeof internalCall === "function"
         ? internalCall(resolved.methodName, req, {
             signal: abort.signal,
             suppressStale: true,
             staleKey: key,
+            buffer: isPrefetch,
           })
         : Promise.resolve(resolved.target[resolved.methodName](req));
 
@@ -683,12 +700,20 @@ export class Router<Metadata> {
       .then((val) => {
         if (!entry.invalidated && !abort.signal.aborted) {
           const ttl = decl.staleTimeMs ?? this.staleTimeMs;
+          const replay = commitResult
+            ? () => commitResult(resolved.methodName, req, { ok: true, value: val })
+            : undefined;
           if (entry.prefetch) {
-            this.recordCache(key, Math.max(ttl, this.prefetchTtlMs));
+            // Keep buffered — do NOT dispatch to stores until the user actually navigates!
+            this.recordCache(key, Math.max(ttl, this.prefetchTtlMs), replay);
           } else {
+            // If this started as a buffered prefetch and got promoted on click, dispatch now!
+            if (isPrefetch) {
+              replay?.();
+            }
             (isGlobal ? this.completedGlobalKeys : this.completedRpcKeys).add(key);
             if (!isGlobal && ttl > 0) {
-              this.recordCache(key, ttl);
+              this.recordCache(key, ttl, replay);
             }
           }
         }
@@ -696,10 +721,11 @@ export class Router<Metadata> {
       })
       .catch((err) => {
         if (!entry.prefetch && !entry.invalidated && !abort.signal.aborted) {
-          this.onRpcError?.(
-            err instanceof Error ? err : new Error(String(err)),
-            decl,
-          );
+          const error = err instanceof Error ? err : new Error(String(err));
+          if (isPrefetch) {
+            commitResult?.(resolved.methodName, req, { ok: false, error });
+          }
+          this.onRpcError?.(error, decl);
         }
       })
       .finally(() => {
@@ -745,9 +771,19 @@ export class Router<Metadata> {
           promises.push(existing.promise);
           continue;
         }
-        if (!isGlobal && this.isCacheFresh(key)) {
-          this.completedRpcKeys.add(key);
-          continue;
+        if (!isGlobal) {
+          const cached = this.getFreshCache(key);
+          if (cached) {
+            const ttl = decl.staleTimeMs ?? this.staleTimeMs;
+            // Replay buffered response into StoreRegistry right on navigation commit
+            cached.commit?.();
+            this.completedRpcKeys.add(key);
+            if (ttl <= 0) {
+              // One-shot prefetch buffer consumed when staleTimeMs is 0
+              this.cachedRpcs.delete(key);
+            }
+            continue;
+          }
         }
         if ((isGlobal || sameRoute) && this.isDependencySatisfied(decl, req, key, isGlobal)) {
           continue;
@@ -760,7 +796,7 @@ export class Router<Metadata> {
     return promises;
   }
 
-  /** Speculatively prefetches route RPCs for `to` so subsequent navigation commits without network latency. */
+  /** Speculatively prefetches route RPCs for `to` into a quiet buffer (dispatched only when navigation commits). */
   prefetch(to: string): Promise<void> {
     if (!this.rpc) return Promise.resolve();
     const parts = splitUrl(to);
@@ -783,7 +819,7 @@ export class Router<Metadata> {
       const key = canonicalRpcKey(decl.method, req);
       if (
         this.completedRpcKeys.has(key) ||
-        this.isCacheFresh(key) ||
+        this.getFreshCache(key) !== null ||
         this.inFlightRpcs.has(key)
       ) {
         continue;
@@ -987,12 +1023,12 @@ export class Router<Metadata> {
     );
   }
 
-  /** Invalidates completed (route + global), cached, hydrated, AND in-flight dependencies (all or matching `method`). */
+  /** Invalidates completed (route + global), cached/buffered, hydrated, AND in-flight dependencies (all or matching `method`). */
   invalidate(method?: string): void {
     if (!method) {
       this.completedRpcKeys.clear();
       this.completedGlobalKeys.clear();
-      this.cachedRpcKeys.clear();
+      this.cachedRpcs.clear();
       this.registry?.clearHydrated();
       for (const entry of this.inFlightRpcs.values()) {
         entry.invalidated = true;
@@ -1013,9 +1049,9 @@ export class Router<Metadata> {
         this.completedGlobalKeys.delete(k);
       }
     }
-    for (const k of Array.from(this.cachedRpcKeys.keys())) {
+    for (const k of Array.from(this.cachedRpcs.keys())) {
       if (matchesRpcMethod(k, method)) {
-        this.cachedRpcKeys.delete(k);
+        this.cachedRpcs.delete(k);
       }
     }
     for (const [k, entry] of Array.from(this.inFlightRpcs.entries())) {

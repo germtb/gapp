@@ -1,5 +1,6 @@
 import type { StoreRegistry } from "./registry";
-import type { RpcCallOptions } from "./rpcTransport";
+import type { Result } from "./result";
+import { RPC_SILENT, type RpcCallOptions } from "./rpcTransport";
 
 export type RpcProxyOptions = {
   registry: StoreRegistry;
@@ -16,6 +17,9 @@ export type RpcProxyOptions = {
 /** @internal Symbol used by Router to invoke proxied RPCs with AbortSignal & stale suppression. */
 export const GAPP_CALL_INTERNAL = Symbol.for("gapp.callInternal");
 
+/** @internal Symbol used by Router to replay a buffered prefetch/cached result into stores on commit. */
+export const GAPP_COMMIT_RESULT = Symbol.for("gapp.commitResult");
+
 /** @internal Symbol exposing the StoreRegistry attached to a proxied RPC client. */
 export const GAPP_REGISTRY = Symbol.for("gapp.registry");
 
@@ -23,6 +27,8 @@ type InternalCallOptions = {
   signal?: AbortSignal;
   suppressStale?: boolean;
   staleKey?: string;
+  /** Skip store/error dispatch and transport hooks (used for speculative route prefetching). */
+  buffer?: boolean;
   callOptions?: RpcCallOptions;
 };
 
@@ -83,27 +89,31 @@ export function createRpcProxy<T extends object>(
       callOpts?.signal,
       callOpts?.callOptions?.signal,
     );
-    const mergedCallOptions: RpcCallOptions | undefined =
-      callOpts?.callOptions || effectiveSignal
+    const isBuffered = Boolean(callOpts?.buffer);
+    const mergedCallOptions: (RpcCallOptions & { [RPC_SILENT]?: boolean }) | undefined =
+      callOpts?.callOptions || effectiveSignal || isBuffered
         ? {
             ...(callOpts?.callOptions ?? {}),
             ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+            ...(isBuffered ? { [RPC_SILENT]: true } : {}),
           }
         : undefined;
 
-    registry.dispatchSendRpc({
-      service: detectedService,
-      method: prop,
-      fullMethod,
-      request,
-    });
+    if (!isBuffered) {
+      registry.dispatchSendRpc({
+        service: detectedService,
+        method: prop,
+        fullMethod,
+        request,
+      });
+    }
 
     try {
       const response = await (mergedCallOptions !== undefined
         ? original.call(target, request, mergedCallOptions)
         : original.call(target, request));
 
-      if (effectiveSignal?.aborted) {
+      if (effectiveSignal?.aborted || isBuffered) {
         return response;
       }
       if (dropStale && activeCalls.get(seqKey)?.latest !== seq) {
@@ -120,7 +130,7 @@ export function createRpcProxy<T extends object>(
       return response;
     } catch (rawError) {
       // Only suppress errors from intentional caller cancellation — NEVER suppress TimeoutError!
-      if (effectiveSignal?.aborted) {
+      if (effectiveSignal?.aborted || isBuffered) {
         throw rawError;
       }
       const error =
@@ -151,6 +161,18 @@ export function createRpcProxy<T extends object>(
     get(target, prop, receiver) {
       if (prop === GAPP_REGISTRY) {
         return registry;
+      }
+      if (prop === GAPP_COMMIT_RESULT) {
+        return (method: string, request: unknown, result: Result<unknown, Error>) => {
+          const fullMethod = detectedService ? `${detectedService}/${method}` : method;
+          registry.dispatchRpc({
+            service: detectedService,
+            method,
+            fullMethod,
+            request,
+            result,
+          });
+        };
       }
       if (prop === GAPP_CALL_INTERNAL) {
         return (
