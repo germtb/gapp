@@ -130,6 +130,13 @@ export function DocsLayout({ children }: { children: ReactNode }) {
               letterSpacing: "-0.02em",
             }}
           >
+            <img
+              src="/favicon.svg"
+              alt=""
+              width={20}
+              height={20}
+              style={{ display: "block", flexShrink: 0 }}
+            />
             gapp
           </BaseLink>
         }
