@@ -34,6 +34,7 @@ type ClientConfig struct {
 	Dir            string            `json:"dir,omitempty"`            // client root directory
 	Out            string            `json:"out,omitempty"`            // generated output directory
 	Routes         *string           `json:"routes,omitempty"`         // TS routes dir (nil -> "<dir>/src/routes"; "" disables preload scanning)
+	Protos         []string          `json:"protos,omitempty"`         // optional subset of .proto files (transitive imports included automatically)
 	Options        []string          `json:"options,omitempty"`        // extra/override protoc plugin options
 	IdentityFields map[string]string `json:"identityFields,omitempty"` // Swift: proto full message name -> scalar field for Identifiable
 }
@@ -67,6 +68,7 @@ type resolvedClient struct {
 	Dir            string
 	Out            string
 	Routes         string
+	Protos         []string
 	Options        []string
 	IdentityFields map[string]string
 }
@@ -233,6 +235,7 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 				Dir:            dir,
 				Out:            out,
 				Routes:         routes,
+				Protos:         c.Protos,
 				Options:        c.Options,
 				IdentityFields: c.IdentityFields,
 			})

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/germtb/gapp/cmd/gapp/internal/codegen"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/pluginpb"
 )
 
 func RunCodegen(args []string) error {
@@ -218,6 +220,11 @@ func RunCodegen(args []string) error {
 
 		// Step 3: Client codegen for every configured client target
 		for _, client := range clients {
+			clientReq, clientProtos, err := selectClientProtos(req, protoFiles, client)
+			if err != nil {
+				printErr("Client "+client.Name, err.Error())
+				return err
+			}
 			switch client.Lang {
 			case "ts":
 				if err := os.MkdirAll(client.Out, 0755); err != nil {
@@ -236,7 +243,7 @@ func RunCodegen(args []string) error {
 					"addGrpcMetadata=true",
 					"metadataType=t:RpcCallOptions@@gapp/client",
 				}, client.Options)
-				tsResp, err := codegen.RunPlugin(req, tsPlugin, tsParam)
+				tsResp, err := codegen.RunPlugin(clientReq, tsPlugin, tsParam)
 				if err != nil {
 					printErr("Client "+client.Name+" (ts)", err.Error())
 					return fmt.Errorf("TypeScript codegen failed for %s: %w", client.Name, err)
@@ -247,7 +254,7 @@ func RunCodegen(args []string) error {
 					return fmt.Errorf("writing TypeScript output for %s: %w", client.Name, err)
 				}
 
-				preloadTS := codegen.GeneratePreloadTS(req, protoFiles...)
+				preloadTS := codegen.GeneratePreloadTS(clientReq, clientProtos...)
 				if _, err := codegen.WriteFileIfChanged(filepath.Join(client.Out, "preload.ts"), []byte(preloadTS)); err != nil {
 					printErr("Client "+client.Name+" preload decoders", err.Error())
 					return fmt.Errorf("writing preload.ts: %w", err)
@@ -271,7 +278,7 @@ func RunCodegen(args []string) error {
 					return fmt.Errorf("protoc-gen-swift not found: %w", err)
 				}
 				swiftParam := mergePluginOptions([]string{"Visibility=Public"}, client.Options)
-				swiftResp, err := codegen.RunPlugin(req, swiftPlugin, swiftParam)
+				swiftResp, err := codegen.RunPlugin(clientReq, swiftPlugin, swiftParam)
 				if err != nil {
 					printErr("Client "+client.Name+" (swift)", err.Error())
 					return fmt.Errorf("Swift codegen failed for %s: %w", client.Name, err)
@@ -281,7 +288,7 @@ func RunCodegen(args []string) error {
 					printErr("Client "+client.Name+" (swift)", err.Error())
 					return fmt.Errorf("writing Swift output for %s: %w", client.Name, err)
 				}
-				svcSwift, err := codegen.GenerateSwiftService(req, protoFiles, codegen.SwiftOptions{
+				svcSwift, err := codegen.GenerateSwiftService(clientReq, clientProtos, codegen.SwiftOptions{
 					Visibility:     codegen.ParseSwiftVisibility(swiftParam),
 					IdentityFields: client.IdentityFields,
 				})
@@ -372,6 +379,49 @@ func RunCodegen(args []string) error {
 	}
 
 	return nil
+}
+
+// selectClientProtos narrows a client's codegen request to `client.Protos` plus transitive local imports.
+func selectClientProtos(req *pluginpb.CodeGeneratorRequest, allProtos []string, client resolvedClient) (*pluginpb.CodeGeneratorRequest, []string, error) {
+	if len(client.Protos) == 0 {
+		return req, allProtos, nil
+	}
+	localSet := make(map[string]bool, len(allProtos))
+	for _, p := range allProtos {
+		localSet[p] = true
+	}
+	byName := make(map[string]*descriptorpb.FileDescriptorProto, len(req.ProtoFile))
+	for _, fd := range req.ProtoFile {
+		byName[fd.GetName()] = fd
+	}
+
+	visited := make(map[string]bool)
+	var selected []string
+	var visit func(name string)
+	visit = func(name string) {
+		if visited[name] || !localSet[name] {
+			return
+		}
+		visited[name] = true
+		if fd := byName[name]; fd != nil {
+			for _, dep := range fd.Dependency {
+				visit(dep)
+			}
+		}
+		selected = append(selected, name)
+	}
+	for _, raw := range client.Protos {
+		p := filepath.ToSlash(raw)
+		if !localSet[p] {
+			return nil, nil, fmt.Errorf("clients.%s.protos: proto file %q not found", client.Name, raw)
+		}
+		visit(p)
+	}
+	slices.Sort(selected)
+	return &pluginpb.CodeGeneratorRequest{
+		FileToGenerate: selected,
+		ProtoFile:      req.ProtoFile,
+	}, selected, nil
 }
 
 func canonicalRpcSpecKey(s codegen.RpcSpec) string {

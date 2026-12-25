@@ -2003,3 +2003,28 @@ test("Router: hydrated entries replay on Back with staleTimeMs > 0, and cached c
 
   router.cleanup();
 });
+
+test("StoreRegistry replays active hydrated preloads to late-registered or lazy-loaded stores, and stops after navigation clears hydration", async () => {
+  const registry = new StoreRegistry();
+  registry.hydrate([
+    { method: "app.Account/GetMe", request: {}, response: { user: "alice" } },
+    { method: "app.Admin/Stats", request: {}, response: { count: 42 } },
+  ]);
+
+  // Late-registered store (e.g. from React.lazy route chunk or import after hydrate())
+  class LateStore extends Store {
+    reduceRpc(state, ev) {
+      if (!ev.result.ok) return state;
+      if (ev.method === "GetMe") return { ...state, user: ev.result.value.user };
+      if (ev.method === "Stats") return { ...state, count: ev.result.value.count };
+      return state;
+    }
+  }
+  const late = registry.register(new LateStore({ user: null, count: 0 }));
+  assert.deepEqual(late.getState(), { user: "alice", count: 42 });
+
+  // After clearHydrated() (e.g. on soft navigation), newly registered stores do not get stale initial preloads
+  registry.clearHydrated();
+  const afterNav = registry.register(new LateStore({ user: null, count: 0 }));
+  assert.deepEqual(afterNav.getState(), { user: null, count: 0 });
+});

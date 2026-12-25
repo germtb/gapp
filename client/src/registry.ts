@@ -27,9 +27,14 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   private stores = new Set<RegisteredStore>();
   private hydratedMethods = new Set<string>();
   private hydratedKeys = new Map<string, RpcEvent>();
+  private hydratedReplay: Array<{ fullMethod: string; event: RpcEvent }> = [];
 
   register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
+    // Replay still-active initial preloads so late-imported or lazy-chunk stores receive them automatically
+    if (this.hydratedReplay.length > 0) {
+      store.applyRpcBatch(this.hydratedReplay.map((e) => e.event));
+    }
     return store;
   }
 
@@ -62,6 +67,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
       } as RpcEvent;
       this.hydratedMethods.add(fullMethod);
       this.hydratedKeys.set(canonicalRpcKey(fullMethod, event.request), rpcEvent);
+      this.hydratedReplay.push({ fullMethod, event: rpcEvent });
       return rpcEvent;
     });
     for (const store of this.stores) {
@@ -102,6 +108,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     if (!method) {
       this.hydratedMethods.clear();
       this.hydratedKeys.clear();
+      this.hydratedReplay.length = 0;
       return;
     }
     for (const m of Array.from(this.hydratedMethods)) {
@@ -110,5 +117,8 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     for (const k of Array.from(this.hydratedKeys.keys())) {
       if (matchesRpcMethod(k, method)) this.hydratedKeys.delete(k);
     }
+    this.hydratedReplay = this.hydratedReplay.filter(
+      (e) => !matchesRpcMethod(e.fullMethod, method),
+    );
   }
 }

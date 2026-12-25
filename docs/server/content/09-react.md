@@ -56,6 +56,32 @@ const RouterLink = React.forwardRef<HTMLAnchorElement, { href?: string }>(
 </RouterProvider>
 ```
 
+## Code splitting (for larger apps)
+
+Small applications rarely need code splitting. When a route pulls in heavy UI dependencies (charts, editors, admin views), wrap it with `React.lazy` and `<Suspense>` — `StoreRegistry` automatically replays active `/__preload` and inline data into any `Store` loaded lazily inside the chunk:
+
+```tsx
+import { lazy, Suspense } from "react";
+import { useCurrentRoute } from "@gapp/react";
+import { router } from "./routes";
+
+const AdminPage = lazy(() => import("./pages/AdminPage"));
+
+export function App() {
+  const route = useCurrentRoute(router);
+  if (route?.screen === "admin") {
+    return (
+      <Suspense fallback={null}>
+        <AdminPage />
+      </Suspense>
+    );
+  }
+  return <HomePage />;
+}
+```
+
+In multi-client repos with large schemas, you can also scope each client's generated code to a subset of `.proto` files via `clients.<name>.protos` in [`gapp.json`](/docs/configuration) (transitive imports are included automatically).
+
 ## Using without `@gapp/react`
 
 You can skip `@gapp/react` and call generated `ts-proto` clients from any React state or data-fetching layer — wrap `createRpcTransport(...)` with `withPreload(transport)` and call `readInline()` from `./generated/preload` before mounting React to consume preloads on frame 0.

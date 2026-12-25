@@ -431,3 +431,68 @@ func TestWatchCodegenFilesSingleRouteFile(t *testing.T) {
 		t.Fatal("editing single-file routes target did not trigger WatchCodegenFiles")
 	}
 }
+
+func TestCodegenClientProtosSubsetWithTransitiveImports(t *testing.T) {
+	dir := t.TempDir()
+	protoDir := filepath.Join(dir, "proto")
+	webDir := filepath.Join(dir, "web")
+	_ = os.MkdirAll(protoDir, 0755)
+	_ = os.MkdirAll(filepath.Join(dir, "server", "generated"), 0755)
+	_ = os.MkdirAll(filepath.Join(webDir, "src", "generated"), 0755)
+
+	// Locate protoc-gen-ts_proto from docs/client/node_modules (or PATH); skip TS plugin execution in Go-only CI
+	repoRoot, _ := filepath.Abs(filepath.Join("..", ".."))
+	docsNodeMods := filepath.Join(repoRoot, "docs", "client", "node_modules")
+	if _, err := os.Stat(filepath.Join(docsNodeMods, ".bin", "protoc-gen-ts_proto")); err == nil {
+		_ = os.Symlink(docsNodeMods, filepath.Join(webDir, "node_modules"))
+	} else if _, err := exec.LookPath("protoc-gen-ts_proto"); err != nil {
+		t.Skip("protoc-gen-ts_proto not installed")
+	}
+
+	_ = os.WriteFile(filepath.Join(protoDir, "models.proto"), []byte(`syntax = "proto3";
+package app;
+option go_package = "./generated";
+message Task { string id = 1; }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "tasks.proto"), []byte(`syntax = "proto3";
+package app;
+option go_package = "./generated";
+import "models.proto";
+message Empty {}
+service Tasks { rpc GetTask(Empty) returns (Task); }
+`), 0644)
+	_ = os.WriteFile(filepath.Join(protoDir, "admin.proto"), []byte(`syntax = "proto3";
+package app;
+option go_package = "./generated";
+message AdminReq {}
+message AdminResp {}
+service Admin { rpc GetStats(AdminReq) returns (AdminResp); }
+`), 0644)
+
+	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
+  "proto": "proto",
+  "server": { "lang": "go", "dir": "server" },
+  "clients": {
+    "web": { "lang": "ts", "dir": "web", "protos": ["tasks.proto"] }
+  }
+}`), 0644)
+
+	if err := cmd.RunCodegen([]string{"--project", dir}); err != nil {
+		t.Fatalf("RunCodegen failed: %v", err)
+	}
+
+	// web must have tasks.ts + transitive models.ts, and must NOT have admin.ts or Admin in preload.ts
+	if _, err := os.Stat(filepath.Join(webDir, "src", "generated", "tasks.ts")); err != nil {
+		t.Fatalf("expected tasks.ts: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(webDir, "src", "generated", "models.ts")); err != nil {
+		t.Fatalf("expected transitive models.ts: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(webDir, "src", "generated", "admin.ts")); err == nil {
+		t.Fatal("admin.ts should not be generated when clients.web.protos excludes admin.proto")
+	}
+	preloadRaw, _ := os.ReadFile(filepath.Join(webDir, "src", "generated", "preload.ts"))
+	if strings.Contains(string(preloadRaw), "Admin") || !strings.Contains(string(preloadRaw), "app.Tasks/GetTask") {
+		t.Fatalf("unexpected web preload.ts:\n%s", string(preloadRaw))
+	}
+}
