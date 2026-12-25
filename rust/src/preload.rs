@@ -1,8 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,28 +48,11 @@ pub type HeadFn =
 
 pub type ExtendContextFn = Arc<dyn Fn(&HeaderMap, &mut Extensions) + Send + Sync>;
 
-pub type BootstrapFn = Arc<
-    dyn Fn(HeaderMap) -> Pin<Box<dyn Future<Output = Option<serde_json::Value>> + Send>>
-        + Send
-        + Sync,
->;
-
-/// Helper for constructing an async `BootstrapFn` returning tiny JSON state embedded as `window.__BOOTSTRAP__`.
-pub fn bootstrap_fn<F, Fut>(f: F) -> BootstrapFn
-where
-    F: Fn(HeaderMap) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Option<serde_json::Value>> + Send + 'static,
-{
-    Arc::new(move |headers| Box::pin(f(headers)))
-}
-
 pub struct PreloadEngineConfig {
     pub routes: Vec<RouteSpec>,
     pub dispatcher: Option<Arc<Dispatcher>>,
     pub build_request: Option<BuildRequestFn>,
     pub head_func: Option<HeadFn>,
-    /// Optional async callback returning tiny JSON state (e.g. `{id, username}`) embedded synchronously as `window.__BOOTSTRAP__`.
-    pub bootstrap_func: Option<BootstrapFn>,
     pub extend_context: Option<ExtendContextFn>,
     /// Built `index.html` template path (defaults to `<public_dir>/index.html`).
     pub html_path: String,
@@ -87,7 +68,6 @@ impl Default for PreloadEngineConfig {
             dispatcher: None,
             build_request: None,
             head_func: None,
-            bootstrap_func: None,
             extend_context: None,
             html_path: String::new(),
             public_dir: "public".to_string(),
@@ -128,7 +108,6 @@ pub struct PreloadEngine {
     dispatcher: Option<Arc<Dispatcher>>,
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
-    bootstrap_func: Option<BootstrapFn>,
     extend_context: Option<ExtendContextFn>,
     skip_prefixes: Vec<String>,
     allowed_methods: Option<HashSet<String>>,
@@ -170,7 +149,6 @@ impl PreloadEngine {
             dispatcher: config.dispatcher,
             build_request: config.build_request,
             head_func: config.head_func,
-            bootstrap_func: config.bootstrap_func,
             extend_context: config.extend_context,
             skip_prefixes: config.skip_prefixes,
             allowed_methods: config.allowed_methods,
@@ -209,23 +187,11 @@ impl PreloadEngine {
                 .as_ref()
                 .is_some_and(|(r, _)| !r.spec.rpcs.is_empty());
 
-        let bootstrap_json = match &self.bootstrap_func {
-            Some(f) => f(req.headers().clone())
-                .await
-                .and_then(|v| serialize_safe_script_json(&v)),
-            None => None,
-        };
-
-        if !has_preloads && self.head_func.is_none() && bootstrap_json.is_none() {
+        if !has_preloads && self.head_func.is_none() {
             return html_response(status, self.static_html.clone());
         }
 
-        let mut buf = Vec::with_capacity(
-            self.head_prefix.len()
-                + self.head_suffix.len()
-                + bootstrap_json.as_ref().map_or(0, String::len)
-                + 256,
-        );
+        let mut buf = Vec::with_capacity(self.head_prefix.len() + self.head_suffix.len() + 256);
         if let Some(head_fn) = &self.head_func {
             let (pattern, empty_map);
             let params_ref = match &matched {
@@ -243,12 +209,6 @@ impl PreloadEngine {
             append_page_meta(&mut buf, &self.head_prefix, &meta);
         } else {
             buf.extend_from_slice(&self.head_prefix);
-        }
-
-        if let Some(json) = bootstrap_json {
-            buf.extend_from_slice(b"<script>window.__BOOTSTRAP__=");
-            buf.extend_from_slice(json.as_bytes());
-            buf.extend_from_slice(b";</script>");
         }
 
         if has_preloads && let Some((route, route_params)) = matched {
@@ -460,24 +420,6 @@ impl PreloadEngine {
             resp: resp_bytes,
         })
     }
-}
-
-/// Serializes a JSON value safe for direct embedding inside an HTML `<script>` tag.
-/// Escapes `<`, `>`, `&`, U+2028, and U+2029 (matching Go's `marshalSafeScriptJSON`).
-fn serialize_safe_script_json(v: &serde_json::Value) -> Option<String> {
-    let raw = serde_json::to_string(v).ok()?;
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        match c {
-            '<' => out.push_str(r"\u003c"),
-            '>' => out.push_str(r"\u003e"),
-            '&' => out.push_str(r"\u0026"),
-            '\u{2028}' => out.push_str(r"\u2028"),
-            '\u{2029}' => out.push_str(r"\u2029"),
-            _ => out.push(c),
-        }
-    }
-    Some(out)
 }
 
 fn split_html_template(raw: &[u8]) -> (Vec<u8>, Vec<u8>) {

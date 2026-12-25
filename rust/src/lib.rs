@@ -27,8 +27,8 @@ pub use error::{
     CODE_UNAUTHENTICATED, CODE_VALIDATION_ERROR, RpcError,
 };
 pub use preload::{
-    BootstrapFn, BuildRequestFn, ExtendContextFn, HeadFn, PageMeta, PreloadEngine,
-    PreloadEngineConfig, RouteSpec, RpcSpec, bootstrap_fn,
+    BuildRequestFn, ExtendContextFn, HeadFn, PageMeta, PreloadEngine, PreloadEngineConfig,
+    RouteSpec, RpcSpec,
 };
 pub use rpc::{
     CorsConfig, Dispatcher, Middleware, Observer, RawHandler, RpcContext, RpcEvent, RpcSource,

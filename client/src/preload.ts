@@ -2,21 +2,8 @@ import type { DecodedRpc } from "./store";
 
 declare global {
   interface Window {
-    __BOOTSTRAP__?: unknown;
     __PRELOAD__?: Promise<ArrayBuffer | null>;
   }
-}
-
-/** Synchronously reads server-embedded `window.__BOOTSTRAP__` data on frame 0 (e.g. `{ id, username }`). */
-export function getBootstrapData<T = unknown>(consume = false): T | undefined {
-  if (typeof window === "undefined") {
-    return undefined;
-  }
-  const value = window.__BOOTSTRAP__ as T | undefined;
-  if (consume && value !== undefined) {
-    delete window.__BOOTSTRAP__;
-  }
-  return value;
 }
 
 export type RpcDeclaration<Method extends string = string> = {
