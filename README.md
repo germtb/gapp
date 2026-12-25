@@ -1,15 +1,15 @@
 # gapp
 
-Full-stack Go/Rust + TypeScript framework with protobuf RPC, code generation, and binary preloading.
+Full-stack protobuf RPC framework with Go & Rust servers, TypeScript/React web clients, and a SwiftPM iOS/macOS client.
 
 ## Features
 
-- **Type-safe RPCs** — Define services in protobuf, get generated Go service interfaces and TypeScript clients
-- **Code generation** — Single `gapp codegen` command compiles `proto/` with embedded `protocompile` (no `protoc` needed)
-- **Binary preloading** — Early-flushed HTML with parallel binary `/__preload` fetches, plus optional synchronous inline preloading (`preload: "inline"`) for tiny RPCs like `GetMe`
-- **React hooks** — `useStore` and `useCurrentRoute` built on `useSyncExternalStore`
-- **Client-side routing** — Type-safe router that auto-executes route `rpcs` on soft navigation
-- **Production defaults** — Pooled gzip compression (`gapp.Compress`), immutable asset caching (`gapp.StaticAssets`), same-origin default CORS
+- **Type-safe RPCs** — Single `.proto` schema generates Go, Rust, TypeScript (`RpcCallOptions`), and Swift (`GappCallOptions`) interfaces over canonical `POST /rpc/<pkg>.<Service>/<Method>`
+- **Code generation** — Single `gapp codegen` command compiles `proto/` with embedded `protocompile` (no `protoc` needed) and configures Go, Rust, TS, Swift, and preload routes via `gapp.json`
+- **Binary preloading** — Serves built Vite `index.html` with parallel binary `/__preload` fetches plus optional synchronous `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`), hydrated via a single `hydrate(registry, router)` call
+- **Typed protobuf WebSockets** — Binary-frame WebSockets across Go (`HandleWs`), Rust (`GappApp::ws`), TypeScript (`createRpcWebSocket`), and Swift (`GappWebSocket`) with header/subprotocol auth (never URL tokens), deadlines, and jittered reconnect
+- **Client routing & React bindings** — Flat typed router (`globalRpcs`, selective revalidation, cancellation) + `RouterProvider`, `Link`, `RouteView`, `useStore`, `useParams`, `useSearchParams`, `useNavigate`
+- **Production defaults** — Pooled gzip (`gapp.Compress`), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability (`Observe` / `observe` + Axum response extensions), and response headers / `SetCookie` helpers
 
 ## Quick Start
 
@@ -30,14 +30,15 @@ gapp run --port 8080
 
 ```
 myapp/
-├── proto/service.proto     # Service definitions (supports multiple .proto files)
+├── gapp.json               # Optional layout & codegen config (Cargo workspaces, externPaths, Swift/TS options)
+├── proto/service.proto     # Service definitions (supports multiple .proto files & nested packages)
 ├── server/
-│   ├── main.go             # Go server implementing generated service interface
-│   └── generated/          # Generated protobuf structs, service interfaces, preload routes
+│   ├── main.go             # Go or Rust server implementing generated service interfaces
+│   └── generated/          # Generated protobufs, service traits/interfaces, preload routes
 └── client/
     ├── src/
-    │   ├── generated/      # Generated TypeScript client + preload decoders
-    │   ├── routes/         # Route definitions with typed RPC declarations
+    │   ├── generated/      # Generated TypeScript clients + preload hydrate()
+    │   ├── routes/         # Flat route definitions with typed RPC declarations
     │   └── stores/         # Reactive stores
     └── vite.config.ts
 ```
@@ -46,11 +47,12 @@ myapp/
 
 | Package | Description |
 |---------|-------------|
-| `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, gzip, static assets, auth |
-| `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`) — wire-identical to Go |
-| `swift/` (`Gapp` SPM package) | Swift client (`iOS 16+` / `macOS 13+`, `URLSession` + `SwiftProtobuf`) |
-| `@gapp/client` | Client runtime — stores, RPC transport, router, binary preloading (zero runtime deps) |
-| `@gapp/react` | React bindings — `useStore`, `useCurrentRoute`, `useIsNavigating` |
+| `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, WebSockets, observability, gzip, static assets, auth/cookie helpers |
+| `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`, MSRV 1.88) — wire-identical to Go |
+| `rust/gapp-build/` (`gapp-build` crate) | Single-source `build.rs` Prost integration reading `gapp.json` (0 runtime deps, supports shared model crates) |
+| `swift/` (`Gapp` SPM package) | Swift client (`iOS 16+` / `macOS 13+` / Linux HTTP) — `GappClient`, `GappWebSocket`, end-to-end deadlines |
+| `@gapp/client` | Client runtime — stores, RPC transport (`RpcCallOptions`), router, binary preload, WebSockets (0 runtime deps) |
+| `@gapp/react` | React bindings — `RouterProvider`, `Link`, `RouteView`, `useStore`, `useCurrentRoute`, `useIsNavigating`, router hooks |
 
 ## Preloading & Global RPCs
 
@@ -78,7 +80,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 | Command | Description |
 |---------|-------------|
 | `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--backend go\|rust`, `--module`, `-y`) |
-| `gapp codegen` | Generate Go/Rust + TypeScript from `proto/` (`--proto`, `--backend`, `--preload-only`, `--force`) |
+| `gapp codegen` | Generate Go/Rust + TypeScript + optional Swift from `proto/` (`--project`, `--proto`, `--backend`, `--swift-out`, `--preload-only`) |
 | `gapp run [path]` | Start Go or Rust server + Vite dev server with hot reload (`-p`/`--port`) |
 | `gapp build [path]` | Build single production binary + assets (`-o`) |
 
@@ -107,19 +109,20 @@ fly deploy
 - **Reverse proxy + HTTPS**: put [Caddy](https://caddyserver.com/) (`reverse_proxy localhost:8080`) or [Coolify](https://coolify.io/) in front for automatic TLS and git-push deploys.
 - **Global CDN (optional)**: proxy your domain through Cloudflare (Free tier) — `gapp.StaticAssets` already sends `Cache-Control: immutable` for `/assets/*` and `no-store` for HTML/`/__preload`, so edge caching works out of the box.
 
-## Benchmarks
+## Benchmarks & Conformance
 
 ```bash
 go test -run=^$ -bench=. -benchmem ./...
 npm run bench
+go test -tags parity -v -run 'TestGoRust|TestCrossLanguageE2EConformance|TestAppleSwiftWebSocketLifecycle' .
 ```
 
 ## Releasing
 
-Keep Go module, CLI submodule, and npm versions aligned (e.g. `0.3.0`):
+Keep Go module, CLI submodule, Rust crates, SwiftPM tag, scaffold templates, and npm versions aligned (e.g. `0.6.0`):
 
 ```bash
-git tag v0.3.0 && git tag cmd/gapp/v0.3.0 && git push --tags
+git tag v0.6.0 && git tag cmd/gapp/v0.6.0 && git push --tags
 npm run build && npm publish --workspace=client --access public && npm publish --workspace=react --access public
 ```
 
