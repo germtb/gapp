@@ -58,7 +58,7 @@ export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
     transport: {
-      url: "/rpc", // default; HttpOnly cookies are sent automatically
+      url: "/rpc", // default
       timeoutMs: 15_000,
       onUnauthorized: () => signOut(),
     },

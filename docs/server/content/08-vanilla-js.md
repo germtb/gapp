@@ -17,7 +17,6 @@ description: Zero-dependency @gapp/client for Vanilla TypeScript/JavaScript apps
 import { configure, rpc } from "./generated/preload";
 
 // Optional — defaults to { url: "/rpc", credentials: "include", timeoutMs: 30_000 }
-// Web apps use HttpOnly cookies automatically; pass `authToken` only for Node or cross-origin Bearer setups.
 configure({
   timeoutMs: 15_000,
   onUnauthorized: () => handleExpiredSession(),
