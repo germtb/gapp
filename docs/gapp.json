@@ -1,7 +1,14 @@
 {
-  "backend": "go",
   "proto": "proto",
-  "server": "server",
-  "client": "client",
-  "assetsDir": "server/public"
+  "server": {
+    "lang": "go",
+    "dir": "server",
+    "assets": "server/public"
+  },
+  "clients": {
+    "web": {
+      "lang": "ts",
+      "dir": "client"
+    }
+  }
 }

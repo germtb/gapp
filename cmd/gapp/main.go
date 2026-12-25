@@ -51,41 +51,45 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println(`gapp - Full-stack Go + TypeScript framework
+	fmt.Println(`gapp - Unified app framework
 
 Usage:
   gapp <command> [arguments]
 
 Commands:
   init <name>    Create a new gapp project
-  codegen        Run proto codegen (Go + TypeScript)
-  run [path]     Start server and client dev server
+  codegen        Run proto codegen for server and all configured clients
+  run [path]     Start gapp server and web client dev server
   build [path]   Build for production
   call           Invoke a binary protobuf RPC from the CLI with JSON input/output
   help           Show this help message
 
 Init Options:
   --module <path>          Go module path (default: project name)
-  --framework react|vanilla  Client framework (default: react)
-  --backend go|rust        Server backend (default: go)
+  --framework react|vanilla  Web client framework (default: react)
+  --backend go|rust        Server language (default: go)
   -y                       Skip confirmation, use defaults
 
 Codegen Options:
-  --backend go|rust      Server backend (auto-detected if omitted)
+  --project <dir>        Project root directory (reads gapp.json if present)
+  --client <name>        Only generate for one named client from gapp.json
+  --backend go|rust      Server language override (auto-detected if omitted)
   --proto <dir|file>     Proto directory or file (default: proto)
-  --go-out <dir>         Go output directory (default: server/generated)
-  --rust-out <dir>       Rust output directory (default: server/src/generated)
-  --ts-out <dir>         TypeScript output directory (default: client/src/generated)
-  --swift-out <dir>      Optional Swift output directory (iOS/macOS client)
-  --routes-dir <dir>     Routes directory (default: client/src/routes)
-  --preload-out <path>   Preload config output (auto-detected per backend)
-  --preload-only         Only regenerate preload routes config
+  --go-out <dir>         Go server output directory override
+  --rust-out <dir>       Rust server output directory override
+  --ts-out <dir>         TypeScript client output directory override
+  --swift-out <dir>      Swift client output directory override
+  --routes-dir <dir>     Routes directory override for preload scanning
+  --preload-out <path>   Preload routes output path override
+  --preload-only         Only regenerate preload routes
 
 Run Options:
-  -p, --port <port>      Go server port (default: 8080 or PORT env)
+  -p, --port <port>      Server port (default: 8080 or PORT env)
+  --client <name>        Named web client from gapp.json to run alongside server
 
 Build Options:
-  -o <dir>               Output directory (default: <path>/build)
+  -o <dir>               Output directory (default: server.buildOut or <path>/build)
+  --client <name>        Named web client from gapp.json to build
 
 Examples:
   gapp init myapp -y && gapp run myapp

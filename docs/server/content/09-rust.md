@@ -74,4 +74,4 @@ fn main() {
 }
 ```
 
-Both build scripts read the same `codegen.rust` configuration from `gapp.json` (`sharedModels`, `externPaths`, `btreeMap`, `typeAttributes`, `fieldAttributes`) and emit `cargo:rerun-if-changed` automatically.
+Both build scripts read the same `server` configuration from `gapp.json` (`sharedModels`, `externPaths`, `btreeMap`, `typeAttributes`, `fieldAttributes`) and emit `cargo:rerun-if-changed` automatically.

@@ -11,19 +11,12 @@ struct GappConfig {
     #[serde(default)]
     proto: Option<String>,
     #[serde(default)]
-    codegen: CodegenSection,
+    server: ServerConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CodegenSection {
-    #[serde(default)]
-    rust: RustCodegenConfig,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RustCodegenConfig {
+struct ServerConfig {
     #[serde(default)]
     extern_paths: BTreeMap<String, String>,
     #[serde(default)]
@@ -41,12 +34,12 @@ pub fn compile() -> Result<(), Box<dyn Error>> {
     Builder::from_gapp_json()?.compile()
 }
 
-/// Compiles only `codegen.rust.sharedModels` from `gapp.json` without `externPaths`,
+/// Compiles only `server.sharedModels` from `gapp.json` without `externPaths`,
 /// suitable for a shared domain crate (`protocol`) that does not depend on the `gapp` server runtime.
 pub fn compile_shared_models() -> Result<(), Box<dyn Error>> {
     let mut b = Builder::from_gapp_json()?;
     if b.shared_models.is_empty() {
-        return Err("gapp.json has no codegen.rust.sharedModels configured".into());
+        return Err("gapp.json has no server.sharedModels configured".into());
     }
     let files = b.shared_models.clone();
     b.proto_files = Some(files);
@@ -97,11 +90,11 @@ impl Builder {
             project_root,
             proto_dir,
             proto_files: None,
-            shared_models: cfg.codegen.rust.shared_models,
-            extern_paths: cfg.codegen.rust.extern_paths,
-            type_attributes: cfg.codegen.rust.type_attributes,
-            field_attributes: cfg.codegen.rust.field_attributes,
-            btree_map: cfg.codegen.rust.btree_map,
+            shared_models: cfg.server.shared_models,
+            extern_paths: cfg.server.extern_paths,
+            type_attributes: cfg.server.type_attributes,
+            field_attributes: cfg.server.field_attributes,
+            btree_map: cfg.server.btree_map,
             include_file: None,
             apply_extern_paths: true,
         })

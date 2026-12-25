@@ -1,93 +1,112 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// CodegenConfig holds optional per-language codegen tuning exposed through gapp.json.
-type CodegenConfig struct {
-	TS    TSCodegenConfig    `json:"ts,omitempty"`
-	Swift SwiftCodegenConfig `json:"swift,omitempty"`
-	Rust  RustCodegenConfig  `json:"rust,omitempty"`
+// ServerConfig configures the gapp server target in gapp.json.
+type ServerConfig struct {
+	Lang            string            `json:"lang,omitempty"`            // "go" | "rust" (auto-detected if omitted)
+	Dir             string            `json:"dir,omitempty"`             // default: "server"
+	Out             string            `json:"out,omitempty"`             // default: "<dir>/generated" (Go) or "<dir>/src/generated" (Rust)
+	PreloadOut      string            `json:"preloadOut,omitempty"`      // default: "<out>/preload_routes.{go,rs}"
+	Assets          string            `json:"assets,omitempty"`          // built web assets dir (default: "<dir>/public")
+	BuildOut        string            `json:"buildOut,omitempty"`        // default: "build"
+	CargoPackage    string            `json:"cargoPackage,omitempty"`    // Cargo workspace member (-p)
+	CargoBin        string            `json:"cargoBin,omitempty"`        // Cargo binary target (--bin)
+	SharedModels    []string          `json:"sharedModels,omitempty"`    // Rust: .proto files compiled in a shared models crate
+	ExternPaths     map[string]string `json:"externPaths,omitempty"`     // Rust: proto path -> Rust path (prost_build::Config::extern_path)
+	TypeAttributes  map[string]string `json:"typeAttributes,omitempty"`  // Rust: proto path -> Rust attribute
+	FieldAttributes map[string]string `json:"fieldAttributes,omitempty"` // Rust: proto field path -> Rust attribute
+	BTreeMap        []string          `json:"btreeMap,omitempty"`        // Rust: proto paths using BTreeMap
 }
 
-type TSCodegenConfig struct {
-	Options []string `json:"options,omitempty"` // extra/override protoc-gen-ts_proto opts (e.g. "snakeToCamel=false")
+// ClientConfig configures one named client target in gapp.json (e.g. "web", "admin", "ios").
+type ClientConfig struct {
+	Lang           string            `json:"lang"`                     // "ts" | "swift"
+	Dir            string            `json:"dir,omitempty"`            // client root directory
+	Out            string            `json:"out,omitempty"`            // generated output directory
+	Routes         string            `json:"routes,omitempty"`         // TS web client routes dir for preload scanning
+	Options        []string          `json:"options,omitempty"`        // extra/override protoc plugin options
+	IdentityFields map[string]string `json:"identityFields,omitempty"` // Swift: proto full message name -> scalar field for Identifiable
 }
 
-type SwiftCodegenConfig struct {
-	Options        []string          `json:"options,omitempty"`        // extra/override protoc-gen-swift opts (e.g. "Visibility=Internal")
-	IdentityFields map[string]string `json:"identityFields,omitempty"` // proto full message name -> scalar field name for SwiftUI Identifiable
-}
-
-type RustCodegenConfig struct {
-	ExternPaths     map[string]string `json:"externPaths,omitempty"`     // proto path -> Rust path (matching prost_build::Config::extern_path)
-	TypeAttributes  map[string]string `json:"typeAttributes,omitempty"`  // proto path -> Rust attribute (matching prost_build::Config::type_attribute)
-	FieldAttributes map[string]string `json:"fieldAttributes,omitempty"` // proto field path -> Rust attribute (matching prost_build::Config::field_attribute)
-	BTreeMap        []string          `json:"btreeMap,omitempty"`        // proto paths using BTreeMap instead of HashMap
-	SharedModels    []string          `json:"sharedModels,omitempty"`    // optional .proto files compiled in a shared models crate
-}
-
-type PreloadRpcConfig struct {
-	Method string            `json:"method"`
-	Params map[string]string `json:"params,omitempty"`
-	Inline bool              `json:"inline,omitempty"`
-}
-
-type PreloadRouteConfig struct {
-	Path string             `json:"path"`
-	Rpcs []PreloadRpcConfig `json:"rpcs,omitempty"`
-}
-
-// PreloadsConfig allows declaring preload routes explicitly in gapp.json (e.g. when using TanStack Router).
-type PreloadsConfig struct {
-	Global []PreloadRpcConfig   `json:"global,omitempty"`
-	Routes []PreloadRouteConfig `json:"routes,omitempty"`
-}
-
-// ProjectConfigFile represents optional gapp.json at a project root for custom layouts & Cargo workspaces.
+// ProjectConfigFile represents optional gapp.json at a repository root.
 type ProjectConfigFile struct {
-	Backend      string          `json:"backend,omitempty"`      // "go" | "rust"
-	Proto        string          `json:"proto,omitempty"`        // default: "proto"
-	Server       string          `json:"server,omitempty"`       // default: "server"
-	Client       string          `json:"client,omitempty"`       // default: "client"
-	GoOut        string          `json:"goOut,omitempty"`        // default: "<server>/generated"
-	RustOut      string          `json:"rustOut,omitempty"`      // default: "<server>/src/generated"
-	TSOut        string          `json:"tsOut,omitempty"`        // default: "<client>/src/generated"
-	SwiftOut     string          `json:"swiftOut,omitempty"`     // optional
-	RoutesDir    string          `json:"routesDir,omitempty"`    // default: "<client>/src/routes"
-	PreloadOut   string          `json:"preloadOut,omitempty"`   // default: "<goOut>/preload_routes.go" or "<rustOut>/preload_routes.rs"
-	CargoPackage string          `json:"cargoPackage,omitempty"` // optional workspace member package (-p)
-	CargoBin     string          `json:"cargoBin,omitempty"`     // optional binary target (--bin)
-	AssetsDir    string          `json:"assetsDir,omitempty"`    // built client assets dir (default: "<server>/public")
-	BuildOut     string          `json:"buildOut,omitempty"`     // default: "build"
-	Codegen      CodegenConfig   `json:"codegen,omitempty"`
-	Preloads     *PreloadsConfig `json:"preloads,omitempty"`
+	Proto   string                  `json:"proto,omitempty"`   // default: "proto"
+	Server  *ServerConfig           `json:"server,omitempty"`  // default: { dir: "server" }
+	Clients map[string]ClientConfig `json:"clients,omitempty"` // named client targets
+}
+
+type resolvedServer struct {
+	Lang            string
+	Dir             string
+	Out             string
+	PreloadOut      string
+	Assets          string
+	BuildOut        string
+	CargoPackage    string
+	CargoBin        string
+	SharedModels    []string
+	ExternPaths     map[string]string
+	TypeAttributes  map[string]string
+	FieldAttributes map[string]string
+	BTreeMap        []string
+}
+
+type resolvedClient struct {
+	Name           string
+	Lang           string
+	Dir            string
+	Out            string
+	Routes         string
+	Options        []string
+	IdentityFields map[string]string
 }
 
 type resolvedLayout struct {
-	ProjectDir   string
-	Backend      string
-	Proto        string
-	ServerDir    string
-	ClientDir    string
-	GoOut        string
-	RustOut      string
-	TSOut        string
-	SwiftOut     string
-	RoutesDir    string
-	PreloadOut   string
-	CargoPackage string
-	CargoBin     string
-	AssetsDir    string
-	BuildOut     string
-	Codegen      CodegenConfig
-	Preloads     *PreloadsConfig
+	ProjectDir string
+	Proto      string
+	Server     resolvedServer
+	Clients    []resolvedClient // sorted by Name for deterministic codegen
+}
+
+// pickWebClient returns the selected TypeScript web client (by name if given, else first TS client with a Dir).
+func (l resolvedLayout) pickWebClient(name string) (*resolvedClient, error) {
+	if name != "" {
+		for i := range l.Clients {
+			if l.Clients[i].Name == name {
+				if l.Clients[i].Lang != "ts" {
+					return nil, fmt.Errorf("client %q has lang %q (expected \"ts\" web client)", name, l.Clients[i].Lang)
+				}
+				return &l.Clients[i], nil
+			}
+		}
+		return nil, fmt.Errorf("client %q not found in gapp.json", name)
+	}
+	for i := range l.Clients {
+		if l.Clients[i].Lang == "ts" && l.Clients[i].Dir != "" {
+			return &l.Clients[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (l resolvedLayout) routeDirs() []string {
+	var dirs []string
+	for _, c := range l.Clients {
+		if c.Lang == "ts" && c.Routes != "" {
+			dirs = append(dirs, c.Routes)
+		}
+	}
+	return dirs
 }
 
 func resolveFromRoot(root, p string) string {
@@ -103,94 +122,151 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 		projectDir = "."
 	}
 	var cfg ProjectConfigFile
+	hasConfig := false
 	cfgPath := filepath.Join(projectDir, "gapp.json")
 	if data, err := os.ReadFile(cfgPath); err == nil {
-		if err := json.Unmarshal(data, &cfg); err != nil {
+		hasConfig = true
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err != nil {
 			return resolvedLayout{}, fmt.Errorf("parsing %s: %w", cfgPath, err)
 		}
+	} else if !os.IsNotExist(err) {
+		return resolvedLayout{}, err
 	}
 
-	serverRel := cfg.Server
-	if serverRel == "" {
-		serverRel = "server"
-	}
-	clientRel := cfg.Client
-	if clientRel == "" {
-		clientRel = "client"
-	}
 	protoRel := cfg.Proto
 	if protoRel == "" {
 		protoRel = "proto"
 	}
-
-	serverDir := resolveFromRoot(projectDir, serverRel)
-	clientDir := resolveFromRoot(projectDir, clientRel)
 	protoDir := resolveFromRoot(projectDir, protoRel)
 
-	backend := cfg.Backend
-	if backend == "" {
-		if fileExists(filepath.Join(serverDir, "Cargo.toml")) || fileExists(filepath.Join(projectDir, "Cargo.toml")) && !fileExists(filepath.Join(serverDir, "main.go")) {
-			backend = "rust"
+	var srvCfg ServerConfig
+	if cfg.Server != nil {
+		srvCfg = *cfg.Server
+	}
+	serverRel := srvCfg.Dir
+	if serverRel == "" {
+		serverRel = "server"
+	}
+	serverDir := resolveFromRoot(projectDir, serverRel)
+
+	serverLang := srvCfg.Lang
+	if serverLang == "" {
+		if fileExists(filepath.Join(serverDir, "Cargo.toml")) || (fileExists(filepath.Join(projectDir, "Cargo.toml")) && !fileExists(filepath.Join(serverDir, "main.go"))) {
+			serverLang = "rust"
 		} else {
-			backend = "go"
+			serverLang = "go"
+		}
+	}
+	if serverLang != "go" && serverLang != "rust" {
+		return resolvedLayout{}, fmt.Errorf("unsupported server.lang %q (supported: go, rust)", serverLang)
+	}
+
+	serverOut := resolveFromRoot(projectDir, srvCfg.Out)
+	if serverOut == "" {
+		if serverLang == "rust" {
+			serverOut = filepath.Join(serverDir, "src", "generated")
+		} else {
+			serverOut = filepath.Join(serverDir, "generated")
 		}
 	}
 
-	goOut := resolveFromRoot(projectDir, cfg.GoOut)
-	if goOut == "" {
-		goOut = filepath.Join(serverDir, "generated")
-	}
-	rustOut := resolveFromRoot(projectDir, cfg.RustOut)
-	if rustOut == "" {
-		rustOut = filepath.Join(serverDir, "src", "generated")
-	}
-	tsOut := resolveFromRoot(projectDir, cfg.TSOut)
-	if tsOut == "" {
-		tsOut = filepath.Join(clientDir, "src", "generated")
-	}
-	swiftOut := resolveFromRoot(projectDir, cfg.SwiftOut)
-
-	routesDir := resolveFromRoot(projectDir, cfg.RoutesDir)
-	if routesDir == "" {
-		routesDir = filepath.Join(clientDir, "src", "routes")
-	}
-
-	preloadOut := resolveFromRoot(projectDir, cfg.PreloadOut)
+	preloadOut := resolveFromRoot(projectDir, srvCfg.PreloadOut)
 	if preloadOut == "" {
-		if backend == "rust" {
-			preloadOut = filepath.Join(rustOut, "preload_routes.rs")
+		if serverLang == "rust" {
+			preloadOut = filepath.Join(serverOut, "preload_routes.rs")
 		} else {
-			preloadOut = filepath.Join(goOut, "preload_routes.go")
+			preloadOut = filepath.Join(serverOut, "preload_routes.go")
 		}
 	}
 
-	assetsDir := resolveFromRoot(projectDir, cfg.AssetsDir)
+	assetsDir := resolveFromRoot(projectDir, srvCfg.Assets)
 	if assetsDir == "" {
 		assetsDir = filepath.Join(serverDir, "public")
 	}
-	buildOut := resolveFromRoot(projectDir, cfg.BuildOut)
+	buildOut := resolveFromRoot(projectDir, srvCfg.BuildOut)
 	if buildOut == "" {
 		buildOut = filepath.Join(projectDir, "build")
 	}
 
+	var clients []resolvedClient
+	if cfg.Clients != nil {
+		names := make([]string, 0, len(cfg.Clients))
+		for name := range cfg.Clients {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			c := cfg.Clients[name]
+			if c.Lang != "ts" && c.Lang != "swift" {
+				return resolvedLayout{}, fmt.Errorf("client %q: unsupported lang %q (supported: ts, swift)", name, c.Lang)
+			}
+			dir := resolveFromRoot(projectDir, c.Dir)
+			out := resolveFromRoot(projectDir, c.Out)
+			routes := resolveFromRoot(projectDir, c.Routes)
+			switch c.Lang {
+			case "ts":
+				if out == "" && dir != "" {
+					out = filepath.Join(dir, "src", "generated")
+				}
+				if routes == "" && dir != "" {
+					routes = filepath.Join(dir, "src", "routes")
+				}
+				if out == "" {
+					return resolvedLayout{}, fmt.Errorf("client %q: must specify dir or out", name)
+				}
+			case "swift":
+				if out == "" && dir != "" {
+					out = filepath.Join(dir, "Generated")
+				}
+				if out == "" {
+					return resolvedLayout{}, fmt.Errorf("client %q: must specify dir or out", name)
+				}
+			}
+			clients = append(clients, resolvedClient{
+				Name:           name,
+				Lang:           c.Lang,
+				Dir:            dir,
+				Out:            out,
+				Routes:         routes,
+				Options:        c.Options,
+				IdentityFields: c.IdentityFields,
+			})
+		}
+	} else {
+		// Default single web client when gapp.json is omitted (or clients omitted with client/ present)
+		defaultClientDir := filepath.Join(projectDir, "client")
+		if !hasConfig || fileExists(defaultClientDir) {
+			clients = append(clients, resolvedClient{
+				Name:   "web",
+				Lang:   "ts",
+				Dir:    defaultClientDir,
+				Out:    filepath.Join(defaultClientDir, "src", "generated"),
+				Routes: filepath.Join(defaultClientDir, "src", "routes"),
+			})
+		}
+	}
+
 	return resolvedLayout{
-		ProjectDir:   projectDir,
-		Backend:      backend,
-		Proto:        protoDir,
-		ServerDir:    serverDir,
-		ClientDir:    clientDir,
-		GoOut:        goOut,
-		RustOut:      rustOut,
-		TSOut:        tsOut,
-		SwiftOut:     swiftOut,
-		RoutesDir:    routesDir,
-		PreloadOut:   preloadOut,
-		CargoPackage: cfg.CargoPackage,
-		CargoBin:     cfg.CargoBin,
-		AssetsDir:    assetsDir,
-		BuildOut:     buildOut,
-		Codegen:      cfg.Codegen,
-		Preloads:     cfg.Preloads,
+		ProjectDir: projectDir,
+		Proto:      protoDir,
+		Server: resolvedServer{
+			Lang:            serverLang,
+			Dir:             serverDir,
+			Out:             serverOut,
+			PreloadOut:      preloadOut,
+			Assets:          assetsDir,
+			BuildOut:        buildOut,
+			CargoPackage:    srvCfg.CargoPackage,
+			CargoBin:        srvCfg.CargoBin,
+			SharedModels:    srvCfg.SharedModels,
+			ExternPaths:     srvCfg.ExternPaths,
+			TypeAttributes:  srvCfg.TypeAttributes,
+			FieldAttributes: srvCfg.FieldAttributes,
+			BTreeMap:        srvCfg.BTreeMap,
+		},
+		Clients: clients,
 	}, nil
 }
 

@@ -33,10 +33,18 @@ func WatchRustFiles(dir string, debounce time.Duration, onChange func()) (*fsnot
 	)
 }
 
-// WatchCodegenFiles watches .proto files in protoDir, .ts/.tsx files in routesDir, and configFile (e.g. gapp.json).
-func WatchCodegenFiles(protoDir, routesDir, configFile string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+// WatchCodegenFiles watches .proto files in protoDir, .ts/.tsx files in routesDirs, and configFile (e.g. gapp.json).
+func WatchCodegenFiles(protoDir string, routesDirs []string, configFile string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	cleanProto := absClean(protoDir)
-	cleanRoutes := absClean(routesDir)
+	cleanRoutes := make([]string, 0, len(routesDirs))
+	recursiveDirs := make([]string, 0, 1+len(routesDirs))
+	recursiveDirs = append(recursiveDirs, protoDir)
+	for _, rd := range routesDirs {
+		if rd != "" {
+			cleanRoutes = append(cleanRoutes, absClean(rd))
+			recursiveDirs = append(recursiveDirs, rd)
+		}
+	}
 	cleanConfig := ""
 	var shallowDirs []string
 	if configFile != "" {
@@ -44,7 +52,7 @@ func WatchCodegenFiles(protoDir, routesDir, configFile string, debounce time.Dur
 		shallowDirs = []string{filepath.Dir(cleanConfig)}
 	}
 	return watchFiles(
-		[]string{protoDir, routesDir},
+		recursiveDirs,
 		shallowDirs,
 		func(name string) bool {
 			clean := absClean(name)
@@ -54,8 +62,12 @@ func WatchCodegenFiles(protoDir, routesDir, configFile string, debounce time.Dur
 			if isUnderDir(clean, cleanProto) && strings.HasSuffix(clean, ".proto") {
 				return true
 			}
-			if isUnderDir(clean, cleanRoutes) && (strings.HasSuffix(clean, ".ts") || strings.HasSuffix(clean, ".tsx")) {
-				return true
+			if strings.HasSuffix(clean, ".ts") || strings.HasSuffix(clean, ".tsx") {
+				for _, rd := range cleanRoutes {
+					if isUnderDir(clean, rd) {
+						return true
+					}
+				}
 			}
 			return false
 		},

@@ -39,6 +39,7 @@ func stopProcessGroup(p *managedProc) {
 func RunRun(args []string) error {
 	projectDir := "."
 	port := os.Getenv("PORT")
+	clientName := ""
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -54,6 +55,15 @@ func RunRun(args []string) error {
 			port = strings.TrimPrefix(arg, "--port=")
 		case strings.HasPrefix(arg, "-p="):
 			port = strings.TrimPrefix(arg, "-p=")
+		case arg == "--client":
+			if i+1 >= len(args) {
+				printErr("Missing value for "+arg, "")
+				return fmt.Errorf("missing value for %s", arg)
+			}
+			i++
+			clientName = args[i]
+		case strings.HasPrefix(arg, "--client="):
+			clientName = strings.TrimPrefix(arg, "--client=")
 		case strings.HasPrefix(arg, "-"):
 			printErr("Unknown flag: "+arg, "")
 			return fmt.Errorf("unknown flag: %s", arg)
@@ -72,9 +82,17 @@ func RunRun(args []string) error {
 		return err
 	}
 
-	serverDir := layout.ServerDir
-	clientDir := layout.ClientDir
-	rustBackend := layout.Backend == "rust"
+	serverDir := layout.Server.Dir
+	rustBackend := layout.Server.Lang == "rust"
+	webClient, err := layout.pickWebClient(clientName)
+	if err != nil {
+		printErr("Config", err.Error())
+		return err
+	}
+	clientDir := ""
+	if webClient != nil && fileExists(filepath.Join(webClient.Dir, "package.json")) {
+		clientDir = webClient.Dir
+	}
 
 	if !rustBackend && !fileExists(filepath.Join(serverDir, "main.go")) {
 		printErr("Not a gapp project (server entrypoint not found in "+serverDir+")", "")
@@ -90,7 +108,7 @@ func RunRun(args []string) error {
 
 	// Run initial codegen synchronously so generated files exist before starting server & vite
 	protoDir := layout.Proto
-	routesDir := layout.RoutesDir
+	routesDirs := layout.routeDirs()
 	if fileExists(protoDir) {
 		logPrefix("gapp", colorCyan, "Running initial codegen...")
 		if err := RunCodegen(codegenArgsForProject(projectDir)); err != nil {
@@ -167,7 +185,7 @@ func RunRun(args []string) error {
 
 	startServer := func() {
 		if rustBackend {
-			cargoArgs := cargoCommandArgs([]string{"run"}, layout.CargoPackage, layout.CargoBin)
+			cargoArgs := cargoCommandArgs([]string{"run"}, layout.Server.CargoPackage, layout.Server.CargoBin)
 			logPrefix("gapp", colorCyan, fmt.Sprintf("Starting server: cargo %s (%s, port %s)", strings.Join(cargoArgs, " "), serverDir, port))
 			serverProc = startProc("server", colorGreen, "cargo", cargoArgs, serverDir, serverEnv)
 		} else {
@@ -186,9 +204,11 @@ func RunRun(args []string) error {
 
 	mu.Lock()
 	startServer()
-	viteName, viteArgs := findViteCommand(clientDir)
-	logPrefix("gapp", colorCyan, "Starting client: "+viteName+" ("+clientDir+")")
-	clientProc = startProc("client", colorYellow, viteName, viteArgs, clientDir, clientEnv)
+	if clientDir != "" {
+		viteName, viteArgs := findViteCommand(clientDir)
+		logPrefix("gapp", colorCyan, "Starting client: "+viteName+" ("+clientDir+")")
+		clientProc = startProc("client", colorYellow, viteName, viteArgs, clientDir, clientEnv)
+	}
 	mu.Unlock()
 
 	var srvWatcherErr error
@@ -211,7 +231,7 @@ func RunRun(args []string) error {
 
 	if fileExists(protoDir) {
 		var codegenMu sync.Mutex
-		cgWatcher, err := WatchCodegenFiles(protoDir, routesDir, filepath.Join(projectDir, "gapp.json"), 500*time.Millisecond, func() {
+		cgWatcher, err := WatchCodegenFiles(protoDir, routesDirs, filepath.Join(projectDir, "gapp.json"), 500*time.Millisecond, func() {
 			codegenMu.Lock()
 			defer codegenMu.Unlock()
 			logPrefix("gapp", colorCyan, "Proto/route/config change detected, running codegen...")

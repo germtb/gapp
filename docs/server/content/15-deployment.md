@@ -12,9 +12,9 @@ description: CLI command reference and deploying a gapp server to Hetzner, Caddy
 | Command | Description |
 |---|---|
 | `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--backend go\|rust`, `--module`, `-y`) |
-| `gapp codegen` | Compile `proto/` and route preloads (`--project`, `--proto`, `--backend`, `--swift-out`, `--preload-only`) |
-| `gapp run [path]` | Run backend + Vite dev server + proto/route watchers (`-p`/`--port`) |
-| `gapp build [path]` | Build production binary + Vite assets (`-o`) |
+| `gapp codegen` | Compile `proto/` for server and all configured clients (`--project`, `--client`, `--proto`, `--preload-only`) |
+| `gapp run [path]` | Run server + web client dev server + watchers (`-p`/`--port`, `--client`) |
+| `gapp build [path]` | Build production server + web assets (`-o`, `--client`) |
 | `gapp call <url> <pkg.Svc/Method> [json]` | Invoke any binary protobuf RPC with JSON input/output (`--project`, `--proto`, `-H`) |
 
 ## Single-binary deployment (Hetzner + Caddy)

@@ -158,16 +158,28 @@ func TestScaffoldedServerCodegenAndGoBuild(t *testing.T) {
 	}
 }
 
-func TestCodegenExplicitPreloadsInGappJson(t *testing.T) {
+func TestCodegenMultiClientGappJsonAndStrictUnknownFields(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "server", "generated"), 0755)
+	_ = os.MkdirAll(filepath.Join(dir, "web", "src", "routes"), 0755)
+	_ = os.MkdirAll(filepath.Join(dir, "admin", "src", "routes"), 0755)
+	_ = os.WriteFile(filepath.Join(dir, "web", "src", "routes", "index.ts"), []byte(`
+export const router = new Router([
+  { path: "/posts/:slug", factory: () => ({ rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }] }) },
+], { globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] });
+`), 0644)
+	_ = os.WriteFile(filepath.Join(dir, "admin", "src", "routes", "index.ts"), []byte(`
+export const router = new Router([
+  { path: "/admin", factory: () => ({ rpcs: [{ method: "app.Admin/Stats" }] }) },
+]);
+`), 0644)
 	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
-  "backend": "go",
-  "preloads": {
-    "global": [{ "method": "app.Account/GetMe", "inline": true }],
-    "routes": [
-      { "path": "/posts/:slug", "rpcs": [{ "method": "app.Posts/GetPost", "params": { "slug": ":slug" } }] }
-    ]
+  "proto": "proto",
+  "server": { "lang": "go", "dir": "server" },
+  "clients": {
+    "web": { "lang": "ts", "dir": "web" },
+    "admin": { "lang": "ts", "dir": "admin" },
+    "ios": { "lang": "swift", "out": "ios/App/Generated" }
   }
 }`), 0644)
 
@@ -179,8 +191,21 @@ func TestCodegenExplicitPreloadsInGappJson(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := string(raw)
-	if !strings.Contains(out, `{Method: "app.Account/GetMe", Params: nil, Inline: true}`) || !strings.Contains(out, `Pattern: "/posts/:slug"`) {
-		t.Fatalf("unexpected generated preload_routes.go:\n%s", out)
+	for _, want := range []string{
+		`{Method: "app.Account/GetMe", Params: nil, Inline: true}`,
+		`Pattern: "/posts/:slug"`,
+		`Pattern: "/admin"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("generated preload_routes.go missing %q:\n%s", want, out)
+		}
+	}
+
+	// Legacy flat keys must be rejected cleanly by strict decoding
+	badDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(badDir, "gapp.json"), []byte(`{"client":"web"}`), 0644)
+	if err := cmd.RunCodegen([]string{"--project", badDir, "--preload-only"}); err == nil {
+		t.Fatalf("expected unknown legacy field \"client\" to fail parsing")
 	}
 }
 

@@ -13,10 +13,10 @@ import (
 
 // TestCodegenConformanceMultiServiceOneofAndWorkspace verifies the full codegen pipeline
 // for all confirmed P0 bugs:
-//   1. Two services sharing the same short RPC name (`League.GetActive` & `Sealed.GetActive`)
-//   2. Complex proto shapes: `oneof`, `map`, `enum`, `optional`, `repeated`, nested message, Rust keywords (`type`, `match`)
-//   3. Missing `routesDir` + custom `--rust-out` inside a Cargo workspace (`gapp.json` + `crates/server`)
-//   4. Both `cargo check --all-targets` (zero warnings) and `go build` succeed on generated code.
+//  1. Two services sharing the same short RPC name (`League.GetActive` & `Sealed.GetActive`)
+//  2. Complex proto shapes: `oneof`, `map`, `enum`, `optional`, `repeated`, nested message, Rust keywords (`type`, `match`)
+//  3. Missing `routesDir` + custom `--rust-out` inside a Cargo workspace (`gapp.json` + `crates/server`)
+//  4. Both `cargo check --all-targets` (zero warnings) and `go build` succeed on generated code.
 func TestCodegenConformanceMultiServiceOneofAndWorkspace(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -161,12 +161,19 @@ message FilterResponse {
 	// Workspace root Cargo.toml + gapp.json (exact Aether & Brass layout!)
 	_ = os.WriteFile(filepath.Join(work, "Cargo.toml"), []byte("[workspace]\nresolver = \"2\"\nmembers = [\"crates/server\"]\n"), 0644)
 	_ = os.WriteFile(filepath.Join(work, "gapp.json"), []byte(`{
-  "backend": "rust",
   "proto": "proto",
-  "server": "crates/server",
-  "client": "web",
-  "routesDir": "web/src/nonexistent-routes",
-  "cargoPackage": "conf-server"
+  "server": {
+    "lang": "rust",
+    "dir": "crates/server",
+    "cargoPackage": "conf-server"
+  },
+  "clients": {
+    "web": {
+      "lang": "ts",
+      "dir": "web",
+      "routes": "web/src/nonexistent-routes"
+    }
+  }
 }`), 0644)
 
 	_ = os.WriteFile(filepath.Join(serverDir, "Cargo.toml"), []byte(`[package]
@@ -886,19 +893,17 @@ service Decks {
 `), 0644)
 
 	_ = os.WriteFile(filepath.Join(work, "gapp.json"), []byte(`{
-  "backend": "rust",
   "proto": "proto",
-  "server": "crates/server",
-  "codegen": {
-    "rust": {
-      "sharedModels": ["models.proto"],
-      "externPaths": {
-        ".cards.models": "::protocol::models"
-      },
-      "btreeMap": ["."],
-      "typeAttributes": {
-        ".cards.models.Deck": "#[derive(Eq)]"
-      }
+  "server": {
+    "lang": "rust",
+    "dir": "crates/server",
+    "sharedModels": ["models.proto"],
+    "externPaths": {
+      ".cards.models": "::protocol::models"
+    },
+    "btreeMap": ["."],
+    "typeAttributes": {
+      ".cards.models.Deck": "#[derive(Eq)]"
     }
   }
 }`), 0644)
@@ -985,4 +990,3 @@ fn main() {
 		t.Fatalf("gapp-build shared models workspace failed:\n%s", out)
 	}
 }
-

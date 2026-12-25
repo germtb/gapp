@@ -11,7 +11,7 @@ The `Gapp` SwiftPM package targets **iOS 16+**, **macOS 13+**, and **Linux** (HT
 
 ## Installation
 
-Add `https://github.com/germtb/gapp` (`v0.6.1`) in SwiftPM or XcodeGen, and set `"swiftOut"` in `gapp.json` (or `--swift-out`) when running `gapp codegen`.
+Add `https://github.com/germtb/gapp` (`v0.6.1`) in SwiftPM or XcodeGen, and add a Swift client under `clients` in `gapp.json` (e.g. `"ios": { "lang": "swift", "out": "ios/App/Generated" }`) when running `gapp codegen`.
 
 ## Typed unary RPCs
 
@@ -41,4 +41,4 @@ let session = try await account.login(
 
 - **Non-cooperative deadlines**: Both `GappClient` and `GappWebSocket` enforce hard wall-clock deadlines even when `tokenProvider` or `defaultHeaders` awaits a non-cooperative `DispatchQueue` / callback continuation.
 - **Server-first WebSocket frames**: `GappWebSocket` uses a per-task `URLSessionWebSocketDelegate` for handshake completion so unsolicited binary frames pushed immediately after HTTP 101 never deadlock `URLSessionWebSocketTask`.
-- **Visibility & `Identifiable`**: Generated `GappService.swift` matches `protoc-gen-swift`'s `Visibility=Public|Internal|Package`, respects `option swift_prefix`, automatically conforms messages with scalar `id` fields to `Identifiable`, and supports validated custom `codegen.swift.identityFields` in `gapp.json`.
+- **Visibility & `Identifiable`**: Generated `GappService.swift` matches `protoc-gen-swift`'s `Visibility=Public|Internal|Package`, respects `option swift_prefix`, automatically conforms messages with scalar `id` fields to `Identifiable`, and supports validated custom `identityFields` on your Swift client entry in `gapp.json`.

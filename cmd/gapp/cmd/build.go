@@ -12,6 +12,7 @@ import (
 func RunBuild(args []string) error {
 	projectDir := "."
 	outputDir := ""
+	clientName := ""
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -27,6 +28,15 @@ func RunBuild(args []string) error {
 			outputDir = strings.TrimPrefix(arg, "-o=")
 		case strings.HasPrefix(arg, "--output="):
 			outputDir = strings.TrimPrefix(arg, "--output=")
+		case arg == "--client":
+			if i+1 >= len(args) {
+				printErr("Missing value for "+arg, "")
+				return fmt.Errorf("missing value for %s", arg)
+			}
+			i++
+			clientName = args[i]
+		case strings.HasPrefix(arg, "--client="):
+			clientName = strings.TrimPrefix(arg, "--client=")
 		case strings.HasPrefix(arg, "-"):
 			printErr("Unknown flag: "+arg, "")
 			return fmt.Errorf("unknown flag: %s", arg)
@@ -42,18 +52,26 @@ func RunBuild(args []string) error {
 	}
 
 	if outputDir == "" {
-		outputDir = layout.BuildOut
+		outputDir = layout.Server.BuildOut
 	}
 
-	serverDir := layout.ServerDir
-	clientDir := layout.ClientDir
-	rustBackend := layout.Backend == "rust"
+	serverDir := layout.Server.Dir
+	rustBackend := layout.Server.Lang == "rust"
+	webClient, err := layout.pickWebClient(clientName)
+	if err != nil {
+		printErr("Config", err.Error())
+		return err
+	}
+	clientDir := ""
+	if webClient != nil {
+		clientDir = webClient.Dir
+	}
 
 	if !rustBackend && !fileExists(filepath.Join(serverDir, "main.go")) {
 		printErr("Validate project", "server entrypoint not found in "+serverDir)
 		return fmt.Errorf("not a gapp project (server entrypoint not found in %s)", serverDir)
 	}
-	if !fileExists(filepath.Join(clientDir, "package.json")) {
+	if clientDir != "" && !fileExists(filepath.Join(clientDir, "package.json")) {
 		printErr("Validate project", "package.json not found in "+clientDir)
 		return fmt.Errorf("not a gapp project (package.json not found in %s)", clientDir)
 	}
@@ -83,20 +101,22 @@ func RunBuild(args []string) error {
 	}
 	cleanup := func() { _ = os.RemoveAll(tmpDir) }
 
-	// Step 1: npm run build in client/
-	npmCmd := exec.Command("npm", "run", "build")
-	npmCmd.Dir = clientDir
-	if out, err := npmCmd.CombinedOutput(); err != nil {
-		cleanup()
-		printErr("Build client (npm run build)", strings.TrimSpace(string(out)))
-		return fmt.Errorf("client build failed: %w", err)
+	// Step 1: Build web client if present
+	if clientDir != "" {
+		npmCmd := exec.Command("npm", "run", "build")
+		npmCmd.Dir = clientDir
+		if out, err := npmCmd.CombinedOutput(); err != nil {
+			cleanup()
+			printErr("Build client (npm run build)", strings.TrimSpace(string(out)))
+			return fmt.Errorf("client build failed: %w", err)
+		}
+		printOK("Build client (npm run build)")
 	}
-	printOK("Build client (npm run build)")
 
-	// Step 2: Build server (Go or Rust, with Cargo workspace discovery via `cargo metadata`)
+	// Step 2: Build server (with Cargo workspace discovery via `cargo metadata`)
 	serverBin := filepath.Join(tmpDir, "server")
 	if rustBackend {
-		cargoInfo, err := resolveCargoTarget(serverDir, layout.CargoPackage, layout.CargoBin)
+		cargoInfo, err := resolveCargoTarget(serverDir, layout.Server.CargoPackage, layout.Server.CargoBin)
 		if err != nil {
 			cleanup()
 			printErr("Inspect Cargo workspace", err.Error())
@@ -129,13 +149,15 @@ func RunBuild(args []string) error {
 		printOK("Build server (go build)")
 	}
 
-	// Step 3: Copy built public assets → tmpDir/public/
-	if err := copyDir(layout.AssetsDir, filepath.Join(tmpDir, "public")); err != nil {
-		cleanup()
-		printErr("Copy public assets", err.Error())
-		return fmt.Errorf("copying public dir: %w", err)
+	// Step 3: Copy built public assets → tmpDir/public/ (when web client or assets dir exists)
+	if clientDir != "" || fileExists(layout.Server.Assets) {
+		if err := copyDir(layout.Server.Assets, filepath.Join(tmpDir, "public")); err != nil {
+			cleanup()
+			printErr("Copy public assets", err.Error())
+			return fmt.Errorf("copying public dir: %w", err)
+		}
+		printOK("Copy public assets")
 	}
-	printOK("Copy public assets")
 
 	// Step 4: Swap staging dir into place safely
 	backupDir := ""

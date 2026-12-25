@@ -14,15 +14,16 @@ import (
 func RunCodegen(args []string) error {
 	fs := flag.NewFlagSet("codegen", flag.ContinueOnError)
 	projectFlag := fs.String("project", ".", "Project root directory (reads gapp.json if present)")
-	backendFlag := fs.String("backend", "", "Server backend: go or rust (auto-detected if empty)")
+	clientFlag := fs.String("client", "", "Only generate for a specific named client from gapp.json")
+	backendFlag := fs.String("backend", "", "Server language: go or rust (auto-detected if empty)")
 	protoFlag := fs.String("proto", "", "Proto directory or file path")
-	goOutFlag := fs.String("go-out", "", "Go output directory")
-	rustOutFlag := fs.String("rust-out", "", "Rust output directory")
-	tsOutFlag := fs.String("ts-out", "", "TypeScript output directory")
-	swiftOutFlag := fs.String("swift-out", "", "Optional Swift output directory (runs protoc-gen-swift + GappService.swift)")
-	routesDirFlag := fs.String("routes-dir", "", "Routes directory for preload config")
-	preloadOutFlag := fs.String("preload-out", "", "Preload config output path (auto-detected per backend)")
-	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes config, skip proto compilation")
+	goOutFlag := fs.String("go-out", "", "Go server output directory override")
+	rustOutFlag := fs.String("rust-out", "", "Rust server output directory override")
+	tsOutFlag := fs.String("ts-out", "", "TypeScript client output directory override")
+	swiftOutFlag := fs.String("swift-out", "", "Swift client output directory override")
+	routesDirFlag := fs.String("routes-dir", "", "Routes directory override for preload scanning")
+	preloadOutFlag := fs.String("preload-out", "", "Preload routes output path override")
+	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes, skip proto compilation")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -37,48 +38,78 @@ func RunCodegen(args []string) error {
 		return err
 	}
 
-	backend := layout.Backend
+	serverLang := layout.Server.Lang
 	if setFlags["backend"] {
-		backend = *backendFlag
+		serverLang = *backendFlag
 	}
 	protoPath := layout.Proto
 	if setFlags["proto"] {
 		protoPath = *protoFlag
 	}
-	goOut := layout.GoOut
-	if setFlags["go-out"] {
-		goOut = *goOutFlag
-	}
-	rustOut := layout.RustOut
-	if setFlags["rust-out"] {
-		rustOut = *rustOutFlag
-	}
-	tsOut := layout.TSOut
-	if setFlags["ts-out"] {
-		tsOut = *tsOutFlag
-	}
-	swiftOut := layout.SwiftOut
-	if setFlags["swift-out"] {
-		swiftOut = *swiftOutFlag
-	}
-	routesDir := layout.RoutesDir
-	if setFlags["routes-dir"] {
-		routesDir = *routesDirFlag
+
+	serverOut := layout.Server.Out
+	if serverLang == "rust" && setFlags["rust-out"] {
+		serverOut = *rustOutFlag
+	} else if serverLang == "go" && setFlags["go-out"] {
+		serverOut = *goOutFlag
+	} else if setFlags["backend"] && *backendFlag != layout.Server.Lang {
+		if serverLang == "rust" {
+			serverOut = filepath.Join(layout.Server.Dir, "src", "generated")
+		} else {
+			serverOut = filepath.Join(layout.Server.Dir, "generated")
+		}
 	}
 
-	preloadOut := layout.PreloadOut
+	preloadOut := layout.Server.PreloadOut
 	if setFlags["preload-out"] {
 		preloadOut = *preloadOutFlag
-	} else if setFlags["rust-out"] && backend == "rust" {
-		preloadOut = filepath.Join(rustOut, "preload_routes.rs")
-	} else if setFlags["go-out"] && backend == "go" {
-		preloadOut = filepath.Join(goOut, "preload_routes.go")
-	} else if setFlags["backend"] {
-		if backend == "rust" {
-			preloadOut = filepath.Join(rustOut, "preload_routes.rs")
+	} else if (serverLang == "rust" && setFlags["rust-out"]) || (serverLang == "go" && setFlags["go-out"]) || setFlags["backend"] {
+		if serverLang == "rust" {
+			preloadOut = filepath.Join(serverOut, "preload_routes.rs")
 		} else {
-			preloadOut = filepath.Join(goOut, "preload_routes.go")
+			preloadOut = filepath.Join(serverOut, "preload_routes.go")
 		}
+	}
+
+	// Build client list applying optional --client / --ts-out / --swift-out CLI overrides
+	clients := append([]resolvedClient(nil), layout.Clients...)
+	if setFlags["ts-out"] {
+		updated := false
+		for i := range clients {
+			if clients[i].Lang == "ts" {
+				clients[i].Out = *tsOutFlag
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			clients = append(clients, resolvedClient{Name: "web", Lang: "ts", Out: *tsOutFlag})
+		}
+	}
+	if setFlags["swift-out"] {
+		updated := false
+		for i := range clients {
+			if clients[i].Lang == "swift" {
+				clients[i].Out = *swiftOutFlag
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			clients = append(clients, resolvedClient{Name: "swift", Lang: "swift", Out: *swiftOutFlag})
+		}
+	}
+	if *clientFlag != "" {
+		var filtered []resolvedClient
+		for _, c := range clients {
+			if c.Name == *clientFlag {
+				filtered = append(filtered, c)
+			}
+		}
+		if len(filtered) == 0 {
+			return fmt.Errorf("client %q not found in gapp.json", *clientFlag)
+		}
+		clients = filtered
 	}
 
 	protoDir := protoPath
@@ -112,11 +143,7 @@ func RunCodegen(args []string) error {
 			protoFiles = []string{filepath.Base(protoPath)}
 		}
 
-		if err := os.MkdirAll(tsOut, 0755); err != nil {
-			return err
-		}
-
-		// Step 1: Compile proto(s) with protocompile (always regenerate; WriteFileIfChanged avoids touching unchanged files)
+		// Step 1: Compile proto(s) with protocompile
 		req, err := codegen.CompileProtos(protoDir, protoFiles)
 		if err != nil {
 			printErr("Proto compilation", err.Error())
@@ -127,175 +154,183 @@ func RunCodegen(args []string) error {
 		}
 		printOK("Proto compilation")
 
-		// Step 2: Backend server codegen (Go or Rust)
-		if backend == "rust" {
-			if err := os.MkdirAll(rustOut, 0755); err != nil {
-				return err
-			}
-			rustOpts := codegen.RustOptions{
-				ExternPaths: layout.Codegen.Rust.ExternPaths,
-			}
-			if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "mod.rs"), []byte(codegen.GenerateRustMod(req, protoFiles, rustOpts))); err != nil {
-				printErr("Rust codegen", err.Error())
-				return err
-			}
-			if _, err := codegen.WriteFileIfChanged(filepath.Join(rustOut, "service.rs"), []byte(codegen.GenerateRustService(req, protoFiles, rustOpts))); err != nil {
-				printErr("Rust codegen", err.Error())
-				return err
-			}
-			printOK("Rust codegen → " + rustOut)
-		} else {
-			if err := os.MkdirAll(goOut, 0755); err != nil {
-				return err
-			}
-			goResp, err := codegen.RunGoPlugin(req, "paths=source_relative")
-			if err != nil {
-				printErr("Go codegen", err.Error())
-				return fmt.Errorf("Go codegen failed: %w", err)
-			}
-			goWritten, err := codegen.WriteResponse(goResp, goOut)
-			if err != nil {
-				printErr("Go codegen", err.Error())
-				return fmt.Errorf("writing Go output: %w", err)
-			}
-
-			goKeep := make(map[string]struct{}, len(goWritten)+len(protoFiles)+1)
-			for _, f := range goWritten {
-				goKeep[filepath.ToSlash(f)] = struct{}{}
-			}
-			if preloadOut != "" {
-				if rel, err := filepath.Rel(goOut, preloadOut); err == nil {
-					goKeep[filepath.ToSlash(rel)] = struct{}{}
+		// Step 2: Server codegen (unless restricted to a single --client)
+		if *clientFlag == "" {
+			if serverLang == "rust" {
+				if err := os.MkdirAll(serverOut, 0755); err != nil {
+					return err
 				}
-			}
+				rustOpts := codegen.RustOptions{
+					ExternPaths: layout.Server.ExternPaths,
+				}
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(serverOut, "mod.rs"), []byte(codegen.GenerateRustMod(req, protoFiles, rustOpts))); err != nil {
+					printErr("Rust codegen", err.Error())
+					return err
+				}
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(serverOut, "service.rs"), []byte(codegen.GenerateRustService(req, protoFiles, rustOpts))); err != nil {
+					printErr("Rust codegen", err.Error())
+					return err
+				}
+				printOK("Server (rust) → " + serverOut)
+			} else {
+				if err := os.MkdirAll(serverOut, 0755); err != nil {
+					return err
+				}
+				goResp, err := codegen.RunGoPlugin(req, "paths=source_relative")
+				if err != nil {
+					printErr("Go codegen", err.Error())
+					return fmt.Errorf("Go codegen failed: %w", err)
+				}
+				goWritten, err := codegen.WriteResponse(goResp, serverOut)
+				if err != nil {
+					printErr("Go codegen", err.Error())
+					return fmt.Errorf("writing Go output: %w", err)
+				}
 
-			goPkg := filepath.Base(goOut)
-			for _, pf := range protoFiles {
-				if svcGo := codegen.GenerateServiceGo(req, pf, goPkg); svcGo != "" {
-					base := strings.TrimSuffix(filepath.FromSlash(pf), ".proto")
-					svcRel := filepath.ToSlash(base + "_gapp.pb.go")
-					svcPath := filepath.Join(goOut, filepath.FromSlash(svcRel))
-					if _, err := codegen.WriteFileIfChanged(svcPath, []byte(svcGo)); err != nil {
-						printErr("Go service interface codegen", err.Error())
-						return fmt.Errorf("writing %s: %w", svcPath, err)
+				goKeep := make(map[string]struct{}, len(goWritten)+len(protoFiles)+1)
+				for _, f := range goWritten {
+					goKeep[filepath.ToSlash(f)] = struct{}{}
+				}
+				if preloadOut != "" {
+					if rel, err := filepath.Rel(serverOut, preloadOut); err == nil {
+						goKeep[filepath.ToSlash(rel)] = struct{}{}
 					}
-					goKeep[svcRel] = struct{}{}
 				}
+
+				goPkg := filepath.Base(serverOut)
+				for _, pf := range protoFiles {
+					if svcGo := codegen.GenerateServiceGo(req, pf, goPkg); svcGo != "" {
+						base := strings.TrimSuffix(filepath.FromSlash(pf), ".proto")
+						svcRel := filepath.ToSlash(base + "_gapp.pb.go")
+						svcPath := filepath.Join(serverOut, filepath.FromSlash(svcRel))
+						if _, err := codegen.WriteFileIfChanged(svcPath, []byte(svcGo)); err != nil {
+							printErr("Go service interface codegen", err.Error())
+							return fmt.Errorf("writing %s: %w", svcPath, err)
+						}
+						goKeep[svcRel] = struct{}{}
+					}
+				}
+				_ = codegen.CleanStaleGenerated(serverOut, []string{".pb.go"}, goKeep)
+				printOK("Server (go) → " + serverOut)
 			}
-			_ = codegen.CleanStaleGenerated(goOut, []string{".pb.go"}, goKeep)
-			printOK("Go codegen → " + goOut)
 		}
 
-		// Step 3: Generate TypeScript code via protoc-gen-ts_proto (binary-only)
-		tsPlugin, err := findTsProtoPlugin(tsOut, projectDir, layout.ClientDir)
-		if err != nil {
-			printErr("TypeScript codegen", err.Error())
-			return err
-		}
-		tsParam := mergePluginOptions([]string{
-			"outputServices=default",
-			"esModuleInterop=true",
-			"useOptionals=messages",
-			"outputJsonMethods=false",
-			"addGrpcMetadata=true",
-			"metadataType=t:RpcCallOptions@@gapp/client",
-		}, layout.Codegen.TS.Options)
-		tsResp, err := codegen.RunPlugin(req, tsPlugin, tsParam)
-		if err != nil {
-			printErr("TypeScript codegen", err.Error())
-			return fmt.Errorf("TypeScript codegen failed: %w", err)
-		}
-		tsWritten, err := codegen.WriteResponse(tsResp, tsOut)
-		if err != nil {
-			printErr("TypeScript codegen", err.Error())
-			return fmt.Errorf("writing TypeScript output: %w", err)
-		}
+		// Step 3: Client codegen for every configured client target
+		for _, client := range clients {
+			switch client.Lang {
+			case "ts":
+				if err := os.MkdirAll(client.Out, 0755); err != nil {
+					return err
+				}
+				tsPlugin, err := findTsProtoPlugin(client.Out, projectDir, client.Dir)
+				if err != nil {
+					printErr("Client "+client.Name+" (ts)", err.Error())
+					return err
+				}
+				tsParam := mergePluginOptions([]string{
+					"outputServices=default",
+					"esModuleInterop=true",
+					"useOptionals=messages",
+					"outputJsonMethods=false",
+					"addGrpcMetadata=true",
+					"metadataType=t:RpcCallOptions@@gapp/client",
+				}, client.Options)
+				tsResp, err := codegen.RunPlugin(req, tsPlugin, tsParam)
+				if err != nil {
+					printErr("Client "+client.Name+" (ts)", err.Error())
+					return fmt.Errorf("TypeScript codegen failed for %s: %w", client.Name, err)
+				}
+				tsWritten, err := codegen.WriteResponse(tsResp, client.Out)
+				if err != nil {
+					printErr("Client "+client.Name+" (ts)", err.Error())
+					return fmt.Errorf("writing TypeScript output for %s: %w", client.Name, err)
+				}
 
-		preloadTS := codegen.GeneratePreloadTS(req, protoFiles...)
-		if _, err := codegen.WriteFileIfChanged(filepath.Join(tsOut, "preload.ts"), []byte(preloadTS)); err != nil {
-			printErr("TypeScript preload decoders", err.Error())
-			return fmt.Errorf("writing preload.ts: %w", err)
-		}
+				preloadTS := codegen.GeneratePreloadTS(req, protoFiles...)
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(client.Out, "preload.ts"), []byte(preloadTS)); err != nil {
+					printErr("Client "+client.Name+" preload decoders", err.Error())
+					return fmt.Errorf("writing preload.ts: %w", err)
+				}
 
-		tsKeep := make(map[string]struct{}, len(tsWritten)+1)
-		for _, f := range tsWritten {
-			tsKeep[filepath.ToSlash(f)] = struct{}{}
-		}
-		tsKeep["preload.ts"] = struct{}{}
-		_ = codegen.CleanStaleGenerated(tsOut, []string{".ts"}, tsKeep)
-		printOK("TypeScript codegen → " + tsOut)
+				tsKeep := make(map[string]struct{}, len(tsWritten)+1)
+				for _, f := range tsWritten {
+					tsKeep[filepath.ToSlash(f)] = struct{}{}
+				}
+				tsKeep["preload.ts"] = struct{}{}
+				_ = codegen.CleanStaleGenerated(client.Out, []string{".ts"}, tsKeep)
+				printOK(fmt.Sprintf("Client %s (ts) → %s", client.Name, client.Out))
 
-		// Step 3b: Optional Swift codegen via protoc-gen-swift + GappService.swift
-		if swiftOut != "" {
-			if err := os.MkdirAll(swiftOut, 0755); err != nil {
-				return err
+			case "swift":
+				if err := os.MkdirAll(client.Out, 0755); err != nil {
+					return err
+				}
+				swiftPlugin, err := exec.LookPath("protoc-gen-swift")
+				if err != nil {
+					printErr("Client "+client.Name+" (swift)", "protoc-gen-swift not found (install: brew install swift-protobuf)")
+					return fmt.Errorf("protoc-gen-swift not found: %w", err)
+				}
+				swiftParam := mergePluginOptions([]string{"Visibility=Public"}, client.Options)
+				swiftResp, err := codegen.RunPlugin(req, swiftPlugin, swiftParam)
+				if err != nil {
+					printErr("Client "+client.Name+" (swift)", err.Error())
+					return fmt.Errorf("Swift codegen failed for %s: %w", client.Name, err)
+				}
+				swiftWritten, err := codegen.WriteResponse(swiftResp, client.Out)
+				if err != nil {
+					printErr("Client "+client.Name+" (swift)", err.Error())
+					return fmt.Errorf("writing Swift output for %s: %w", client.Name, err)
+				}
+				svcSwift, err := codegen.GenerateSwiftService(req, protoFiles, codegen.SwiftOptions{
+					Visibility:     codegen.ParseSwiftVisibility(swiftParam),
+					IdentityFields: client.IdentityFields,
+				})
+				if err != nil {
+					printErr("Client "+client.Name+" service codegen", err.Error())
+					return err
+				}
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(client.Out, "GappService.swift"), []byte(svcSwift)); err != nil {
+					printErr("Client "+client.Name+" service codegen", err.Error())
+					return err
+				}
+				swiftKeep := make(map[string]struct{}, len(swiftWritten)+1)
+				for _, f := range swiftWritten {
+					swiftKeep[filepath.ToSlash(f)] = struct{}{}
+				}
+				swiftKeep["GappService.swift"] = struct{}{}
+				_ = codegen.CleanStaleGenerated(client.Out, []string{".swift"}, swiftKeep)
+				printOK(fmt.Sprintf("Client %s (swift) → %s", client.Name, client.Out))
 			}
-			swiftPlugin, err := exec.LookPath("protoc-gen-swift")
-			if err != nil {
-				printErr("Swift codegen", "protoc-gen-swift not found (install: brew install swift-protobuf)")
-				return fmt.Errorf("protoc-gen-swift not found: %w", err)
-			}
-			swiftParam := mergePluginOptions([]string{"Visibility=Public"}, layout.Codegen.Swift.Options)
-			swiftResp, err := codegen.RunPlugin(req, swiftPlugin, swiftParam)
-			if err != nil {
-				printErr("Swift codegen", err.Error())
-				return fmt.Errorf("Swift codegen failed: %w", err)
-			}
-			swiftWritten, err := codegen.WriteResponse(swiftResp, swiftOut)
-			if err != nil {
-				printErr("Swift codegen", err.Error())
-				return fmt.Errorf("writing Swift output: %w", err)
-			}
-			svcSwift, err := codegen.GenerateSwiftService(req, protoFiles, codegen.SwiftOptions{
-				Visibility:     codegen.ParseSwiftVisibility(swiftParam),
-				IdentityFields: layout.Codegen.Swift.IdentityFields,
-			})
-			if err != nil {
-				printErr("Swift service codegen", err.Error())
-				return err
-			}
-			if _, err := codegen.WriteFileIfChanged(filepath.Join(swiftOut, "GappService.swift"), []byte(svcSwift)); err != nil {
-				printErr("Swift service codegen", err.Error())
-				return err
-			}
-			swiftKeep := make(map[string]struct{}, len(swiftWritten)+1)
-			for _, f := range swiftWritten {
-				swiftKeep[filepath.ToSlash(f)] = struct{}{}
-			}
-			swiftKeep["GappService.swift"] = struct{}{}
-			_ = codegen.CleanStaleGenerated(swiftOut, []string{".swift"}, swiftKeep)
-			printOK("Swift codegen → " + swiftOut)
 		}
 	}
 
-	// Step 4: Always emit a valid preload routes file (explicit gapp.json `preloads` takes precedence over TS route scanning)
-	if preloadOut != "" {
+	// Step 4: Scan TypeScript client route directories and emit server preload routes file
+	if preloadOut != "" && *clientFlag == "" {
+		var routeDirs []string
+		if setFlags["routes-dir"] {
+			if *routesDirFlag != "" {
+				routeDirs = []string{*routesDirFlag}
+			}
+		} else {
+			routeDirs = layout.routeDirs()
+		}
+
 		var routes []codegen.RoutePreload
 		var globals []codegen.RpcSpec
-		if layout.Preloads != nil && !setFlags["routes-dir"] {
-			for _, g := range layout.Preloads.Global {
-				globals = append(globals, codegen.RpcSpec{Method: g.Method, Params: g.Params, Inline: g.Inline})
+		for _, rd := range routeDirs {
+			if _, err := os.Stat(rd); err != nil {
+				continue
 			}
-			for _, r := range layout.Preloads.Routes {
-				rp := codegen.RoutePreload{Path: r.Path}
-				for _, s := range r.Rpcs {
-					rp.Rpcs = append(rp.Rpcs, codegen.RpcSpec{Method: s.Method, Params: s.Params, Inline: s.Inline})
-				}
-				routes = append(routes, rp)
+			r, g, err := codegen.ScanPreloads(rd)
+			if err != nil {
+				printErr("Preload config", err.Error())
+				return fmt.Errorf("preload config generation failed (%s): %w", rd, err)
 			}
-		} else if routesDir != "" {
-			if _, err := os.Stat(routesDir); err == nil {
-				var err error
-				routes, globals, err = codegen.ScanPreloads(routesDir)
-				if err != nil {
-					printErr("Preload config", err.Error())
-					return fmt.Errorf("preload config generation failed: %w", err)
-				}
-			}
+			routes = append(routes, r...)
+			globals = append(globals, g...)
 		}
 
 		var outCode string
-		if backend == "rust" {
+		if serverLang == "rust" {
 			outCode = codegen.GeneratePreloadRust(routes, globals...)
 		} else {
 			pkgName := filepath.Base(filepath.Dir(preloadOut))
@@ -310,7 +345,7 @@ func RunCodegen(args []string) error {
 		switch {
 		case !changed:
 			printOK("Preload config unchanged")
-		case len(routes) == 0:
+		case len(routes) == 0 && len(globals) == 0:
 			printOK("Preload config → " + preloadOut + " (no preloaded routes)")
 		default:
 			printOK("Preload config → " + preloadOut)
@@ -390,5 +425,6 @@ func findTsProtoPlugin(tsOutDir, projectDir, clientDir string) (string, error) {
 	if path, err := exec.LookPath("protoc-gen-ts_proto"); err == nil {
 		return path, nil
 	}
-	return "", fmt.Errorf("protoc-gen-ts_proto not found. Run: npm install in your client directory")
+
+	return "", fmt.Errorf("protoc-gen-ts_proto not found; run 'npm install' in your TypeScript client directory or install ts-proto")
 }

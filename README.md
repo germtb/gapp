@@ -83,9 +83,9 @@ createRoot(document.getElementById("root")!).render(<App />);
 | Command | Description |
 |---------|-------------|
 | `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--backend go\|rust`, `--module`, `-y`) |
-| `gapp codegen` | Generate Go/Rust + TypeScript + optional Swift from `proto/` (`--project`, `--proto`, `--backend`, `--swift-out`, `--preload-only`) |
-| `gapp run [path]` | Start gapp server + Vite dev server with hot reload (`-p`/`--port`) |
-| `gapp build [path]` | Build single production binary + assets (`-o`) |
+| `gapp codegen` | Generate code for `server` and all `clients` in `gapp.json` (`--project`, `--client`, `--proto`, `--preload-only`) |
+| `gapp run [path]` | Start gapp server + web dev server with hot reload (`-p`/`--port`, `--client`) |
+| `gapp build [path]` | Build production server + web assets (`-o`, `--client`) |
 | `gapp call <url> <pkg.Svc/Method> [json]` | Invoke a binary protobuf RPC from the CLI using JSON input/output |
 
 ## Deployment
