@@ -406,6 +406,7 @@ export function DocPageView({ page }: { page: DocPage }) {
                     marginTop: 32,
                     marginBottom: 4,
                     letterSpacing: "-0.015em",
+                    scrollMarginTop: 84,
                   }}
                 >
                   {renderInline(block.text, "heading")}
@@ -417,7 +418,7 @@ export function DocPageView({ page }: { page: DocPage }) {
                   key={idx}
                   bold
                   id={slugify(block.text)}
-                  jss={{ marginTop: 22, marginBottom: 4 }}
+                  jss={{ marginTop: 22, marginBottom: 4, scrollMarginTop: 84 }}
                 >
                   {renderInline(block.text, "heading")}
                 </H3>
@@ -545,45 +546,137 @@ export function DocPageView({ page }: { page: DocPage }) {
         </BaseView>
       </Column>
 
-      {page.headings.length > 0 && (
-        <BaseView
-          tag="aside"
-          aria-label="On this page"
-          jss={{
-            width: 210,
-            flexShrink: 0,
-            position: "sticky",
-            top: 84,
-            borderLeft: `1px solid ${cssVar("--divider")}`,
-            paddingLeft: 16,
-            display: "none",
-            "@media (min-width: 1080px)": {
-              display: "block",
-            },
-          }}
-        >
-          <Column gap="small">
-            <Text size="small" bold color="primary" ellipsis={false}>
-              On this page
-            </Text>
-            {page.headings.map((h) => (
-              <a
-                key={h.id}
-                href={`#${h.id}`}
-                style={{
-                  color: cssVar("--secondary-text"),
-                  paddingLeft: h.level === 3 ? 12 : 0,
-                  fontSize: 13,
-                  lineHeight: 1.45,
-                  textDecoration: "none",
-                }}
-              >
-                {h.text}
-              </a>
-            ))}
-          </Column>
-        </BaseView>
-      )}
+      {page.headings.length > 0 && <OnThisPage headings={page.headings} slug={page.slug} />}
     </Row>
+  );
+}
+
+function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let cur = el?.parentElement ?? null;
+  while (cur && cur !== document.documentElement && cur !== document.body) {
+    const oy = getComputedStyle(cur).overflowY;
+    if (oy === "auto" || oy === "scroll") return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function OnThisPage({ headings, slug }: { headings: DocPage["headings"]; slug: string }) {
+  const asideRef = useRef<HTMLElement | null>(null);
+  const [activeId, setActiveId] = useState<string>(headings[0]?.id ?? "");
+
+  useEffect(() => {
+    setActiveId(headings[0]?.id ?? "");
+    const scrollEl = findScrollParent(asideRef.current);
+    const target: EventTarget = scrollEl ?? window;
+
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const rootRect = scrollEl ? scrollEl.getBoundingClientRect() : null;
+      const rootTop = rootRect ? rootRect.top : 0;
+      const threshold = Math.min(220, Math.round((rootRect ? rootRect.height : window.innerHeight) * 0.3));
+      const atBottom = scrollEl
+        ? scrollEl.scrollTop > 0 &&
+          scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 24
+        : window.scrollY > 0 &&
+          window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 24;
+
+      if (atBottom && headings.length > 0) {
+        setActiveId(headings[headings.length - 1]!.id);
+        return;
+      }
+
+      let current = headings[0]?.id ?? "";
+      for (const h of headings) {
+        const el = document.getElementById(h.id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top - rootTop <= threshold) {
+          current = h.id;
+        } else {
+          break;
+        }
+      }
+      setActiveId(current);
+    };
+
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(update);
+    };
+
+    update();
+    target.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      target.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [slug, headings]);
+
+  return (
+    <BaseView
+      tag="aside"
+      ref={asideRef as React.Ref<HTMLDivElement>}
+      aria-label="On this page"
+      jss={{
+        width: 210,
+        flexShrink: 0,
+        position: "sticky",
+        top: 84,
+        borderInlineStart: `1px solid ${cssVar("--divider")}`,
+        display: "none",
+        "@media (min-width: 1080px)": {
+          display: "block",
+        },
+      }}
+    >
+      <Column gap="xsmall">
+        <Text
+          size="small"
+          bold
+          color="primary"
+          ellipsis={false}
+          jss={{ paddingInlineStart: 16, marginBottom: 4 }}
+        >
+          On this page
+        </Text>
+        {headings.map((h) => {
+          const active = h.id === activeId;
+          return (
+            <a
+              key={h.id}
+              href={`#${h.id}`}
+              aria-current={active ? "location" : undefined}
+              onClick={(e) => {
+                const el = document.getElementById(h.id);
+                if (!el) return;
+                e.preventDefault();
+                el.scrollIntoView({ behavior: "smooth", block: "start" });
+                window.history.replaceState(window.history.state, "", `#${h.id}`);
+                setActiveId(h.id);
+              }}
+              style={{
+                display: "block",
+                marginInlineStart: -1,
+                borderInlineStart: active
+                  ? `2px solid ${cssVar("--highlight")}`
+                  : "2px solid transparent",
+                paddingInlineStart: h.level === 3 ? 27 : 15,
+                paddingBlock: 3,
+                color: active ? cssVar("--highlight-text") : cssVar("--secondary-text"),
+                fontWeight: active ? 600 : 400,
+                fontSize: cssVar("--font-small"),
+                lineHeight: 1.45,
+                textDecoration: "none",
+                transition: "color 120ms ease, border-color 120ms ease",
+              }}
+            >
+              {h.text}
+            </a>
+          );
+        })}
+      </Column>
+    </BaseView>
   );
 }
