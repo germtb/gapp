@@ -137,6 +137,90 @@ const PILLARS = [
   },
 ];
 
+const SPA_WATERFALL = [
+  { label: "GET HTML", start: 0, width: 16 },
+  { label: "Download JS", start: 16, width: 32 },
+  { label: "Auth (GetMe)", start: 48, width: 24 },
+  { label: "Route RPCs", start: 72, width: 28 },
+] as const;
+
+const GAPP_WATERFALL = [
+  { label: "HTML + GetMe", start: 0, width: 20, accent: true },
+  { label: "Download JS", start: 20, width: 32, accent: false },
+  { label: "/__preload", start: 14, width: 34, accent: true },
+] as const;
+
+function WaterfallRows({
+  rows,
+  finishAt,
+}: {
+  rows: ReadonlyArray<{ label: string; start: number; width: number; accent?: boolean }>;
+  finishAt?: number;
+}) {
+  return (
+    <BaseView jss={{ position: "relative", display: "flex", flexDirection: "column", gap: 8 }}>
+      {rows.map((row) => (
+        <BaseView
+          key={row.label}
+          jss={{
+            display: "grid",
+            gridTemplateColumns: "110px minmax(0, 1fr)",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <Text
+            size="small"
+            color={row.accent ? "primary" : "secondary"}
+            ellipsis={false}
+            jss={{
+              fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+              whiteSpace: "nowrap",
+            }}
+          >
+            {row.label}
+          </Text>
+          <BaseView
+            jss={{
+              position: "relative",
+              height: 10,
+              borderRadius: 999,
+              backgroundColor: "color-mix(in srgb, var(--primary-text) 5%, transparent)",
+              overflow: "hidden",
+            }}
+          >
+            <BaseView
+              jss={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: `${row.start}%`,
+                width: `${row.width}%`,
+                borderRadius: 999,
+                backgroundColor: row.accent
+                  ? cssVar("--highlight")
+                  : "color-mix(in srgb, var(--primary-text) 28%, transparent)",
+              }}
+            />
+          </BaseView>
+        </BaseView>
+      ))}
+      {finishAt != null && (
+        <BaseView
+          jss={{
+            pointerEvents: "none",
+            position: "absolute",
+            top: -4,
+            bottom: -4,
+            left: `calc(122px + (100% - 122px) * ${finishAt / 100})`,
+            borderInlineStart: "1px dashed color-mix(in srgb, var(--highlight) 55%, transparent)",
+          }}
+        />
+      )}
+    </BaseView>
+  );
+}
+
 const STATS = [
   { value: "13 KB", label: "Client runtime (gz)", note: "@gapp/client + @gapp/react, 0 deps" },
   { value: "~15 MB", label: "Server RSS at rest", note: "Single static Go or Rust binary" },
@@ -191,7 +275,19 @@ export function LandingPage() {
           >
             Keep real native UI everywhere — React or Vanilla on web, SwiftUI on iOS &amp; macOS,
             native Android or desktop — unified around one{" "}
-            <code style={{ fontFamily: '"JetBrains Mono", monospace' }}>.proto</code>{" "}
+            <code
+              style={{
+                fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+                fontSize: "0.875em",
+                backgroundColor: "color-mix(in srgb, var(--primary-text) 5.5%, transparent)",
+                border: "1px solid color-mix(in srgb, var(--primary-text) 9%, transparent)",
+                color: cssVar("--primary-text"),
+                borderRadius: cssVar("--border-radius-s"),
+                padding: "1px 5px",
+              }}
+            >
+              .proto
+            </code>{" "}
             contract, single-binary Go or Rust server, binary preloading, and typed WebSockets.
           </Text>
         </Column>
@@ -261,111 +357,37 @@ export function LandingPage() {
           </Text>
         </Column>
 
-        <Card padding="large" variant="tonal">
-          <Column gap="medium">
-            <Column gap="xsmall">
-              <Text size="small" bold color="secondary" ellipsis={false}>
-                Typical SPA waterfall
-              </Text>
-              <BaseView
-                jss={{
-                  display: "grid",
-                  gridTemplateColumns: "18fr 32fr 24fr 26fr",
-                  gap: 6,
-                }}
-              >
-                {["GET HTML", "Download JS", "Fetch auth", "Fetch data"].map((step) => (
-                  <BaseView
-                    key={step}
-                    jss={{
-                      padding: "7px 10px",
-                      borderRadius: cssVar("--border-radius-m"),
-                      backgroundColor: cssVar("--secondary-background"),
-                      border: `1px solid ${cssVar("--divider")}`,
-                      fontSize: cssVar("--font-small"),
-                      fontFamily: '"JetBrains Mono", monospace',
-                      color: cssVar("--secondary-text"),
-                      textAlign: "center",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {step}
-                  </BaseView>
-                ))}
-              </BaseView>
+        <Card padding="large">
+          <Column gap="large">
+            <Column gap="small">
+              <Row align="center" justify="space-between" gap="small">
+                <Text size="small" bold color="secondary" ellipsis={false}>
+                  Typical SPA
+                </Text>
+                <Text size="small" color="secondary" ellipsis={false}>
+                  4 sequential round-trips
+                </Text>
+              </Row>
+              <WaterfallRows rows={SPA_WATERFALL} />
             </Column>
 
             <Divider />
 
-            <Column gap="xsmall">
-              <Text size="small" bold color="primary" ellipsis={false}>
-                gapp binary preload + inline frame-0 hydrate()
-              </Text>
-              <Column gap="xsmall">
-                <BaseView
-                  jss={{
-                    display: "grid",
-                    gridTemplateColumns: "28fr 38fr 34fr",
-                    gap: 6,
-                  }}
+            <Column gap="small">
+              <Row align="center" justify="space-between" gap="small">
+                <Text size="small" bold color="primary" ellipsis={false}>
+                  gapp
+                </Text>
+                <Text
+                  size="small"
+                  bold
+                  ellipsis={false}
+                  jss={{ color: cssVar("--highlight-text") }}
                 >
-                  <BaseView
-                    jss={{
-                      padding: "7px 10px",
-                      borderRadius: cssVar("--border-radius-m"),
-                      backgroundColor: cssVar("--light-highlight"),
-                      color: cssVar("--highlight-text"),
-                      fontSize: cssVar("--font-small"),
-                      fontWeight: 600,
-                      fontFamily: '"JetBrains Mono", monospace',
-                      textAlign: "center",
-                    }}
-                  >
-                    HTML + inline GetMe
-                  </BaseView>
-                  <BaseView
-                    jss={{
-                      padding: "7px 10px",
-                      borderRadius: cssVar("--border-radius-m"),
-                      backgroundColor: cssVar("--overlay-background"),
-                      border: `1px solid ${cssVar("--divider")}`,
-                      fontSize: cssVar("--font-small"),
-                      fontFamily: '"JetBrains Mono", monospace',
-                      color: cssVar("--primary-text"),
-                      textAlign: "center",
-                    }}
-                  >
-                    Download JS + render
-                  </BaseView>
-                  <span />
-                </BaseView>
-                <BaseView
-                  jss={{
-                    display: "grid",
-                    gridTemplateColumns: "28fr 38fr 34fr",
-                    gap: 6,
-                  }}
-                >
-                  <span />
-                  <BaseView
-                    jss={{
-                      padding: "7px 10px",
-                      borderRadius: cssVar("--border-radius-m"),
-                      backgroundColor: cssVar("--light-highlight"),
-                      color: cssVar("--highlight-text"),
-                      fontSize: cssVar("--font-small"),
-                      fontWeight: 600,
-                      fontFamily: '"JetBrains Mono", monospace',
-                      textAlign: "center",
-                    }}
-                  >
-                    Parallel /__preload (protobuf)
-                  </BaseView>
-                  <span />
-                </BaseView>
-              </Column>
+                  Frame-0 auth + parallel binary preload
+                </Text>
+              </Row>
+              <WaterfallRows rows={GAPP_WATERFALL} finishAt={52} />
             </Column>
           </Column>
         </Card>
@@ -422,7 +444,7 @@ export function LandingPage() {
         }}
       >
         {STATS.map((s) => (
-          <Card key={s.label} padding="large" variant="tonal">
+          <Card key={s.label} padding="large">
             <Column gap="xsmall">
               <Text
                 bold

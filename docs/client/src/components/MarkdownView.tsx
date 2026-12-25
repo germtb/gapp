@@ -102,6 +102,7 @@ export function CodeBlock({
   return (
     <BaseView
       jss={{
+        position: "relative",
         margin: `${cssVar("--spacing-m")} 0`,
         borderRadius: cssVar("--border-radius-l"),
         backgroundColor: cssVar("--overlay-background"),
@@ -109,38 +110,46 @@ export function CodeBlock({
         overflow: "hidden",
       }}
     >
-      <Row
-        align="center"
-        justify="space-between"
-        jss={{
-          padding: "6px 10px 6px 14px",
-          borderBottom: `1px solid ${cssVar("--divider")}`,
-          backgroundColor: cssVar("--secondary-background"),
-        }}
-      >
-        <Text
-          size="small"
-          color="secondary"
-          mono
-          jss={{ fontSize: 12, letterSpacing: "0.01em" }}
+      {filename ? (
+        <Row
+          align="center"
+          justify="space-between"
+          jss={{
+            padding: "6px 10px 6px 16px",
+            borderBottom: `1px solid ${cssVar("--divider")}`,
+            backgroundColor: "color-mix(in srgb, var(--primary-text) 2.5%, transparent)",
+          }}
         >
-          {label}
-        </Text>
-        <IconButton
-          bare
-          size="small"
-          icon={copied ? "check" : "copy"}
-          color={copied ? "primary" : "secondary"}
-          aria-label={copied ? "Copied" : "Copy code"}
-          onClick={handleCopy}
-        />
-      </Row>
+          <Text size="small" color="secondary" mono>
+            {label}
+          </Text>
+          <IconButton
+            bare
+            size="small"
+            icon={copied ? "check" : "copy"}
+            color={copied ? "primary" : "secondary"}
+            aria-label={copied ? "Copied" : "Copy code"}
+            onClick={handleCopy}
+          />
+        </Row>
+      ) : (
+        <BaseView jss={{ position: "absolute", top: 8, insetInlineEnd: 8 }}>
+          <IconButton
+            bare
+            size="small"
+            icon={copied ? "check" : "copy"}
+            color={copied ? "primary" : "secondary"}
+            aria-label={copied ? "Copied" : "Copy code"}
+            onClick={handleCopy}
+          />
+        </BaseView>
+      )}
       <pre
         tabIndex={-1}
         className={`gapp-code language-${prismLang || "text"}`}
         style={{
           margin: 0,
-          padding: "14px 16px",
+          padding: filename ? "14px 16px" : "14px 44px 14px 18px",
           overflowX: "auto",
           fontSize: 13,
           lineHeight: 1.65,
@@ -159,7 +168,7 @@ export function CodeBlock({
   );
 }
 
-function renderInline(text: string, inHeading = false): React.ReactNode[] {
+function renderInline(text: string, mode: "body" | "heading" | "table" = "body"): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
@@ -176,20 +185,23 @@ function renderInline(text: string, inHeading = false): React.ReactNode[] {
         <code
           key={key++}
           style={
-            inHeading
-              ? {
-                  fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-                  fontSize: "0.9em",
-                  fontWeight: "inherit",
-                }
-              : {
-                  fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-                  fontSize: "0.86em",
-                  backgroundColor: cssVar("--secondary-background"),
-                  color: cssVar("--primary-text"),
-                  borderRadius: cssVar("--border-radius-s"),
-                  padding: "2px 6px",
-                }
+            mode === "table"
+              ? undefined
+              : mode === "heading"
+                ? {
+                    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+                    fontSize: "0.9em",
+                    fontWeight: "inherit",
+                  }
+                : {
+                    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+                    fontSize: "0.875em",
+                    backgroundColor: "color-mix(in srgb, var(--primary-text) 5.5%, transparent)",
+                    border: "1px solid color-mix(in srgb, var(--primary-text) 9%, transparent)",
+                    color: cssVar("--primary-text"),
+                    borderRadius: cssVar("--border-radius-s"),
+                    padding: "1px 5px",
+                  }
           }
         >
           {tok.slice(1, -1)}
@@ -198,11 +210,11 @@ function renderInline(text: string, inHeading = false): React.ReactNode[] {
     } else if (tok.startsWith("**")) {
       nodes.push(
         <strong key={key++} style={{ fontWeight: 600, color: cssVar("--primary-text") }}>
-          {renderInline(tok.slice(2, -2), inHeading)}
+          {renderInline(tok.slice(2, -2), mode)}
         </strong>,
       );
     } else if (tok.startsWith("*")) {
-      nodes.push(<em key={key++}>{renderInline(tok.slice(1, -1), inHeading)}</em>);
+      nodes.push(<em key={key++}>{renderInline(tok.slice(1, -1), mode)}</em>);
     } else if (tok.startsWith("[")) {
       const mid = tok.indexOf("](");
       const label = tok.slice(1, mid);
@@ -374,19 +386,21 @@ export function DocPageView({ page }: { page: DocPage }) {
               return (
                 <H1
                   key={idx}
+                  bold
                   jss={{
                     marginTop: 4,
                     marginBottom: 4,
                     letterSpacing: "-0.025em",
                   }}
                 >
-                  {renderInline(block.text, true)}
+                  {renderInline(block.text, "heading")}
                 </H1>
               );
             case "h2":
               return (
                 <H2
                   key={idx}
+                  bold
                   id={slugify(block.text)}
                   jss={{
                     marginTop: 32,
@@ -394,17 +408,18 @@ export function DocPageView({ page }: { page: DocPage }) {
                     letterSpacing: "-0.015em",
                   }}
                 >
-                  {renderInline(block.text, true)}
+                  {renderInline(block.text, "heading")}
                 </H2>
               );
             case "h3":
               return (
                 <H3
                   key={idx}
+                  bold
                   id={slugify(block.text)}
                   jss={{ marginTop: 22, marginBottom: 4 }}
                 >
-                  {renderInline(block.text, true)}
+                  {renderInline(block.text, "heading")}
                 </H3>
               );
             case "code":
@@ -463,7 +478,7 @@ export function DocPageView({ page }: { page: DocPage }) {
                   <thead>
                     <tr>
                       {block.headers.map((h, j) => (
-                        <th key={j}>{renderInline(h)}</th>
+                        <th key={j}>{renderInline(h, "table")}</th>
                       ))}
                     </tr>
                   </thead>
@@ -471,7 +486,7 @@ export function DocPageView({ page }: { page: DocPage }) {
                     {block.rows.map((row, r) => (
                       <tr key={r}>
                         {row.map((cell, c) => (
-                          <td key={c}>{renderInline(cell)}</td>
+                          <td key={c}>{renderInline(cell, "table")}</td>
                         ))}
                       </tr>
                     ))}
