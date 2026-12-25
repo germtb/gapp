@@ -19,7 +19,9 @@ Shipping one product across web, mobile, and desktop usually forces an awkward c
 - **Cross-platform UI frameworks** (Flutter, React Native) unify code by replacing native widgets, trading away platform feel and shipping heavy web bundles.
 - **Bare RPC libraries** (gRPC, ConnectRPC) stop at transport pipes, leaving every app to reinvent web cold-load preloading, reactive store updates, WebSocket reconnect lifecycles, and auth cookie plumbing.
 
-gapp takes the middle path: **keep native UI on every platform, unify everything beneath it.**
+gapp takes the middle path: **keep native UI and navigation on every platform, unify the domain RPC core beneath it.**
+
+Design small, composable domain RPCs once in `.proto`. Web clients compose and batch them into one parallel `/__preload` round-trip (no screen-specific BFF endpoints needed), while native clients compose the exact same RPCs directly inside idiomatic SwiftUI `@Observable` / `NavigationStack` or Android ViewModels.
 
 ## What gapp gives you
 

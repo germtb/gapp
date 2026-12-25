@@ -46,6 +46,13 @@ message CreateTaskResponse {
 }
 ```
 
+## Designing domain RPCs
+
+Keep RPCs shaped around **domain capabilities** (`ListTasks`, `CreateTask`, `GetMe`), not individual screens (`GetWebHomePageWithSidebar`).
+
+- **No BFF sprawl**: On the web, gapp batches multiple domain RPCs for a route into a single parallel `/__preload` binary stream — so you don't need screen-shaped mega-endpoints to eliminate cold-load waterfalls.
+- **Native UI freedom**: Web apps compose those RPCs inside URL routes and stores; iOS and Android apps compose the exact same RPCs with `async let` inside `TabView`, `NavigationStack`, and `.sheet` — while your server stays small, clean, and equally useful to every client (and `gapp call`).
+
 ## Generating code
 
 Run `gapp codegen` (or let `gapp run` trigger it automatically on save). For every target in [`gapp.json`](/docs/configuration), codegen emits:
