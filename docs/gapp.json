@@ -1,0 +1,7 @@
+{
+  "backend": "go",
+  "proto": "proto",
+  "server": "server",
+  "client": "client",
+  "assetsDir": "server/public"
+}

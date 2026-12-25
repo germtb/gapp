@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package docs;
+
+option go_package = "./generated";
+
+message Empty {}
+
+message DocSummary {
+  string slug = 1;
+  string title = 2;
+  string section = 3;
+  string description = 4;
+}
+
+message DocList {
+  repeated DocSummary docs = 1;
+}
+
+message GetDocRequest {
+  string slug = 1;
+}
+
+message Heading {
+  string id = 1;
+  string text = 2;
+  uint32 level = 3;
+}
+
+message DocPage {
+  string slug = 1;
+  string title = 2;
+  string section = 3;
+  string description = 4;
+  string markdown = 5;
+  repeated Heading headings = 6;
+  optional DocSummary prev = 7;
+  optional DocSummary next = 8;
+}
+
+message SearchRequest {
+  string query = 1;
+}
+
+message SearchHit {
+  string slug = 1;
+  string title = 2;
+  string section = 3;
+  string snippet = 4;
+}
+
+message SearchResponse {
+  repeated SearchHit hits = 1;
+}
+
+service Docs {
+  rpc ListDocs(Empty) returns (DocList);
+  rpc GetDoc(GetDocRequest) returns (DocPage);
+  rpc SearchDocs(SearchRequest) returns (SearchResponse);
+}

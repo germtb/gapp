@@ -20,6 +20,9 @@ Package.resolved
 cmd/gapp/gapp
 examples/with-auth/server/server
 examples/with-auth/server/public/
+docs/server/docs-server
+docs/server/public/
+docs/client/package-lock.json
 
 # E2E conformance generated & build artifacts
 conformance/app/go-server/generated/

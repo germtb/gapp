@@ -1,0 +1,80 @@
+/* Aidos Mediterranean mineral syntax theme */
+.gapp-code {
+  --code-attr: rgb(106, 68, 148);
+  --code-string: rgb(32, 108, 62);
+  --code-keyword: rgb(168, 68, 36);
+  --code-fn: rgb(142, 92, 12);
+  --code-var: rgb(20, 108, 96);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.dark-mode .gapp-code {
+  --code-attr: rgb(186, 156, 224);
+  --code-string: rgb(120, 204, 148);
+  --code-keyword: rgb(232, 144, 114);
+  --code-fn: rgb(228, 182, 102);
+  --code-var: rgb(96, 198, 179);
+}
+
+.gapp-code .token.comment,
+.gapp-code .token.prolog,
+.gapp-code .token.doctype,
+.gapp-code .token.cdata {
+  color: var(--subtle-text);
+  font-style: italic;
+}
+
+.gapp-code .token.tag,
+.gapp-code .token.class-name,
+.gapp-code .token.builtin {
+  color: var(--highlight-text);
+}
+
+.gapp-code .token.attr-name,
+.gapp-code .token.property,
+.gapp-code .token.selector {
+  color: var(--code-attr);
+}
+
+.gapp-code .token.string,
+.gapp-code .token.attr-value,
+.gapp-code .token.char,
+.gapp-code .token.regex,
+.gapp-code .token.inserted {
+  color: var(--code-string);
+}
+
+.gapp-code .token.keyword,
+.gapp-code .token.atrule,
+.gapp-code .token.important,
+.gapp-code .token.deleted {
+  color: var(--code-keyword);
+}
+
+.gapp-code .token.function,
+.gapp-code .token.function-name,
+.gapp-code .token.boolean,
+.gapp-code .token.number,
+.gapp-code .token.constant,
+.gapp-code .token.symbol {
+  color: var(--code-fn);
+}
+
+.gapp-code .token.variable,
+.gapp-code .token.entity,
+.gapp-code .token.url {
+  color: var(--code-var);
+}
+
+.gapp-code .token.operator,
+.gapp-code .token.punctuation {
+  color: var(--secondary-text);
+}
+
+.gapp-code .token.bold {
+  font-weight: 600;
+}
+
+.gapp-code .token.italic {
+  font-style: italic;
+}
