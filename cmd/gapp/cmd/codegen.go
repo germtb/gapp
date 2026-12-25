@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/germtb/gapp/cmd/gapp/internal/codegen"
@@ -285,6 +286,7 @@ func RunCodegen(args []string) error {
 					IdentityFields: client.IdentityFields,
 				})
 				if err != nil {
+					err = fmt.Errorf("clients.%s.%w", client.Name, err)
 					printErr("Client "+client.Name+" service codegen", err.Error())
 					return err
 				}
@@ -316,6 +318,8 @@ func RunCodegen(args []string) error {
 
 		var routes []codegen.RoutePreload
 		var globals []codegen.RpcSpec
+		routeOwner := make(map[string]string)
+		seenGlobals := make(map[string]struct{})
 		for _, rd := range routeDirs {
 			if _, err := os.Stat(rd); err != nil {
 				continue
@@ -325,8 +329,23 @@ func RunCodegen(args []string) error {
 				printErr("Preload config", err.Error())
 				return fmt.Errorf("preload config generation failed (%s): %w", rd, err)
 			}
-			routes = append(routes, r...)
-			globals = append(globals, g...)
+			for _, rp := range r {
+				if prev, dup := routeOwner[rp.Path]; dup && prev != rd {
+					err := fmt.Errorf("duplicate preload route pattern %q across %s and %s (set \"routes\": \"\" on a client in gapp.json to opt out)", rp.Path, prev, rd)
+					printErr("Preload config", err.Error())
+					return err
+				}
+				routeOwner[rp.Path] = rd
+				routes = append(routes, rp)
+			}
+			for _, gs := range g {
+				key := canonicalRpcSpecKey(gs)
+				if _, dup := seenGlobals[key]; dup {
+					continue
+				}
+				seenGlobals[key] = struct{}{}
+				globals = append(globals, gs)
+			}
 		}
 
 		var outCode string
@@ -353,6 +372,28 @@ func RunCodegen(args []string) error {
 	}
 
 	return nil
+}
+
+func canonicalRpcSpecKey(s codegen.RpcSpec) string {
+	var b strings.Builder
+	b.WriteString(s.Method)
+	if s.Inline {
+		b.WriteString("|inline")
+	}
+	if len(s.Params) > 0 {
+		keys := make([]string, 0, len(s.Params))
+		for k := range s.Params {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			b.WriteByte('|')
+			b.WriteString(k)
+			b.WriteByte('=')
+			b.WriteString(s.Params[k])
+		}
+	}
+	return b.String()
 }
 
 // mergePluginOptions overlays key=value overrides onto defaults while preserving order.

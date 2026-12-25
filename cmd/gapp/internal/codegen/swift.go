@@ -67,14 +67,14 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		}
 		desc, ok := msgDescs[full]
 		if !ok {
-			return "", fmt.Errorf("codegen.swift.identityFields: unknown proto message %q", rawMsg)
+			return "", fmt.Errorf("identityFields: unknown proto message %q", rawMsg)
 		}
 		f := findProtoField(desc, fieldName)
 		if f == nil {
-			return "", fmt.Errorf("codegen.swift.identityFields: message %q has no field %q", rawMsg, fieldName)
+			return "", fmt.Errorf("identityFields: message %q has no field %q", rawMsg, fieldName)
 		}
 		if _, ok := swiftIdentifiableFieldType(f); !ok {
-			return "", fmt.Errorf("codegen.swift.identityFields: field %s.%s is not a non-repeated Hashable scalar/string", rawMsg, fieldName)
+			return "", fmt.Errorf("identityFields: field %s.%s is not a non-repeated Hashable scalar/string", rawMsg, fieldName)
 		}
 		customIdent[full] = fieldName
 	}

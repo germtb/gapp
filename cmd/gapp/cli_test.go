@@ -171,7 +171,11 @@ export const router = new Router([
 	_ = os.WriteFile(filepath.Join(dir, "admin", "src", "routes", "index.ts"), []byte(`
 export const router = new Router([
   { path: "/admin", factory: () => ({ rpcs: [{ method: "app.Admin/Stats" }] }) },
-]);
+], { globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] });
+`), 0644)
+	_ = os.MkdirAll(filepath.Join(dir, "sdk", "src", "routes"), 0755)
+	_ = os.WriteFile(filepath.Join(dir, "sdk", "src", "routes", "index.ts"), []byte(`
+export const routes = [{ path: "/posts/:slug", rpcs: [{ method: "app.Sdk/Shadow" }] }];
 `), 0644)
 	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
   "proto": "proto",
@@ -179,6 +183,7 @@ export const router = new Router([
   "clients": {
     "web": { "lang": "ts", "dir": "web" },
     "admin": { "lang": "ts", "dir": "admin" },
+    "sdk": { "lang": "ts", "dir": "sdk", "routes": "" },
     "ios": { "lang": "swift", "out": "ios/App/Generated" }
   }
 }`), 0644)
@@ -191,14 +196,29 @@ export const router = new Router([
 		t.Fatal(err)
 	}
 	out := string(raw)
-	for _, want := range []string{
-		`{Method: "app.Account/GetMe", Params: nil, Inline: true}`,
-		`Pattern: "/posts/:slug"`,
-		`Pattern: "/admin"`,
-	} {
+	if strings.Count(out, `{Method: "app.Account/GetMe", Params: nil, Inline: true}`) != 1 {
+		t.Fatalf("expected deduplicated global GetMe, got:\n%s", out)
+	}
+	if strings.Contains(out, "app.Sdk/Shadow") {
+		t.Fatalf("opted-out sdk client routes should not be scanned:\n%s", out)
+	}
+	for _, want := range []string{`Pattern: "/posts/:slug"`, `Pattern: "/admin"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("generated preload_routes.go missing %q:\n%s", want, out)
 		}
+	}
+
+	// Colliding route patterns across two active TS clients must error cleanly
+	_ = os.WriteFile(filepath.Join(dir, "gapp.json"), []byte(`{
+  "proto": "proto",
+  "server": { "lang": "go", "dir": "server" },
+  "clients": {
+    "web": { "lang": "ts", "dir": "web" },
+    "sdk": { "lang": "ts", "dir": "sdk" }
+  }
+}`), 0644)
+	if err := cmd.RunCodegen([]string{"--project", dir, "--preload-only"}); err == nil || !strings.Contains(err.Error(), "duplicate preload route pattern") {
+		t.Fatalf("expected duplicate route collision error, got: %v", err)
 	}
 
 	// Legacy flat keys must be rejected cleanly by strict decoding

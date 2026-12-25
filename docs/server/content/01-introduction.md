@@ -25,7 +25,7 @@ gapp takes the middle path: **keep native UI on every platform, unify everything
 
 1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. Any language with a Protobuf compiler can implement a gapp server or client via the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol), alongside first-party SDKs under **Backends**, **Web**, and **Native**.
 2. **Typed binary WebSockets**: Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
-3. **Fast web cold loads**: For web clients, your gapp server serves built Vite assets directly and overlaps binary route preloading (`/__preload`) with JS download — with optional frame-0 inline hydration (`preload: "inline"`) and `withPreload(transport)` for TanStack Query / SWR.
+3. **Fast web cold loads**: For web clients, your gapp server serves built Vite assets directly and overlaps binary route preloading (`/__preload`) with JS download — with optional frame-0 inline hydration (`preload: "inline"`) and transport-level `withPreload(transport)`.
 4. **Minimal, inspectable footprint**: One server handles RPCs, WebSockets, and static assets directly (~12–25 MB RSS on compiled backends), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
 
 > **Note:** This documentation site itself runs on a gapp server + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.

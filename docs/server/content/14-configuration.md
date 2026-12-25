@@ -78,7 +78,7 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 | `lang` | required | Client target language (`ts` or `swift`) |
 | `dir` | none | Client root directory (used by `gapp run --client` and `gapp build --client`) |
 | `out` | derived | `<dir>/src/generated` (ts) or `<dir>/Generated` (swift) |
-| `routes` | `<dir>/src/routes` | TypeScript routes directory scanned for web HTML preloads |
+| `routes` | `<dir>/src/routes` | TypeScript routes directory scanned for web HTML preloads (set `""` to opt out) |
 | `options` | defaults | Extra/override protoc plugin options (`Visibility=Public` default for Swift) |
 | `identityFields` | `{}` | Swift: validated proto message → scalar field map for SwiftUI `Identifiable` |
 

@@ -95,7 +95,7 @@ func ParseRouteFileWithGlobals(filePath string) ([]RoutePreload, []RpcSpec, erro
 		pathAbsStart := searchFrom + loc[0]
 		pathAbsEnd := searchFrom + loc[1]
 
-		// Extract enclosing `{ ... }` route object containing both `path:` and `factory:`
+		// Extract enclosing `{ ... }` route object containing `path:` and either `factory:` or `rpcs:`
 		openBrace := findEnclosingOpenBrace(content, pathAbsStart)
 		if openBrace == -1 {
 			searchFrom = pathAbsEnd
@@ -113,7 +113,7 @@ func ParseRouteFileWithGlobals(filePath string) ([]RoutePreload, []RpcSpec, erro
 		}
 		searchFrom = blockEnd
 
-		if !factoryPropRe.MatchString(objBlock) {
+		if !factoryPropRe.MatchString(objBlock) && !rpcsPropRe.MatchString(objBlock) {
 			continue
 		}
 

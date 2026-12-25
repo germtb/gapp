@@ -33,7 +33,7 @@ type ClientConfig struct {
 	Lang           string            `json:"lang"`                     // "ts" | "swift"
 	Dir            string            `json:"dir,omitempty"`            // client root directory
 	Out            string            `json:"out,omitempty"`            // generated output directory
-	Routes         string            `json:"routes,omitempty"`         // TS web client routes dir for preload scanning
+	Routes         *string           `json:"routes,omitempty"`         // TS routes dir (nil -> "<dir>/src/routes"; "" disables preload scanning)
 	Options        []string          `json:"options,omitempty"`        // extra/override protoc plugin options
 	IdentityFields map[string]string `json:"identityFields,omitempty"` // Swift: proto full message name -> scalar field for Identifiable
 }
@@ -204,13 +204,16 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 			}
 			dir := resolveFromRoot(projectDir, c.Dir)
 			out := resolveFromRoot(projectDir, c.Out)
-			routes := resolveFromRoot(projectDir, c.Routes)
+			routes := ""
+			if c.Routes != nil {
+				routes = resolveFromRoot(projectDir, *c.Routes)
+			}
 			switch c.Lang {
 			case "ts":
 				if out == "" && dir != "" {
 					out = filepath.Join(dir, "src", "generated")
 				}
-				if routes == "" && dir != "" {
+				if c.Routes == nil && dir != "" {
 					routes = filepath.Join(dir, "src", "routes")
 				}
 				if out == "" {

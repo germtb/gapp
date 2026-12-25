@@ -1,5 +1,6 @@
 import type { StoreRegistry } from "./registry";
 import {
+  TRANSPORT_DEFAULT_TIMEOUT_MS,
   createDeadlineSignal,
   makeAbortError,
   raceWithSignal,
@@ -127,7 +128,7 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 /**
  * Synchronously decodes and consumes inline HTML preloads (`window.__PRELOAD_INLINE__`).
- * Useful for seeding external caches (e.g. TanStack Query `queryClient.setQueryData`) before first render.
+ * Useful for seeding any client cache or store before first render.
  */
 export function readInlinePreloads(
   requestDecoders: DecoderMap,
@@ -153,12 +154,25 @@ export function readInlinePreloads(
   }
 }
 
+export type WithPreloadOptions = {
+  /** Default deadline in ms when waiting on `/__preload` (defaults to transport's `timeoutMs` if created via `createRpcTransport`). */
+  timeoutMs?: number;
+};
+
 /**
  * Wraps any `RpcTransport` to consume in-flight parallel `/__preload` binary frames one-shot.
- * Works automatically with TanStack Query, SWR, Zustand, plain generated clients, and `@gapp/client`
- * without requiring StoreRegistry or generated decoder maps.
+ * Works with any client router, cache, or plain generated service client without requiring StoreRegistry.
  */
-export function withPreload(transport: RpcTransport): RpcTransport {
+export function withPreload(
+  transport: RpcTransport,
+  preloadOptions?: WithPreloadOptions,
+): RpcTransport {
+  const defaultTimeoutMs =
+    preloadOptions?.timeoutMs ??
+    (transport as { [TRANSPORT_DEFAULT_TIMEOUT_MS]?: number })[
+      TRANSPORT_DEFAULT_TIMEOUT_MS
+    ] ??
+    0;
   const hasWin = typeof window !== "undefined";
   const methodsHint = hasWin ? window.__PRELOAD_METHODS__ : undefined;
   const hasExplicitMethods = Array.isArray(methodsHint);
@@ -219,7 +233,8 @@ export function withPreload(transport: RpcTransport): RpcTransport {
         return transport.request(service, method, data, options);
       }
 
-      const timeoutMs = options?.timeoutMs ?? 0;
+      const timeoutMs =
+        options?.timeoutMs !== undefined ? options.timeoutMs : defaultTimeoutMs;
       const startMs = timeoutMs > 0 ? Date.now() : 0;
       const { signal, cleanup } = createDeadlineSignal(options?.signal, timeoutMs);
       let batch: Map<string, RawPreloadFrame[]>;

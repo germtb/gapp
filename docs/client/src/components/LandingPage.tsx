@@ -122,7 +122,7 @@ const PILLARS = [
   {
     badge: "Web Performance",
     title: "Batched binary preloading",
-    body: "Overlap web route RPCs with JS download over /__preload and hydrate tiny RPCs like GetMe synchronously on frame 0 — works with gapp's router or withPreload() for TanStack Query.",
+    body: "Overlap web route RPCs with JS download over /__preload and hydrate tiny RPCs like GetMe synchronously on frame 0 — at the transport layer or via gapp's router.",
     href: "/docs/preloading",
   },
   {

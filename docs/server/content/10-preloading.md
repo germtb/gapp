@@ -56,13 +56,26 @@ createRoot(document.getElementById("root")!).render(<App />);
 1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into `registry` before returning — so `createRoot().render()` already has frame-0 data on its very first render.
 2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into `registry`, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
 
-## Using with TanStack Query, SWR, or custom clients
+## Transport-level preloading (custom routers & stores)
 
 You do **not** have to use gapp's `Store` or `Router` to benefit from binary preloading:
 
-- Wrap your transport with `withPreload(transport)` — it reads `window.__PRELOAD_METHODS__` and intercepts matching calls one-shot from the in-flight `/__preload` binary batch with zero generated decoder maps.
-- Use `readInline()` from `./generated/preload` (or `readInlinePreloads(requestDecoders, responseDecoders)`) before `createRoot().render()` to seed external caches (e.g. `queryClient.setQueryData(...)`) synchronously on frame 0.
-- Point `clients.<name>.routes` in `gapp.json` at a small typed TypeScript routes file (using `AppRpcDeclaration` from `./generated/preload`) so `gapp codegen` still generates `PreloadRoutes` and `BuildPreloadRequest` for your server even if you use TanStack Router or React Router.
+- Wrap your transport with `withPreload(transport)` — it reads `window.__PRELOAD_METHODS__` and intercepts matching calls one-shot from the in-flight `/__preload` binary batch with zero generated decoder maps, honoring your transport's default `timeoutMs` and per-call `RpcCallOptions`.
+- Use `readInline()` from `./generated/preload` (or `readInlinePreloads(requestDecoders, responseDecoders)`) before mounting your UI to seed any client store synchronously on frame 0.
+- Point `clients.<name>.routes` in `gapp.json` at a typed TypeScript file declaring `{ path, rpcs }` entries (using `AppRpcDeclaration` from `./generated/preload`) so `gapp codegen` generates your server's preload tables (`RoutePreloads`/`GlobalPreloads` in Go; `route_preloads()`/`global_preloads()`/`build_preload_request` in Rust) regardless of which router you use:
+
+```ts
+// web/src/routes/preloads.ts
+import type { AppRpcDeclaration } from "../generated/preload";
+
+export const globalRpcs: AppRpcDeclaration[] = [
+  { method: "app.Account/GetMe", preload: "inline" },
+];
+
+export const preloadRoutes: Array<{ path: string; rpcs: AppRpcDeclaration[] }> = [
+  { path: "/posts/:slug", rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }] },
+];
+```
 
 ## HTML templates, SEO, timeouts & multi-replica notes
 

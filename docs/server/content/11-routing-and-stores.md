@@ -67,4 +67,4 @@ Routes are declared as a flat, searchable list sorted automatically by specifici
 - **Global RPCs**: `globalRpcs` run once, persist across route transitions, and refresh when explicitly invalidated.
 - **Targeted invalidation**: `router.invalidate("app.Decks/ListDecks")` clears completed, hydrated, and in-flight dependencies (aborting obsolete network requests).
 
-> **Note:** Both `Store` and `Router` are optional. If your web client uses TanStack Query, SWR, or another router, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).
+> **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).

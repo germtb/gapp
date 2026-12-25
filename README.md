@@ -9,9 +9,9 @@ Keep real native UI everywhere (web, iOS, macOS, Android, desktop) unified aroun
 ## Features
 
 - **Single `.proto` contract, zero `protoc` required** — Compiles `proto/` with embedded `protocompile` / `protox` into Go interfaces, Rust Axum/Prost traits (`gapp-build`), TypeScript (`RpcCallOptions`), and Swift (`GappCallOptions`, `Identifiable`) over canonical `POST /rpc/<pkg>.<Service>/<Method>`
-- **Batched binary preloading without Node SSR** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`). Works via one-line `hydrate(registry, router)` or framework-agnostic `withPreload(transport)` (for TanStack Query, SWR, Zustand, or plain clients)
+- **Batched binary preloading without Node SSR** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`). Works via one-line `hydrate(registry, router)` or transport-level `withPreload(transport)`
 - **Typed binary WebSockets** — Full-duplex protobuf frames across Go (`HandleWs`), Rust (`GappApp::ws`), TypeScript (`createRpcWebSocket`), and Swift (`GappWebSocket`) with header/cookie/subprotocol auth (never `?token=` in URLs), deadlines, and jittered reconnect
-- **Light client-side runtime** — `@gapp/client` (11.2 KB gz, 0 deps) + `@gapp/react` (1.8 KB gz), or bring your own client router/query layer with `withPreload(transport)` + `gapp.json` `preloads`
+- **Light client-side runtime** — `@gapp/client` (11.2 KB gz, 0 deps) + `@gapp/react` (1.8 KB gz), or bring your own client router/query layer with `withPreload(transport)` + `readInline()`
 - **Production defaults** — Pooled gzip (`gapp.Compress`, WebSocket-safe), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers (including preload cookie forwarding), and `gapp call` CLI inspector
 
 ## Quick Start

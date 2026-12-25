@@ -45,6 +45,9 @@ export interface RpcTransport {
   ): Promise<Uint8Array>;
 }
 
+/** Internal symbol exposing a transport's default timeoutMs to wrappers like `withPreload`. */
+export const TRANSPORT_DEFAULT_TIMEOUT_MS = Symbol("gapp.defaultTimeoutMs");
+
 export function makeAbortError(name: "AbortError" | "TimeoutError", message: string): Error {
   if (typeof DOMException !== "undefined") {
     return new DOMException(message, name);
@@ -134,7 +137,8 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
     ((input: RequestInfo | URL, init?: RequestInit) =>
       globalThis.fetch(input, init));
 
-  return {
+  const transport: RpcTransport & { [TRANSPORT_DEFAULT_TIMEOUT_MS]?: number } = {
+    [TRANSPORT_DEFAULT_TIMEOUT_MS]: defaultTimeoutMs,
     async request(service, method, data, options) {
       const callOpts = options ?? {};
       const callerSignal = callOpts.signal;
@@ -226,4 +230,5 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
       }
     },
   };
+  return transport;
 }

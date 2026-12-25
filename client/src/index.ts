@@ -37,6 +37,7 @@ export {
   hydratePreloaded,
   readInlinePreloads,
   withPreload,
+  type WithPreloadOptions,
   type HydratePreloadOptions,
   type RpcDeclaration,
   type DecoderMap,

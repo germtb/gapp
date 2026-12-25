@@ -1523,7 +1523,7 @@ test("hydratePreloaded hydrates inline synchronously on frame 0, then parallel +
   }
 });
 
-test("withPreload wraps RpcTransport one-shot for framework-agnostic clients (TanStack Query, SWR, plain clients)", async () => {
+test("withPreload wraps RpcTransport one-shot for custom clients", async () => {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const batchBuf = encodeBinaryBatch([
@@ -1647,6 +1647,23 @@ test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserve
       (err) => err?.name === "TimeoutError",
     );
     assert.ok(Date.now() - t1 < 150, "timeoutMs should wake immediately without waiting on __PRELOAD__");
+
+    // Inherited default timeoutMs from createRpcTransport wakes immediately when per-call timeoutMs is omitted
+    globalThis.window.__PRELOAD_METHODS__ = ["app.Posts/Slow"];
+    globalThis.window.__PRELOAD__ = neverSettles;
+    const rpcT = withPreload(
+      createRpcTransport({
+        url: "/rpc",
+        timeoutMs: 25,
+        fetch: async () => new Response(enc.encode("net"), { status: 200 }),
+      }),
+    );
+    const t2 = Date.now();
+    await assert.rejects(
+      () => rpcT.request("app.Posts", "Slow", enc.encode("")),
+      (err) => err?.name === "TimeoutError",
+    );
+    assert.ok(Date.now() - t2 < 150, "transport default timeoutMs should wake while __PRELOAD__ is pending");
 
     releaseBatch(null);
   } finally {

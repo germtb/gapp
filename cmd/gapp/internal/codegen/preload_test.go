@@ -138,6 +138,31 @@ func TestParseRouteFileNoRpcs(t *testing.T) {
 	}
 }
 
+func TestParseRouteFilePlainPathAndRpcsWithoutFactory(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "preloads.ts")
+	src := `
+export const globalRpcs = [{ method: "app.Account/GetMe", preload: "inline" }];
+export const preloadRoutes = [
+  { path: "/posts/:slug", rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }] },
+  { path: "/about", rpcs: [] },
+];
+const unrelated = { path: "/ignored", label: "Not a route" };
+`
+	_ = os.WriteFile(file, []byte(src), 0644)
+
+	routes, globals, err := ParseRouteFileWithGlobals(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(globals) != 1 || globals[0].Method != "app.Account/GetMe" || !globals[0].Inline {
+		t.Fatalf("unexpected globals: %+v", globals)
+	}
+	if len(routes) != 2 || routes[0].Path != "/posts/:slug" || len(routes[0].Rpcs) != 1 || routes[1].Path != "/about" {
+		t.Fatalf("unexpected routes: %+v", routes)
+	}
+}
+
 func TestScanRoutesSubdirsAndSpecificitySorting(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "users")
