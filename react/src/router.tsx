@@ -122,6 +122,8 @@ export type LinkProps = Omit<
   state?: unknown;
   activeClassName?: string;
   exact?: boolean;
+  /** Prefetch route RPCs on pointer hover/focus/press (default: "intent"). */
+  prefetch?: "intent" | "none";
   router?: Router<any>;
 };
 
@@ -133,9 +135,13 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
       state,
       activeClassName,
       exact,
+      prefetch = "intent",
       router: explicitRouter,
       className,
       onClick,
+      onPointerEnter,
+      onPointerDown,
+      onFocus,
       target,
       download,
       ...rest
@@ -144,6 +150,31 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
   ) {
     const router = useRouter(explicitRouter);
     const active = useIsActive(to, { exact }, router);
+
+    const triggerPrefetch = () => {
+      if (
+        prefetch !== "none" &&
+        (!target || target === "_self") &&
+        download === undefined
+      ) {
+        void router.prefetch(to);
+      }
+    };
+
+    const handlePointerEnter = (e: React.PointerEvent<HTMLAnchorElement>) => {
+      onPointerEnter?.(e);
+      triggerPrefetch();
+    };
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLAnchorElement>) => {
+      onPointerDown?.(e);
+      triggerPrefetch();
+    };
+
+    const handleFocus = (e: React.FocusEvent<HTMLAnchorElement>) => {
+      onFocus?.(e);
+      triggerPrefetch();
+    };
 
     const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
       onClick?.(e);
@@ -180,6 +211,9 @@ export const Link = React.forwardRef<HTMLAnchorElement, LinkProps>(
         className={mergedClass}
         aria-current={active ? "page" : undefined}
         data-active={active ? "true" : undefined}
+        onPointerEnter={handlePointerEnter}
+        onPointerDown={handlePointerDown}
+        onFocus={handleFocus}
         onClick={handleClick}
       />
     );

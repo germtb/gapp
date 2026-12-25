@@ -28,6 +28,8 @@ export type RpcDeclaration<Method extends string = string> = {
    * - `false`: client-only; never executed on server during `GET /`.
    */
   preload?: boolean | "inline";
+  /** Client-side freshness window in ms across route transitions (`Infinity` caches until invalidated). */
+  staleTimeMs?: number;
 };
 
 export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;

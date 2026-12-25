@@ -42,7 +42,7 @@ function DeckCount() {
 
 ## Composing `Link` with UI libraries
 
-`Link` uses `forwardRef`, making it straightforward to plug into component libraries like `aidos-ui`:
+`Link` uses `forwardRef` and prefetches target route RPCs on pointer hover, press, and focus by default (pass `prefetch="none"` to disable), making it straightforward to plug into component libraries like `aidos-ui`:
 
 ```tsx
 const RouterLink = React.forwardRef<HTMLAnchorElement, { href?: string }>(

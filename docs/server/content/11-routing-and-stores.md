@@ -65,6 +65,7 @@ Routes are declared as a flat, searchable list sorted automatically by specifici
 - **Parameter binding**: `params: { id: ":deckId", q: "?q", page: "?page?" }` extracts path segments and query params into typed RPC requests.
 - **Selective query revalidation**: `router.updateSearchParams({ q: "frost" })` re-runs only RPCs whose inputs changed; surviving in-flight requests and unsaved form state remain intact.
 - **Global RPCs**: `globalRpcs` run once, persist across route transitions, and refresh when explicitly invalidated.
-- **Targeted invalidation**: `router.invalidate("app.Decks/ListDecks")` clears completed, hydrated, and in-flight dependencies (aborting obsolete network requests).
+- **Prefetching & caching**: Call `router.prefetch(path)` (triggered automatically on hover/focus/press by `@gapp/react`'s `<Link>`) to start route RPCs before click commits, and set `staleTimeMs` on `Router` or individual RPC declarations to make revisits and Back/Forward instantaneous.
+- **Targeted invalidation**: `router.invalidate("app.Decks/ListDecks")` clears completed, cached, hydrated, and in-flight dependencies (aborting obsolete network requests).
 
 > **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).

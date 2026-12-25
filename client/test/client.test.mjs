@@ -1720,3 +1720,80 @@ test("hydratePreloaded fuzz: malformed/truncated binary batches never crash or O
     delete globalThis.window;
   }
 });
+
+test("Router: prefetch joins in-flight RPCs, caches fresh results, respects staleTimeMs, and clears on invalidate", async () => {
+  const calls = [];
+  let releaseSecond;
+  const rpc = {
+    GetDoc: async ({ slug }) => {
+      calls.push(slug);
+      if (slug === "slow") {
+        await new Promise((r) => {
+          releaseSecond = r;
+        });
+      }
+      return { slug };
+    },
+  };
+
+  let curPath = "/docs/a";
+  let curSearch = "";
+  let curState = null;
+  const w = {
+    getPathname: () => curPath,
+    getSearch: () => curSearch,
+    getState: () => curState,
+    navigate: (to, _replace, st) => {
+      const [p, s] = to.split("?");
+      curPath = p;
+      curSearch = s ? "?" + s : "";
+      curState = st;
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const router = new Router(
+    [
+      { path: "/", factory: () => ({ kind: "home" }) },
+      {
+        path: "/docs/:slug",
+        factory: ({ slug }) => ({
+          kind: "doc",
+          slug,
+          rpcs: [{ method: "GetDoc", params: { slug: ":slug" } }],
+        }),
+      },
+    ],
+    { windowAPI: w, rpc, staleTimeMs: 5000 },
+  );
+
+  await router.loadInitial();
+  assert.deepEqual(calls, ["a"]);
+
+  // 1. Completed prefetch makes subsequent navigate synchronous (0 extra RPCs)
+  await router.prefetch("/docs/b");
+  assert.deepEqual(calls, ["a", "b"]);
+  await router.navigate("/docs/b");
+  assert.equal(router.current().slug, "b");
+  assert.deepEqual(calls, ["a", "b"]);
+
+  // 2. Revisit to /docs/a within staleTimeMs hits cache (0 extra RPCs)
+  await router.navigate("/docs/a");
+  assert.equal(router.current().slug, "a");
+  assert.deepEqual(calls, ["a", "b"]);
+
+  // 3. Navigating while a prefetch is still in-flight joins the exact same request (no duplicate call!)
+  const pf = router.prefetch("/docs/slow");
+  const nav = router.navigate("/docs/slow");
+  assert.deepEqual(calls, ["a", "b", "slow"]);
+  releaseSecond();
+  await Promise.all([pf, nav]);
+  assert.equal(router.current().slug, "slow");
+
+  // 4. invalidate() clears cachedRpcKeys so revisit re-fetches
+  router.invalidate("GetDoc");
+  await router.navigate("/docs/a");
+  assert.deepEqual(calls, ["a", "b", "slow", "a"]);
+
+  router.cleanup();
+});

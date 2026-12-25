@@ -10,7 +10,7 @@ import "prismjs/components/prism-rust";
 import "prismjs/components/prism-swift";
 import "prismjs/components/prism-tsx";
 import "prismjs/components/prism-typescript";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   BaseLink,
@@ -248,8 +248,10 @@ export function CodeBlock({
   const key = lang.toLowerCase();
   const prismLang = LANG_ALIAS[key] ?? key;
   const label = filename ?? LANG_LABEL[key] ?? (lang || "Code");
-  const grammar = prismLang ? Prism.languages[prismLang] : undefined;
-  const highlighted = grammar ? Prism.highlight(code, grammar, prismLang) : null;
+  const highlighted = useMemo(() => {
+    const grammar = prismLang ? Prism.languages[prismLang] : undefined;
+    return grammar ? Prism.highlight(code, grammar, prismLang) : null;
+  }, [code, prismLang]);
 
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
@@ -525,7 +527,7 @@ function parseBlocks(md: string): Block[] {
 }
 
 export function DocPageView({ page }: { page: DocPage }) {
-  const blocks = parseBlocks(page.markdown);
+  const blocks = useMemo(() => parseBlocks(page.markdown), [page.markdown]);
 
   return (
     <Row gap="xxlarge" align="flex-start" jss={{ width: "100%", paddingTop: 8 }}>

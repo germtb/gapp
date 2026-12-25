@@ -22,6 +22,8 @@ export const docRoute: Route<"/docs/:slug", DocsRouteMeta> = {
 
 export const router = new Router<DocsRouteMeta>([homeRoute, docRoute], {
   rpc: { "docs.Docs": docsStore.rpc },
+  // Docs content is embedded in the binary — cache fetched pages for instant revisits
+  staleTimeMs: Infinity,
   // Tiny sidebar catalog embedded synchronously in <head> for frame-0 paint
   globalRpcs: [{ method: "docs.Docs/ListDocs", preload: "inline" }],
 });
