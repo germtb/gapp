@@ -469,12 +469,17 @@ async fn preload_global_inline_and_parallel_overlap() {
             .map(str::to_string)
     }));
     d.handle("cards.Account/GetMe", |ctx, _req: StrMsg| async move {
-        let user = require_auth::<String>(&ctx)?;
+        let Ok(user) = require_auth::<String>(&ctx) else {
+            ctx.set_cookie("session=; Path=/; Max-Age=0; HttpOnly");
+            return Err(RpcError::unauthenticated("not signed in"));
+        };
+        ctx.set_cookie(format!("session=refreshed-{user}; Path=/; HttpOnly; SameSite=Lax"));
         Ok(StrMsg {
             value: format!("user:{user}"),
         })
     });
-    d.handle("cards.Events/HallOfFame", |_ctx, _req: StrMsg| async move {
+    d.handle("cards.Events/HallOfFame", |ctx, _req: StrMsg| async move {
+        ctx.set_cookie("hof_seen=1; Path=/");
         Ok(StrMsg {
             value: "hall".into(),
         })
@@ -503,12 +508,14 @@ async fn preload_global_inline_and_parallel_overlap() {
         .preload(preload)
         .into_router();
 
-    // Logged-out visitor on / gets no __PRELOAD_INLINE__
+    // Logged-out visitor on / gets no __PRELOAD_INLINE__, but clearing Set-Cookie IS forwarded!
     let r_anon = app.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+    let anon_cookie = r_anon.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(anon_cookie.contains("Max-Age=0"), "missing clearing cookie: {anon_cookie}");
     let h_anon = String::from_utf8(axum::body::to_bytes(r_anon.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(!h_anon.contains("__PRELOAD_INLINE__"));
 
-    // Logged-in visitor on /league gets BOTH __PRELOAD_INLINE__ (GetMe) AND parallel __PRELOAD__ (HallOfFame)
+    // Logged-in visitor on /league gets refreshed Set-Cookie on HTML + __PRELOAD_INLINE__ + parallel __PRELOAD__
     let r_auth = app
         .clone()
         .oneshot(
@@ -519,11 +526,25 @@ async fn preload_global_inline_and_parallel_overlap() {
         )
         .await
         .unwrap();
+    let html_cookie = r_auth.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(html_cookie.contains("session=refreshed-alice"), "missing refreshed cookie: {html_cookie}");
     let h_auth = String::from_utf8(axum::body::to_bytes(r_auth.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(h_auth.contains("window.__PRELOAD_INLINE__=\""), "{h_auth}");
     assert!(h_auth.contains("window.__PRELOAD__=fetch("), "{h_auth}");
 
-    // /__preload?path=/league returns ONLY parallel HallOfFame (not inline GetMe)
+    // In-flight /__preload?id=... forwards parallel RPC Set-Cookie
+    let fetch_start = h_auth.find(r#"fetch(""#).unwrap() + 7;
+    let fetch_end = fetch_start + h_auth[fetch_start..].find('"').unwrap();
+    let fetch_url = &h_auth[fetch_start..fetch_end];
+    let r_inflight = app
+        .clone()
+        .oneshot(Request::get(fetch_url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let inflight_cookie = r_inflight.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(inflight_cookie.contains("hof_seen=1"), "missing in-flight cookie: {inflight_cookie}");
+
+    // Fallback /__preload?path=/league returns ONLY parallel HallOfFame AND forwards its Set-Cookie
     let r_pre = app
         .oneshot(
             Request::get("/__preload?path=/league")
@@ -533,6 +554,8 @@ async fn preload_global_inline_and_parallel_overlap() {
         )
         .await
         .unwrap();
+    let pre_cookie = r_pre.headers().get(header::SET_COOKIE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    assert!(pre_cookie.contains("hof_seen=1"), "missing fallback preload cookie: {pre_cookie}");
     let bin = axum::body::to_bytes(r_pre.into_body(), 16 * 1024).await.unwrap();
     let bin_str = String::from_utf8_lossy(&bin);
     assert!(bin_str.contains("cards.Events/HallOfFame"));

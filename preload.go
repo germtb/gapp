@@ -38,14 +38,16 @@ var (
 )
 
 type preloadedEntry struct {
-	method string
-	req    []byte
-	resp   []byte
+	method  string
+	req     []byte
+	resp    []byte
+	cookies []string
 }
 
 type pendingPreload struct {
 	done      chan struct{}
 	data      []byte
+	cookies   []string
 	createdAt time.Time
 }
 
@@ -352,14 +354,20 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var inlineB64 string
+	var inlineCookies []string
 	if len(inlineSpecs) > 0 {
 		inlineBp := getBuf(0)
-		inlineData := p.executeSpecsBytes(r, inlineSpecs, routeParams, rawQuery, *inlineBp)
+		inlineData, cookies := p.executeSpecsBytes(r, inlineSpecs, routeParams, rawQuery, *inlineBp)
 		*inlineBp = inlineData
+		inlineCookies = cookies
 		if len(inlineData) > 0 {
 			inlineB64 = base64.StdEncoding.EncodeToString(inlineData)
 		}
 		putBuf(inlineBp)
+	}
+
+	for _, c := range inlineCookies {
+		h.Add("Set-Cookie", c)
 	}
 
 	if len(parallelSpecs) == 0 && p.headFunc == nil && inlineB64 == "" {
@@ -450,7 +458,7 @@ func (p *PreloadEngine) startBackgroundPreload(r *http.Request, specs []RpcSpec,
 	go func() {
 		defer cancel()
 		defer close(entry.done)
-		entry.data = p.executeSpecsBytes(bgReq, specs, routeParams, rawQuery, nil)
+		entry.data, entry.cookies = p.executeSpecsBytes(bgReq, specs, routeParams, rawQuery, nil)
 	}()
 
 	return id
@@ -477,6 +485,9 @@ func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Req
 			case <-entry.done:
 				w.Header()["Content-Type"] = hdrContentTypeProtobuf
 				w.Header()["Cache-Control"] = hdrNoStore
+				for _, c := range entry.cookies {
+					w.Header().Add("Set-Cookie", c)
+				}
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write(entry.data)
 				return
@@ -513,15 +524,18 @@ func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Req
 	}
 
 	bp := getBuf(0)
-	out := p.executeSpecsBytes(r, specs, routeParams, routeQuery, *bp)
+	out, cookies := p.executeSpecsBytes(r, specs, routeParams, routeQuery, *bp)
 	*bp = out
+	for _, c := range cookies {
+		w.Header().Add("Set-Cookie", c)
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
 	putBuf(bp)
 }
 
 // executeSpecsBytes runs specs and appends their binary framing directly into dst.
-func (p *PreloadEngine) executeSpecsBytes(r *http.Request, rpcs []RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) []byte {
+func (p *PreloadEngine) executeSpecsBytes(r *http.Request, rpcs []RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) ([]byte, []string) {
 	if len(rpcs) == 1 {
 		return p.appendSpec(r, rpcs[0], routeParams, routeQuery, dst)
 	}
@@ -534,40 +548,44 @@ func (p *PreloadEngine) executeSpecsBytes(r *http.Request, rpcs []RpcSpec, route
 		wg.Add(1)
 		go func(idx int, s RpcSpec) {
 			defer wg.Done()
-			if entry, ok := p.runSpec(r, s, routeParams, routeQuery); ok {
-				slots[idx] = entry
-				present[idx] = true
-			}
+			entry, ok := p.runSpec(r, s, routeParams, routeQuery)
+			slots[idx] = entry
+			present[idx] = ok
 		}(i, spec)
 	}
 	wg.Wait()
 
-	for i, ok := range present {
-		if ok {
+	var cookies []string
+	for i := range slots {
+		if present[i] {
 			dst = appendFramedEntry(dst, slots[i].method, slots[i].req, slots[i].resp)
 		}
+		if len(slots[i].cookies) > 0 {
+			cookies = append(cookies, slots[i].cookies...)
+		}
 	}
-	return dst
+	return dst, cookies
 }
 
 // appendSpec runs a single RPC and appends its binary frame into dst using pooled buffers.
-func (p *PreloadEngine) appendSpec(r *http.Request, spec RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) []byte {
+func (p *PreloadEngine) appendSpec(r *http.Request, spec RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) ([]byte, []string) {
 	reqBytes, ok := p.buildSpecRequest(spec, routeParams, routeQuery)
 	if !ok {
-		return dst
+		return dst, nil
 	}
 
+	var cookies []string
 	respBp := getBuf(0)
-	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, *respBp, RpcSourcePreload)
+	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, *respBp, RpcSourcePreload, &cookies)
 	if err != nil {
 		putBuf(respBp)
 		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
-		return dst
+		return dst, cookies
 	}
 	*respBp = respBytes
 	dst = appendFramedEntry(dst, spec.Method, reqBytes, respBytes)
 	putBuf(respBp)
-	return dst
+	return dst, cookies
 }
 
 func (p *PreloadEngine) runSpec(r *http.Request, spec RpcSpec, routeParams map[string]string, routeQuery string) (preloadedEntry, bool) {
@@ -575,12 +593,13 @@ func (p *PreloadEngine) runSpec(r *http.Request, spec RpcSpec, routeParams map[s
 	if !ok {
 		return preloadedEntry{}, false
 	}
-	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, nil, RpcSourcePreload)
+	var cookies []string
+	respBytes, err := p.dispatcher.invokeAppend(r, spec.Method, reqBytes, nil, RpcSourcePreload, &cookies)
 	if err != nil {
 		slog.Debug("Preload: RPC failed", "method", spec.Method, "error", err)
-		return preloadedEntry{}, false
+		return preloadedEntry{cookies: cookies}, false
 	}
-	return preloadedEntry{method: spec.Method, req: reqBytes, resp: respBytes}, true
+	return preloadedEntry{method: spec.Method, req: reqBytes, resp: respBytes, cookies: cookies}, true
 }
 
 func (p *PreloadEngine) isPreloadAllowed(method string) bool {

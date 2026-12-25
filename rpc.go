@@ -275,7 +275,7 @@ func (d *Dispatcher) ResolveMethod(r *http.Request) string {
 
 // Invoke executes a registered RPC through the full middleware chain.
 func (d *Dispatcher) Invoke(r *http.Request, method string, body []byte) ([]byte, error) {
-	return d.invokeAppend(r, method, body, nil, RpcSourceHTTP)
+	return d.invokeAppend(r, method, body, nil, RpcSourceHTTP, nil)
 }
 
 func (d *Dispatcher) emit(ctx context.Context, ev RpcEvent) {
@@ -326,18 +326,29 @@ func (d *Dispatcher) resolvedLabel(method string) string {
 	return UnknownRPCMethod
 }
 
-func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, dst []byte, source RpcSource) ([]byte, error) {
+func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, dst []byte, source RpcSource, cookies *[]string) ([]byte, error) {
 	observe := len(d.observers) > 0
 	var start time.Time
 	if observe {
 		start = time.Now()
 	}
 
+	dw := discardWriterPool.Get().(*discardResponseWriter)
+	clear(dw.header)
+	defer discardWriterPool.Put(dw)
+
+	ctx := context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method, respHeader: dw.header})
+
 	var out []byte
 	var err error
 	if len(d.middlewares) == 0 {
 		if fh, ok := d.fastHandlers[method]; ok {
-			out, err = fh(r.Context(), body, dst)
+			out, err = fh(ctx, body, dst)
+			if cookies != nil {
+				if vals := dw.header["Set-Cookie"]; len(vals) > 0 {
+					*cookies = append(*cookies, vals...)
+				}
+			}
 			if observe {
 				if err != nil {
 					st, code := classifyErr(err)
@@ -349,12 +360,14 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 			return out, err
 		}
 	}
-	dw := discardWriterPool.Get().(*discardResponseWriter)
-	clear(dw.header)
-	defer discardWriterPool.Put(dw)
 
-	req := r.WithContext(context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method}))
+	req := r.WithContext(ctx)
 	out, err = d.chain(dw, req, body)
+	if cookies != nil {
+		if vals := dw.header["Set-Cookie"]; len(vals) > 0 {
+			*cookies = append(*cookies, vals...)
+		}
+	}
 	if observe {
 		if err != nil {
 			st, code := classifyErr(err)

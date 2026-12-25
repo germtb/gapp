@@ -629,11 +629,17 @@ func TestPreloadGlobalInlineAndParallel(t *testing.T) {
 		}
 		return nil
 	}))
-	Handle(d, "cards.Account/GetMe", RequireAuth(func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
-		u, _ := AuthToken[string](ctx)
+	Handle(d, "cards.Account/GetMe", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		u, ok := AuthToken[string](ctx)
+		if !ok {
+			SetCookie(ctx, &http.Cookie{Name: "session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+			return nil, ErrUnauthenticated("not signed in")
+		}
+		SetCookie(ctx, &http.Cookie{Name: "session", Value: "refreshed-" + u, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		return wrapperspb.String("user:" + u), nil
-	}))
-	Handle(d, "cards.Events/HallOfFame", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+	})
+	Handle(d, "cards.Events/HallOfFame", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		SetCookie(ctx, &http.Cookie{Name: "hof_seen", Value: "1", Path: "/"})
 		return wrapperspb.String("hall"), nil
 	})
 
@@ -646,19 +652,25 @@ func TestPreloadGlobalInlineAndParallel(t *testing.T) {
 		},
 	})
 
-	// Logged-out visitor on /: inline GetMe fails UNAUTHENTICATED -> omitted cleanly, no __PRELOAD_INLINE__
+	// Logged-out visitor on /: inline GetMe fails UNAUTHENTICATED -> omitted from HTML, clearing Set-Cookie still forwarded!
 	wAnon := httptest.NewRecorder()
 	pe.ServeHTML(wAnon, httptest.NewRequest(http.MethodGet, "/", nil))
 	if strings.Contains(wAnon.Body.String(), "__PRELOAD_INLINE__") {
 		t.Fatalf("expected no inline script for logged-out user: %s", wAnon.Body.String())
 	}
+	if anonCookies := wAnon.Header().Values("Set-Cookie"); len(anonCookies) != 1 || !strings.Contains(anonCookies[0], "Max-Age=0") {
+		t.Fatalf("expected clearing Set-Cookie on anon HTML, got %v", anonCookies)
+	}
 
-	// Logged-in visitor on /league: embeds base64 inline GetMe AND parallel __PRELOAD__ for HallOfFame
+	// Logged-in visitor on /league: embeds base64 inline GetMe, forwards refreshed Set-Cookie on HTML, AND parallel __PRELOAD__
 	req := httptest.NewRequest(http.MethodGet, "/league", nil)
 	req.Header.Set("X-User", "alice")
 	wAuth := httptest.NewRecorder()
 	pe.ServeHTML(wAuth, req)
 	htmlBody := wAuth.Body.String()
+	if htmlCookies := wAuth.Header().Values("Set-Cookie"); len(htmlCookies) != 1 || !strings.Contains(htmlCookies[0], "session=refreshed-alice") {
+		t.Fatalf("expected refreshed Set-Cookie on HTML, got %v", htmlCookies)
+	}
 	m := regexp.MustCompile(`window\.__PRELOAD_INLINE__="([^"]+)";`).FindStringSubmatch(htmlBody)
 	if len(m) != 2 {
 		t.Fatalf("missing __PRELOAD_INLINE__: %s", htmlBody)
@@ -676,15 +688,26 @@ func TestPreloadGlobalInlineAndParallel(t *testing.T) {
 	if got.Value != "user:alice" {
 		t.Fatalf("inline GetMe = %q, want user:alice", got.Value)
 	}
-	if !strings.Contains(htmlBody, "window.__PRELOAD__=fetch(") {
+	fetchMatch := regexp.MustCompile(`fetch\("([^"]+)"`).FindStringSubmatch(htmlBody)
+	if len(fetchMatch) != 2 {
 		t.Fatalf("missing parallel __PRELOAD__ on /league: %s", htmlBody)
 	}
 
-	// /__preload?path=/league executes ONLY parallel HallOfFame (not inline GetMe)
+	// In-flight /__preload?id=... forwards parallel RPC Set-Cookie
+	wInFlight := httptest.NewRecorder()
+	pe.HandlePreloadEndpoint(wInFlight, httptest.NewRequest(http.MethodGet, fetchMatch[1], nil))
+	if c := wInFlight.Header().Values("Set-Cookie"); len(c) != 1 || !strings.Contains(c[0], "hof_seen=1") {
+		t.Fatalf("expected hof_seen Set-Cookie on in-flight /__preload, got %v", c)
+	}
+
+	// Direct /__preload?path=/league executes ONLY parallel HallOfFame AND forwards its Set-Cookie
 	wPre := httptest.NewRecorder()
 	preReq := httptest.NewRequest(http.MethodGet, "/__preload?path=/league", nil)
 	preReq.Header.Set("X-User", "alice")
 	pe.HandlePreloadEndpoint(wPre, preReq)
+	if c := wPre.Header().Values("Set-Cookie"); len(c) != 1 || !strings.Contains(c[0], "hof_seen=1") {
+		t.Fatalf("expected hof_seen Set-Cookie on fallback /__preload, got %v", c)
+	}
 	pEntries := decodePreloadBatch(t, wPre.Body.Bytes())
 	if len(pEntries) != 1 || pEntries[0].method != "cards.Events/HallOfFame" {
 		t.Fatalf("expected only parallel HallOfFame, got %+v", pEntries)

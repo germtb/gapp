@@ -99,8 +99,14 @@ struct CompiledRoute {
     parallel_rpcs: Vec<RpcSpec>,
 }
 
+#[derive(Clone, Default)]
+struct PreloadResult {
+    data: Bytes,
+    cookies: Vec<HeaderValue>,
+}
+
 struct PendingPreload {
-    rx: watch::Receiver<Option<Bytes>>,
+    rx: watch::Receiver<Option<PreloadResult>>,
     created_at: Instant,
 }
 
@@ -220,7 +226,7 @@ impl PreloadEngine {
         };
 
         if inline_specs.is_empty() && parallel_specs.is_empty() && self.head_func.is_none() {
-            return html_response(status, self.static_html.clone());
+            return html_response(status, self.static_html.clone(), &[]);
         }
 
         let empty_params = HashMap::new();
@@ -239,24 +245,25 @@ impl PreloadEngine {
             None
         };
 
-        let inline_b64 = if !inline_specs.is_empty() {
-            let data = tokio::time::timeout(
+        let (inline_b64, inline_cookies) = if !inline_specs.is_empty() {
+            let result = tokio::time::timeout(
                 Duration::from_secs(2),
                 self.execute_specs(req.headers(), inline_specs, route_params, raw_query),
             )
             .await
             .unwrap_or_default();
-            if data.is_empty() {
+            let b64 = if result.data.is_empty() {
                 None
             } else {
-                Some(base64_encode(&data))
-            }
+                Some(base64_encode(&result.data))
+            };
+            (b64, result.cookies)
         } else {
-            None
+            (None, Vec::new())
         };
 
         if parallel_specs.is_empty() && self.head_func.is_none() && inline_b64.is_none() {
-            return html_response(status, self.static_html.clone());
+            return html_response(status, self.static_html.clone(), &inline_cookies);
         }
 
         let mut buf = Vec::with_capacity(
@@ -303,7 +310,7 @@ impl PreloadEngine {
         }
 
         buf.extend_from_slice(&self.head_suffix);
-        html_response(status, Bytes::from(buf))
+        html_response(status, Bytes::from(buf), &inline_cookies)
     }
 
     fn start_background_preload(
@@ -338,13 +345,13 @@ impl PreloadEngine {
 
         let engine = Arc::clone(self);
         tokio::spawn(async move {
-            let data = tokio::time::timeout(
+            let result = tokio::time::timeout(
                 Duration::from_secs(2),
                 engine.execute_specs(&headers, &specs, &route_params, &raw_query),
             )
             .await
             .unwrap_or_default();
-            let _ = tx.send(Some(data));
+            let _ = tx.send(Some(result));
         });
 
         Some(id)
@@ -366,20 +373,20 @@ impl PreloadEngine {
                 .ok()
                 .and_then(|mut map| map.remove(&id));
             if let Some(mut pending) = entry {
-                let data = loop {
-                    if let Some(d) = pending.rx.borrow().clone() {
-                        break d;
+                let result = loop {
+                    if let Some(r) = pending.rx.borrow().clone() {
+                        break r;
                     }
                     if pending.rx.changed().await.is_err() {
-                        break Bytes::new();
+                        break PreloadResult::default();
                     }
                 };
-                return binary_preload_response(data);
+                return binary_preload_response(result.data, &result.cookies);
             }
         }
 
         if self.dispatcher.is_none() {
-            return binary_preload_response(Bytes::new());
+            return binary_preload_response(Bytes::new(), &[]);
         }
 
         let full_path = query_param(raw_query, "path")
@@ -395,20 +402,20 @@ impl PreloadEngine {
         let (specs, route_params): (&[RpcSpec], &HashMap<String, String>) = match &matched {
             Some((r, p)) => (&r.parallel_rpcs, p),
             None if self.routes.is_empty() => (&self.global_parallel, &empty_params),
-            None => return binary_preload_response(Bytes::new()),
+            None => return binary_preload_response(Bytes::new(), &[]),
         };
         if specs.is_empty() {
-            return binary_preload_response(Bytes::new());
+            return binary_preload_response(Bytes::new(), &[]);
         }
 
-        let data = tokio::time::timeout(
+        let result = tokio::time::timeout(
             Duration::from_secs(2),
             self.execute_specs(req.headers(), specs, route_params, route_query),
         )
         .await
         .unwrap_or_default();
 
-        binary_preload_response(data)
+        binary_preload_response(result.data, &result.cookies)
     }
 
     async fn execute_specs(
@@ -417,27 +424,38 @@ impl PreloadEngine {
         specs: &[RpcSpec],
         route_params: &HashMap<String, String>,
         route_query: &str,
-    ) -> Bytes {
+    ) -> PreloadResult {
         let Some(dispatcher) = &self.dispatcher else {
-            return Bytes::new();
+            return PreloadResult::default();
         };
 
         if specs.len() == 1 {
-            let Some(entry) = self
+            let (entry, cookies) = self
                 .run_spec(dispatcher, headers, &specs[0], route_params, route_query)
-                .await
-            else {
-                return Bytes::new();
+                .await;
+            let data = match entry {
+                Some(e) => encode_preloaded_batch(&[e]),
+                None => Bytes::new(),
             };
-            return encode_preloaded_batch(&[entry]);
+            return PreloadResult { data, cookies };
         }
 
         let futs = specs.iter().map(|spec| {
             self.run_spec(dispatcher, headers, spec, route_params, route_query)
         });
         let results = futures_util::future::join_all(futs).await;
-        let entries: Vec<PreloadedEntry> = results.into_iter().flatten().collect();
-        encode_preloaded_batch(&entries)
+        let mut entries = Vec::with_capacity(results.len());
+        let mut cookies = Vec::new();
+        for (entry, c) in results {
+            if let Some(e) = entry {
+                entries.push(e);
+            }
+            cookies.extend(c);
+        }
+        PreloadResult {
+            data: encode_preloaded_batch(&entries),
+            cookies,
+        }
     }
 
     fn is_preload_allowed(&self, method: &str) -> bool {
@@ -453,16 +471,23 @@ impl PreloadEngine {
         spec: &RpcSpec,
         route_params: &HashMap<String, String>,
         route_query: &str,
-    ) -> Option<PreloadedEntry> {
+    ) -> (Option<PreloadedEntry>, Vec<HeaderValue>) {
         if !self.is_preload_allowed(&spec.method) {
-            return None;
+            return (None, Vec::new());
         }
-        let rpc_params = substitute_params(&spec.params, route_params, route_query)?;
+        let Some(rpc_params) = substitute_params(&spec.params, route_params, route_query) else {
+            return (None, Vec::new());
+        };
         let req_bytes = if rpc_params.is_empty() {
             Bytes::new()
         } else {
-            let builder = self.build_request.as_ref()?;
-            builder(&spec.method, &rpc_params).ok()?
+            let Some(builder) = self.build_request.as_ref() else {
+                return (None, Vec::new());
+            };
+            match builder(&spec.method, &rpc_params) {
+                Ok(b) => b,
+                Err(_) => return (None, Vec::new()),
+            }
         };
 
         let mut ext = Extensions::new();
@@ -470,7 +495,7 @@ impl PreloadEngine {
             extend(headers, &mut ext);
         }
 
-        let (res, _, _) = dispatcher
+        let (res, resp_headers, _) = dispatcher
             .invoke_observed(
                 headers.clone(),
                 ext,
@@ -479,13 +504,17 @@ impl PreloadEngine {
                 RpcSource::Preload,
             )
             .await;
-        let resp_bytes = res.ok()?;
-
-        Some(PreloadedEntry {
+        let cookies: Vec<HeaderValue> = resp_headers
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .cloned()
+            .collect();
+        let entry = res.ok().map(|resp_bytes| PreloadedEntry {
             method: spec.method.clone(),
             req: req_bytes,
             resp: resp_bytes,
-        })
+        });
+        (entry, cookies)
     }
 }
 
@@ -498,7 +527,7 @@ fn split_html_template(raw: &[u8]) -> (Vec<u8>, Vec<u8>) {
     }
 }
 
-fn html_response(status: StatusCode, body: Bytes) -> Response {
+fn html_response(status: StatusCode, body: Bytes, cookies: &[HeaderValue]) -> Response {
     let mut resp = Response::new(Body::from(body));
     *resp.status_mut() = status;
     let h = resp.headers_mut();
@@ -519,10 +548,13 @@ fn html_response(status: StatusCode, body: Bytes) -> Response {
         header::REFERRER_POLICY,
         HeaderValue::from_static("strict-origin-when-cross-origin"),
     );
+    for c in cookies {
+        h.append(header::SET_COOKIE, c.clone());
+    }
     resp
 }
 
-fn binary_preload_response(data: Bytes) -> Response {
+fn binary_preload_response(data: Bytes, cookies: &[HeaderValue]) -> Response {
     let mut resp = Response::new(Body::from(data));
     *resp.status_mut() = StatusCode::OK;
     let h = resp.headers_mut();
@@ -531,6 +563,9 @@ fn binary_preload_response(data: Bytes) -> Response {
         HeaderValue::from_static("application/x-protobuf"),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    for c in cookies {
+        h.append(header::SET_COOKIE, c.clone());
+    }
     resp
 }
 
