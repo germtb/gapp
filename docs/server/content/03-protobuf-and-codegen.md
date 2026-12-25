@@ -11,41 +11,53 @@ All API contracts live in `proto/*.proto`. gapp compiles multi-file schemas, cro
 
 ## Defining a service
 
+A service declares its RPC methods along with their typed request and response messages:
+
 ```protobuf
 syntax = "proto3";
-package app.decks;
-option go_package = "./generated";
+package app.tasks;
+option go_package = "./generated"; // only needed for Go servers
 
-message Empty {}
+service Tasks {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
+}
 
-message Deck {
+message Task {
   string id = 1;
-  string name = 2;
-  optional string theme = 3;
+  string title = 2;
+  bool completed = 3;
 }
 
-message DeckList {
-  repeated Deck decks = 1;
+message ListTasksRequest {
+  optional bool completed = 1; // omit to return all tasks
 }
 
-service Decks {
-  rpc ListDecks(Empty) returns (DeckList);
-  rpc SaveDeck(Deck) returns (Deck);
+message ListTasksResponse {
+  repeated Task tasks = 1;
+}
+
+message CreateTaskRequest {
+  string title = 1;
+}
+
+message CreateTaskResponse {
+  Task task = 1;
 }
 ```
 
-Run `gapp codegen` (or let `gapp run` trigger it automatically). Files are only written to disk when output bytes change, so compilers and dev servers never trigger unnecessary rebuilds.
+Run `gapp codegen` (or let `gapp run` trigger it automatically) to emit typed server interfaces and client stubs for every target in `gapp.json`. Files are only written when output bytes change, avoiding unnecessary rebuilds.
 
 ## Canonical RPC addressing
 
 Every unary method has one canonical identity — `<package>.<Service>/<Method>` — called over:
 
 ```http
-POST /rpc/app.decks.Decks/SaveDeck
+POST /rpc/app.tasks.Tasks/CreateTask
 Content-Type: application/x-protobuf
 ```
 
-- Services can freely share method names (e.g. `app.League/GetActive` and `app.Sealed/GetActive`) without collisions.
+- Services can freely share method names (e.g. `app.Tasks/List` and `app.Projects/List`) without collisions.
 - Same-origin CSRF protection is enforced by default (`Sec-Fetch-Site` check + strict `application/x-protobuf` content type).
 - Request bodies are bounded (default 4 MiB, configurable per dispatcher).
 
