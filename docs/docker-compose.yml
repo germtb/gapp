@@ -1,0 +1,27 @@
+services:
+  gapp-docs:
+    image: alpine:3.21
+    container_name: gapp-docs
+    restart: unless-stopped
+    command: ["/app/gapp-docs"]
+    working_dir: /app
+    environment:
+      PORT: "8080"
+      PUBLIC_DIR: "/app/public"
+      BASE_URL: "${BASE_URL:-https://gapp.5-222-32-14.nip.io}"
+    volumes:
+      - ./gapp-docs:/app/gapp-docs:ro
+      - ./public:/app/public:ro
+    expose:
+      - "8080"
+    networks:
+      - hetzner_default
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  hetzner_default:
+    external: true
