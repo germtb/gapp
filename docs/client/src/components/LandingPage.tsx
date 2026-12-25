@@ -6,6 +6,7 @@ import {
   Card,
   Column,
   Divider,
+  H1,
   H2,
   Link,
   Row,
@@ -171,47 +172,40 @@ export function LandingPage() {
           </Badge>
         </Row>
 
-        <Column gap="medium" jss={{ maxWidth: 740 }}>
-          <Text
-            type="h1"
+        <Column gap="small" jss={{ maxWidth: 680 }}>
+          <H1
             bold
             ellipsis={false}
             jss={{
-              fontSize: "clamp(32px, 4.8vw, 46px)",
-              lineHeight: 1.12,
-              letterSpacing: "-0.03em",
+              lineHeight: 1.2,
+              letterSpacing: "-0.02em",
               margin: 0,
             }}
           >
             Native UI on every platform. One protobuf core underneath.
-          </Text>
+          </H1>
           <Text
-            size="large"
             color="secondary"
             ellipsis={false}
-            jss={{ lineHeight: 1.6, fontSize: 17 }}
+            jss={{ lineHeight: 1.6 }}
           >
             Keep real native UI everywhere — React or Vanilla on web, SwiftUI on iOS &amp; macOS,
             native Android or desktop — unified around one{" "}
-            <code style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: "0.9em" }}>
-              .proto
-            </code>{" "}
+            <code style={{ fontFamily: '"JetBrains Mono", monospace' }}>.proto</code>{" "}
             contract, single-binary Go or Rust server, binary preloading, and typed WebSockets.
           </Text>
         </Column>
 
-        <Row align="center" gap="medium" wrap>
-          <Link color="primary" size="large" href="/docs/quick-start" icon="arrow-right" iconPosition="right">
+        <Row align="center" gap="small" wrap>
+          <Link color="primary" href="/docs/quick-start" icon="arrow-right" iconPosition="right">
             Get Started
           </Link>
           <Button
-            size="large"
             color="secondary"
             icon={copiedInstall ? "check" : "copy"}
             onClick={handleCopyInstall}
             jss={{
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-              fontSize: 13,
               fontWeight: 500,
             }}
           >
@@ -219,7 +213,6 @@ export function LandingPage() {
           </Button>
           <Link
             color="secondary"
-            size="large"
             icon="github"
             href="https://github.com/germtb/gapp"
             target="_blank"
@@ -259,7 +252,7 @@ export function LandingPage() {
       {/* Visual preload timeline */}
       <Column gap="medium">
         <Column gap="xsmall">
-          <H2 jss={{ margin: 0, letterSpacing: "-0.02em" }}>
+          <H2 bold jss={{ margin: 0, letterSpacing: "-0.02em" }}>
             No SSR server. No cold-load waterfall.
           </H2>
           <Text color="secondary" ellipsis={false} jss={{ lineHeight: 1.6 }}>
@@ -289,7 +282,7 @@ export function LandingPage() {
                       borderRadius: cssVar("--border-radius-m"),
                       backgroundColor: cssVar("--secondary-background"),
                       border: `1px solid ${cssVar("--divider")}`,
-                      fontSize: 12,
+                      fontSize: cssVar("--font-small"),
                       fontFamily: '"JetBrains Mono", monospace',
                       color: cssVar("--secondary-text"),
                       textAlign: "center",
@@ -324,7 +317,7 @@ export function LandingPage() {
                       borderRadius: cssVar("--border-radius-m"),
                       backgroundColor: cssVar("--light-highlight"),
                       color: cssVar("--highlight-text"),
-                      fontSize: 12,
+                      fontSize: cssVar("--font-small"),
                       fontWeight: 600,
                       fontFamily: '"JetBrains Mono", monospace',
                       textAlign: "center",
@@ -338,7 +331,7 @@ export function LandingPage() {
                       borderRadius: cssVar("--border-radius-m"),
                       backgroundColor: cssVar("--overlay-background"),
                       border: `1px solid ${cssVar("--divider")}`,
-                      fontSize: 12,
+                      fontSize: cssVar("--font-small"),
                       fontFamily: '"JetBrains Mono", monospace',
                       color: cssVar("--primary-text"),
                       textAlign: "center",
@@ -362,7 +355,7 @@ export function LandingPage() {
                       borderRadius: cssVar("--border-radius-m"),
                       backgroundColor: cssVar("--light-highlight"),
                       color: cssVar("--highlight-text"),
-                      fontSize: 12,
+                      fontSize: cssVar("--font-small"),
                       fontWeight: 600,
                       fontFamily: '"JetBrains Mono", monospace',
                       textAlign: "center",
@@ -401,11 +394,10 @@ export function LandingPage() {
                     →
                   </Text>
                 </Row>
-                <Text bold size="large" ellipsis={false} jss={{ marginTop: 2 }}>
+                <Text bold ellipsis={false} jss={{ marginTop: 2 }}>
                   {f.title}
                 </Text>
                 <Text
-                  size="small"
                   color="secondary"
                   ellipsis={false}
                   jss={{ lineHeight: 1.6 }}
@@ -434,16 +426,16 @@ export function LandingPage() {
             <Column gap="xsmall">
               <Text
                 bold
+                size="xlarge"
                 ellipsis={false}
                 jss={{
-                  fontSize: 28,
-                  letterSpacing: "-0.03em",
+                  letterSpacing: "-0.02em",
                   fontFamily: '"JetBrains Mono", monospace',
                 }}
               >
                 {s.value}
               </Text>
-              <Text bold size="small" ellipsis={false}>
+              <Text bold ellipsis={false}>
                 {s.label}
               </Text>
               <Text size="small" color="secondary" ellipsis={false}>
