@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/rpc": serverUrl,
+      "/ws": { target: serverUrl, ws: true },
     },
   },
   build: {

@@ -5,9 +5,25 @@ section: Core
 description: Full-duplex binary protobuf WebSockets with header/subprotocol auth, handshake & heartbeat deadlines, and jittered reconnect.
 ---
 
-# Typed WebSockets
+# Typed WebSockets & Streaming RPCs
 
-For real-time features (collaborative state, chat, live matches), gapp provides typed binary-protobuf WebSocket primitives across your gapp server and clients.
+For real-time features (live feeds, AI token streams, chat, multiplayer matches), define streaming RPCs directly in `.proto` and let `gapp codegen` wire typed binary-protobuf WebSocket endpoints across your server and every client.
+
+## Codegen'd streaming RPCs *(recommended)*
+
+Both **bidirectional** (`stream In → stream Out`) and **server-streaming** (`In → stream Out`) RPCs compile automatically to canonical `GET /ws/<package>.<Service>/<Method>` WebSocket endpoints:
+
+```protobuf
+service Chat {
+  rpc Connect(stream ClientEvent) returns (stream ServerEvent);
+  rpc Watch(WatchRequest) returns (stream RoomEvent);
+}
+```
+
+- **Go**: Implement `pb.ChatStreamServer` and call `pb.RegisterChatStreams(mux, wsCfg, srv)`.
+- **Rust**: Implement `service::ChatStreamServer` and call `service::register_chat_streams(app, ws_cfg, srv)`.
+- **TypeScript**: Call `streams.Chat.Connect({ onMessage })` or `streams.Chat.Watch({ roomId }, { onMessage })` from `./generated/preload` — URL, binary `encode`/`decode`, and reconnect re-subscription are wired automatically.
+- **Swift**: Call `chat.connect()` or `chat.watch(.with { $0.roomId = "lobby" })` on the generated `ChatClient` — inherits `GappClient`'s `baseURL`, auth token, and headers automatically.
 
 ## Design principles
 

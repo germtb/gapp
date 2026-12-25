@@ -194,6 +194,46 @@ public final class GappClient: @unchecked Sendable {
             httpStatus: response.statusCode
         )
     }
+
+    #if !canImport(FoundationNetworking)
+    /// Opens a typed binary-protobuf WebSocket at `/ws/<qualifiedMethod>`, inheriting this client's `baseURL`, auth token, and headers.
+    public func webSocket<
+        In: SwiftProtobuf.Message & Sendable,
+        Out: SwiftProtobuf.Message & Sendable
+    >(
+        _ qualifiedMethod: String,
+        initialMessage: Out? = nil,
+        handshakeTimeout: TimeInterval = 10,
+        pingInterval: TimeInterval = 15,
+        pingTimeout: TimeInterval = 4,
+        reconnect: Bool = true,
+        maxReconnectAttempts: Int? = nil
+    ) -> GappWebSocket<In, Out> {
+        var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
+        if comps.scheme == "https" {
+            comps.scheme = "wss"
+        } else if comps.scheme == "http" {
+            comps.scheme = "ws"
+        }
+        var url = comps.url ?? baseURL
+        url = url.appendingPathComponent("ws")
+        for part in qualifiedMethod.split(separator: "/") {
+            url = url.appendingPathComponent(String(part))
+        }
+        return GappWebSocket<In, Out>(
+            url: url,
+            tokenProvider: tokenProvider,
+            headers: defaultHeaders,
+            initialMessage: initialMessage,
+            handshakeTimeout: handshakeTimeout,
+            pingInterval: pingInterval,
+            pingTimeout: pingTimeout,
+            reconnect: reconnect,
+            maxReconnectAttempts: maxReconnectAttempts,
+            session: session
+        )
+    }
+    #endif
 }
 
 #if canImport(FoundationNetworking)

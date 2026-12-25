@@ -30,6 +30,7 @@ public final class GappWebSocket<
     private let tokenProvider: (@Sendable () async throws -> String?)?
     private let headersProvider: (@Sendable () async throws -> [String: String])?
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
+    private let initialMessage: Out?
 
     private struct State {
         var generation: UInt64 = 0
@@ -58,6 +59,7 @@ public final class GappWebSocket<
         url: URL,
         tokenProvider: (@Sendable () async throws -> String?)? = nil,
         headers: (@Sendable () async throws -> [String: String])? = nil,
+        initialMessage: Out? = nil,
         handshakeTimeout: TimeInterval = 10,
         pingInterval: TimeInterval = 15,
         pingTimeout: TimeInterval = 4,
@@ -71,6 +73,7 @@ public final class GappWebSocket<
         self.url = url
         self.tokenProvider = tokenProvider
         self.headersProvider = headers
+        self.initialMessage = initialMessage
         self.handshakeTimeout = handshakeTimeout
         self.pingInterval = pingInterval
         self.pingTimeout = pingTimeout
@@ -170,6 +173,15 @@ public final class GappWebSocket<
                 hasOpenedOnce = true
                 attempt = 0
                 self.transition(.open, gen: gen, notify: onStateChange)
+                if let initial = self.initialMessage {
+                    do {
+                        try await ws.send(.data(try initial.serializedData()))
+                    } catch {
+                        if self.isCurrent(gen) { onError?(error) }
+                        ws.cancel(with: .goingAway, reason: nil)
+                        continue
+                    }
+                }
                 onOpen?(reconnected)
                 self.startPinging(ws, gen: gen)
 

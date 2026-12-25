@@ -301,15 +301,18 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 		inType    string
 		inFull    string
 		outType   string
+		bidi      bool
 	}
 	type rpcService struct {
 		name     string
 		rustName string
 		methods  []rpcMethod
+		streams  []rpcMethod
 	}
 
 	var services []rpcService
 	var allMethods []rpcMethod
+	hasStreams := false
 
 	for _, fd := range req.ProtoFile {
 		if _, ok := targetSet[fd.GetName()]; !ok {
@@ -321,7 +324,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 				rustName: escapeRustIdent(toSnakeCase(svc.GetName())),
 			}
 			for _, m := range svc.Method {
-				if m.GetClientStreaming() || m.GetServerStreaming() {
+				if m.GetClientStreaming() && !m.GetServerStreaming() {
 					continue
 				}
 				qName := qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName())
@@ -332,11 +335,17 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 					inType:    rustProtoType(m.GetInputType(), msgFiles, multiPkg, opt.ExternPaths),
 					inFull:    m.GetInputType(),
 					outType:   rustProtoType(m.GetOutputType(), msgFiles, multiPkg, opt.ExternPaths),
+					bidi:      m.GetClientStreaming() && m.GetServerStreaming(),
 				}
-				rs.methods = append(rs.methods, rm)
-				allMethods = append(allMethods, rm)
+				if m.GetServerStreaming() {
+					hasStreams = true
+					rs.streams = append(rs.streams, rm)
+				} else {
+					rs.methods = append(rs.methods, rm)
+					allMethods = append(allMethods, rm)
+				}
 			}
-			if len(rs.methods) > 0 {
+			if len(rs.methods) > 0 || len(rs.streams) > 0 {
 				services = append(services, rs)
 			}
 		}
@@ -349,27 +358,68 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 	b.WriteString("use std::future::Future;\n")
 	b.WriteString("use std::sync::Arc;\n\n")
 	b.WriteString("use bytes::Bytes;\n")
-	b.WriteString("use gapp::{Dispatcher, RpcContext, RpcError};\n")
+	if hasStreams {
+		b.WriteString("use gapp::{Dispatcher, GappApp, RpcContext, RpcError, WsConfig, WsConn};\n")
+	} else {
+		b.WriteString("use gapp::{Dispatcher, RpcContext, RpcError};\n")
+	}
 	b.WriteString("use prost::Message;\n")
 
 	for _, svc := range services {
-		b.WriteString(fmt.Sprintf("\npub trait %sServer: Send + Sync + 'static {\n", svc.name))
-		for _, m := range svc.methods {
-			b.WriteString(fmt.Sprintf(
-				"    fn %s(&self, ctx: RpcContext, req: %s) -> impl Future<Output = Result<%s, RpcError>> + Send;\n",
-				m.rustName, m.inType, m.outType,
-			))
-		}
-		b.WriteString("}\n\n")
+		if len(svc.methods) > 0 {
+			b.WriteString(fmt.Sprintf("\npub trait %sServer: Send + Sync + 'static {\n", svc.name))
+			for _, m := range svc.methods {
+				b.WriteString(fmt.Sprintf(
+					"    fn %s(&self, ctx: RpcContext, req: %s) -> impl Future<Output = Result<%s, RpcError>> + Send;\n",
+					m.rustName, m.inType, m.outType,
+				))
+			}
+			b.WriteString("}\n\n")
 
-		b.WriteString(fmt.Sprintf("pub fn register_%s<S: %sServer>(d: &mut Dispatcher, srv: Arc<S>) {\n", svc.rustName, svc.name))
-		for _, m := range svc.methods {
-			b.WriteString(fmt.Sprintf(
-				"    {\n        let s = Arc::clone(&srv);\n        d.handle(%q, move |ctx, req: %s| {\n            let s = Arc::clone(&s);\n            async move { s.%s(ctx, req).await }\n        });\n    }\n",
-				m.qualified, m.inType, m.rustName,
-			))
+			b.WriteString(fmt.Sprintf("pub fn register_%s<S: %sServer>(d: &mut Dispatcher, srv: Arc<S>) {\n", svc.rustName, svc.name))
+			for _, m := range svc.methods {
+				b.WriteString(fmt.Sprintf(
+					"    {\n        let s = Arc::clone(&srv);\n        d.handle(%q, move |ctx, req: %s| {\n            let s = Arc::clone(&s);\n            async move { s.%s(ctx, req).await }\n        });\n    }\n",
+					m.qualified, m.inType, m.rustName,
+				))
+			}
+			b.WriteString("}\n")
 		}
-		b.WriteString("}\n")
+
+		if len(svc.streams) > 0 {
+			b.WriteString(fmt.Sprintf("\npub trait %sStreamServer: Send + Sync + 'static {\n", svc.name))
+			for _, m := range svc.streams {
+				if m.bidi {
+					b.WriteString(fmt.Sprintf(
+						"    fn %s(&self, conn: WsConn<%s, %s>) -> impl Future<Output = ()> + Send;\n",
+						m.rustName, m.inType, m.outType,
+					))
+				} else {
+					b.WriteString(fmt.Sprintf(
+						"    fn %s(&self, req: %s, conn: WsConn<%s, %s>) -> impl Future<Output = ()> + Send;\n",
+						m.rustName, m.inType, m.inType, m.outType,
+					))
+				}
+			}
+			b.WriteString("}\n\n")
+
+			b.WriteString(fmt.Sprintf("pub fn register_%s_streams<S: %sStreamServer>(mut app: GappApp, cfg: WsConfig, srv: Arc<S>) -> GappApp {\n", svc.rustName, svc.name))
+			for _, m := range svc.streams {
+				wsPath := "/ws/" + m.qualified
+				if m.bidi {
+					b.WriteString(fmt.Sprintf(
+						"    {\n        let s = Arc::clone(&srv);\n        app = app.ws(%q, cfg.clone(), move |conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move { s.%s(conn).await }\n        });\n    }\n",
+						wsPath, m.inType, m.outType, m.rustName,
+					))
+				} else {
+					b.WriteString(fmt.Sprintf(
+						"    {\n        let s = Arc::clone(&srv);\n        app = app.ws(%q, cfg.clone(), move |mut conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move {\n                if let Some(Ok(req)) = conn.recv().await {\n                    s.%s(req, conn).await;\n                }\n            }\n        });\n    }\n",
+						wsPath, m.inType, m.outType, m.rustName,
+					))
+				}
+			}
+			b.WriteString("    app\n}\n")
+		}
 	}
 
 	b.WriteString("\npub fn build_preload_request(method: &str, params: &HashMap<String, String>) -> Result<Bytes, String> {\n")

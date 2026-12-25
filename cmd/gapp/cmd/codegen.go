@@ -153,7 +153,7 @@ func RunCodegen(args []string) error {
 			return fmt.Errorf("proto compilation failed: %w", err)
 		}
 		for _, streamMethod := range codegen.StreamingRPCs(req, protoFiles) {
-			printWarn("Skipping streaming RPC " + streamMethod + " (gapp codegen supports unary RPCs only)")
+			printWarn("Skipping client-only streaming RPC " + streamMethod + " (gapp supports unary, server-streaming, and bidirectional streaming)")
 		}
 		printOK("Proto compilation")
 

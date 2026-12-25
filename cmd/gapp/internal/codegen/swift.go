@@ -84,6 +84,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		swiftName string
 		inType    string
 		outType   string
+		streaming bool
+		bidi      bool
 	}
 	type swiftService struct {
 		name        string
@@ -143,7 +145,7 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			}
 			ss := swiftService{name: svc.GetName(), fullService: fullSvc}
 			for _, m := range svc.Method {
-				if m.GetClientStreaming() || m.GetServerStreaming() {
+				if m.GetClientStreaming() && !m.GetServerStreaming() {
 					continue
 				}
 				ss.methods = append(ss.methods, swiftMethod{
@@ -151,6 +153,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 					swiftName: toLowerCamel(m.GetName()),
 					inType:    swiftProtoType(m.GetInputType(), msgFiles, fd.GetPackage()),
 					outType:   swiftProtoType(m.GetOutputType(), msgFiles, fd.GetPackage()),
+					streaming: m.GetServerStreaming(),
+					bidi:      m.GetClientStreaming() && m.GetServerStreaming(),
 				})
 			}
 			if len(ss.methods) > 0 {
@@ -173,12 +177,36 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		b.WriteString("    }\n")
 		for _, m := range svc.methods {
 			qualified := svc.fullService + "/" + m.protoName
-			b.WriteString(fmt.Sprintf(
-				"\n    %s func %s(\n        _ request: %s = .init(),\n        options: GappCallOptions = .init()\n    ) async throws -> %s {\n",
-				vis, m.swiftName, m.inType, m.outType,
-			))
-			b.WriteString(fmt.Sprintf("        return try await client.call(%q, request: request, options: options)\n", qualified))
-			b.WriteString("    }\n")
+			if !m.streaming {
+				b.WriteString(fmt.Sprintf(
+					"\n    %s func %s(\n        _ request: %s = .init(),\n        options: GappCallOptions = .init()\n    ) async throws -> %s {\n",
+					vis, m.swiftName, m.inType, m.outType,
+				))
+				b.WriteString(fmt.Sprintf("        return try await client.call(%q, request: request, options: options)\n", qualified))
+				b.WriteString("    }\n")
+			} else if m.bidi {
+				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
+				b.WriteString(fmt.Sprintf(
+					"    %s func %s(\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.outType, m.inType,
+				))
+				b.WriteString(fmt.Sprintf(
+					"        return client.webSocket(%q, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts)\n",
+					qualified,
+				))
+				b.WriteString("    }\n    #endif\n")
+			} else {
+				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
+				b.WriteString(fmt.Sprintf(
+					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.inType, m.outType, m.inType,
+				))
+				b.WriteString(fmt.Sprintf(
+					"        return client.webSocket(%q, initialMessage: request, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts)\n",
+					qualified,
+				))
+				b.WriteString("    }\n    #endif\n")
+			}
 		}
 		b.WriteString("}\n")
 	}

@@ -501,3 +501,137 @@ service Admin { rpc GetStats(AdminReq) returns (AdminResp); }
 		t.Fatalf("unexpected web preload.ts:\n%s", string(preloadRaw))
 	}
 }
+
+func TestCodegenStreamingRPCsAcrossAllTargetsAndGoCompile(t *testing.T) {
+	repoRoot, _ := filepath.Abs(filepath.Join("..", ".."))
+	dir := t.TempDir()
+	protoDir := filepath.Join(dir, "proto")
+	_ = os.MkdirAll(protoDir, 0755)
+	_ = os.WriteFile(filepath.Join(protoDir, "chat.proto"), []byte(`syntax = "proto3";
+package app.chat;
+option go_package = "./generated";
+
+message ClientEvent { string text = 1; }
+message ServerEvent { string text = 1; }
+message WatchReq { string room = 1; }
+message UploadChunk { bytes data = 1; }
+message UploadSummary { int32 count = 1; }
+
+service Chat {
+  rpc Connect(stream ClientEvent) returns (stream ServerEvent);
+  rpc Watch(WatchReq) returns (stream ServerEvent);
+  rpc Upload(stream UploadChunk) returns (UploadSummary);
+}
+`), 0644)
+
+	req, err := codegen.CompileProtos(protoDir, []string{"chat.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only client-only Upload should trigger warning
+	warns := codegen.StreamingRPCs(req, []string{"chat.proto"})
+	if len(warns) != 1 || warns[0] != "app.chat.Chat/Upload" {
+		t.Fatalf("unexpected streaming warnings: %v", warns)
+	}
+
+	// 1. Go service codegen + verify it compiles against local gapp!
+	goSvc := codegen.GenerateServiceGo(req, "chat.proto", "generated")
+	for _, want := range []string{
+		"type ChatStreamServer interface",
+		"Connect(ctx context.Context, conn *gapp.WsConn[ClientEvent, *ServerEvent, *ClientEvent])",
+		"Watch(ctx context.Context, req *WatchReq, conn *gapp.WsConn[WatchReq, *ServerEvent, *WatchReq])",
+		"func RegisterChatStreams(mux *http.ServeMux, cfg gapp.WsConfig, srv ChatStreamServer)",
+		`"/ws/app.chat.Chat/Connect"`,
+		`"/ws/app.chat.Chat/Watch"`,
+	} {
+		if !strings.Contains(goSvc, want) {
+			t.Fatalf("Go stream codegen missing %q:\n%s", want, goSvc)
+		}
+	}
+	goResp, err := codegen.RunGoPlugin(req, "paths=source_relative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvDir := filepath.Join(dir, "srv")
+	genDir := filepath.Join(srvDir, "generated")
+	_ = os.MkdirAll(genDir, 0755)
+	if _, err := codegen.WriteResponse(goResp, genDir); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(genDir, "chat_gapp.pb.go"), []byte(goSvc), 0644)
+	_ = os.WriteFile(filepath.Join(srvDir, "go.mod"), []byte("module streamtest\n\ngo 1.24\n\nrequire github.com/germtb/gapp v0.0.0\n\nreplace github.com/germtb/gapp => "+repoRoot+"\n"), 0644)
+	_ = os.WriteFile(filepath.Join(srvDir, "main.go"), []byte(`package main
+import (
+	"context"
+	"net/http"
+	"github.com/germtb/gapp"
+	pb "streamtest/generated"
+)
+type chatSrv struct{}
+func (chatSrv) Connect(ctx context.Context, conn *gapp.WsConn[pb.ClientEvent, *pb.ServerEvent, *pb.ClientEvent]) {}
+func (chatSrv) Watch(ctx context.Context, req *pb.WatchReq, conn *gapp.WsConn[pb.WatchReq, *pb.ServerEvent, *pb.WatchReq]) {}
+func main() {
+	mux := http.NewServeMux()
+	pb.RegisterChatStreams(mux, gapp.WsConfig{}, chatSrv{})
+}
+`), 0644)
+	tidy := exec.Command("go", "mod", "tidy")
+	tidy.Dir = srvDir
+	if out, err := tidy.CombinedOutput(); err != nil {
+		t.Fatalf("go mod tidy failed: %v\n%s", err, out)
+	}
+	build := exec.Command("go", "build", ".")
+	build.Dir = srvDir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("generated Go stream server failed to build: %v\n%s", err, out)
+	}
+
+	// 2. Rust service codegen
+	rustSvc := codegen.GenerateRustService(req, []string{"chat.proto"})
+	for _, want := range []string{
+		"pub trait ChatStreamServer",
+		"fn connect(&self, conn: WsConn<",
+		"fn watch(&self, req:",
+		"pub fn register_chat_streams<S: ChatStreamServer>",
+		`"/ws/app.chat.Chat/Connect"`,
+		`"/ws/app.chat.Chat/Watch"`,
+	} {
+		if !strings.Contains(rustSvc, want) {
+			t.Fatalf("Rust stream codegen missing %q:\n%s", want, rustSvc)
+		}
+	}
+
+	// 3. TypeScript preload.ts streams codegen
+	tsOut := codegen.GeneratePreloadTS(req, "chat.proto")
+	for _, want := range []string{
+		"export const streams = {",
+		"Connect(options?: StreamOptions<ServerEvent, ClientEvent>)",
+		"Watch(request: Partial<WatchReq> = {}, options?: StreamOptions<ServerEvent, WatchReq>)",
+		`deriveWsUrl("app.chat.Chat/Connect")`,
+		`deriveWsUrl("app.chat.Chat/Watch")`,
+		"ws.send(initMsg);",
+	} {
+		if !strings.Contains(tsOut, want) {
+			t.Fatalf("TS stream codegen missing %q:\n%s", want, tsOut)
+		}
+	}
+
+	// 4. Swift service codegen
+	swiftOut, err := codegen.GenerateSwiftService(req, []string{"chat.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"public struct ChatClient: Sendable",
+		"public func connect(",
+		"-> GappWebSocket<App_Chat_ServerEvent, App_Chat_ClientEvent>",
+		"public func watch(",
+		"_ request: App_Chat_WatchReq = .init()",
+		"initialMessage: request",
+	} {
+		if !strings.Contains(swiftOut, want) {
+			t.Fatalf("Swift stream codegen missing %q:\n%s", want, swiftOut)
+		}
+	}
+}

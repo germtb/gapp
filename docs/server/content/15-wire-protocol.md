@@ -49,8 +49,10 @@ Both `GET /__preload` (raw binary body) and `window.__PRELOAD_INLINE__` (base64-
 [uint32 BE: respLen  ][protobuf response bytes]
 ```
 
-## Typed WebSockets
+## Typed WebSockets & Streaming RPCs
 
+- **Canonical path**: Generated streaming RPCs (bidirectional and server-streaming) mount at `GET /ws/<package>.<Service>/<Method>`.
+- **Server-streaming handshake**: For `rpc Watch(Req) returns (stream Out)`, the client sends one serialized `Req` binary frame immediately after HTTP 101 open (and on reconnect), then receives `Out` binary frames.
 - **Framing**: Binary WebSocket frames (`opcode 0x2`), one serialized protobuf message per frame. Text frames are ignored.
 - **Subprotocol**: Client offers `Sec-WebSocket-Protocol: gapp` (and optionally `gapp.auth.<token>` for browsers without cookies). Server negotiates `gapp` in the 101 response.
 - **Auth**: Servers accept `Authorization: Bearer <token>` (native clients like Swift/Kotlin), `Cookie` headers (browsers), or `Sec-WebSocket-Protocol: gapp.auth.<token>` — never `?token=` query strings.
