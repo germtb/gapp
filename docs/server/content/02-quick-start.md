@@ -2,7 +2,7 @@
 slug: quick-start
 title: Quick Start
 section: Getting Started
-description: Install the gapp CLI, scaffold a Go or Rust app with web and native clients, and run local development with live codegen.
+description: Install the gapp CLI, scaffold a project, and run local development with live codegen.
 ---
 
 # Quick Start
@@ -39,7 +39,7 @@ gapp run --port 8080
 
 `gapp run` launches three coordinated loops:
 1. File watchers on `proto/` and `client/src/routes/` that automatically run `gapp codegen`.
-2. Your Go or Rust backend server with automatic rebuilds on server changes.
+2. Your gapp server with automatic rebuilds on server changes.
 3. Vite dev server with HMR, proxying `/rpc` and `/__preload` to your backend.
 
 ## Build for production

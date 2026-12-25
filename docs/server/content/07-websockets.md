@@ -7,7 +7,7 @@ description: Full-duplex binary protobuf WebSockets with header/subprotocol auth
 
 # Typed WebSockets
 
-For real-time features (collaborative state, chat, live matches), gapp provides typed binary-protobuf WebSocket primitives across Go, Rust, TypeScript, and Swift.
+For real-time features (collaborative state, chat, live matches), gapp provides typed binary-protobuf WebSocket primitives across your gapp server and clients.
 
 ## Design principles
 

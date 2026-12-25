@@ -276,7 +276,7 @@ func main() {
 			}
 			meta := gapp.PageMeta{
 				Title:       "gapp — Unified App Framework",
-				Description: "Native UI on every platform. One protobuf core underneath — Go or Rust server, React/Vanilla web, and native mobile & desktop clients.",
+				Description: "Native UI on every platform. One protobuf core underneath — one gapp server, web app, and native mobile & desktop clients.",
 			}
 			if baseURL != "" {
 				meta.Canonical = baseURL + "/"
@@ -293,7 +293,7 @@ func main() {
 	mux.HandleFunc("/llms.txt", func(w http.ResponseWriter, _ *http.Request) {
 		var b strings.Builder
 		b.WriteString("# gapp Documentation\n\n")
-		b.WriteString("> Unified app framework: native UI on every platform, one protobuf core underneath (Go & Rust servers, React/Vanilla web, Swift iOS/macOS, and open wire spec).\n\n")
+		b.WriteString("> Unified app framework: native UI on every platform, one protobuf core underneath (open HTTP + Protobuf wire spec with first-party server and client SDKs).\n\n")
 		for _, e := range svc.order {
 			b.WriteString("## " + e.summary.Section + ": " + e.summary.Title + " (/docs/" + e.summary.Slug + ")\n\n")
 			b.WriteString(e.page.Markdown + "\n\n---\n\n")

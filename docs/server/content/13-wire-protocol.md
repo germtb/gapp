@@ -7,7 +7,7 @@ description: Exact HTTP, Protobuf, Preload, and WebSocket wire specification for
 
 # Wire Protocol
 
-gapp's runtime surface is intentionally tiny and standard HTTP + Protobuf, so **any language with a Protobuf compiler** (Kotlin/Android, Python, Dart, C#, Ruby) can interoperate with a Go or Rust gapp server in ~80 lines of code.
+gapp's runtime surface is intentionally tiny and standard HTTP + Protobuf, so **any language with a Protobuf compiler** (Kotlin/Android, Python, Dart, C#, Ruby, Go, Rust, Swift) can implement a gapp server or client in ~80 lines of code.
 
 ## Unary RPCs
 

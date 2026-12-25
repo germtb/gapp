@@ -1,13 +1,13 @@
 ---
 slug: configuration
-title: Configuration
+title: gapp.json
 section: Reference
-description: Full gapp.json reference for custom directories, Cargo workspaces, shared models, and TypeScript/Swift/Rust codegen options.
+description: Full gapp.json reference for project layout, explicit preload routes, Cargo workspaces, shared models, and per-language codegen options.
 ---
 
-# Configuration (`gapp.json`)
+# `gapp.json`
 
-Place an optional `gapp.json` at your repository root to customize directory layout, Cargo workspace targets, or per-language code generation.
+Place an optional `gapp.json` at your repository root to customize directory layout, explicit preload routes, Cargo workspace targets, or per-language code generation.
 
 ```json
 {
@@ -19,6 +19,15 @@ Place an optional `gapp.json` at your repository root to customize directory lay
   "assetsDir": "web/dist",
   "cargoPackage": "server",
   "cargoBin": "server",
+  "preloads": {
+    "global": [{ "method": "app.Account/GetMe", "inline": true }],
+    "routes": [
+      {
+        "path": "/posts/:slug",
+        "rpcs": [{ "method": "app.Posts/GetPost", "params": { "slug": ":slug" } }]
+      }
+    ]
+  },
   "codegen": {
     "ts": {
       "options": ["snakeToCamel=false"]
@@ -38,6 +47,9 @@ Place an optional `gapp.json` at your repository root to customize directory lay
       "btreeMap": ["."],
       "typeAttributes": {
         ".app.models.Deck": "#[derive(Eq, serde::Serialize, serde::Deserialize)]"
+      },
+      "fieldAttributes": {
+        ".app.models.Deck.elo": "#[serde(skip_serializing_if = \"Option::is_none\")]"
       }
     }
   }
@@ -48,14 +60,16 @@ Place an optional `gapp.json` at your repository root to customize directory lay
 
 | Field | Default | Description |
 |---|---|---|
-| `backend` | auto-detected | `"go"` or `"rust"` |
+| `backend` | auto-detected | Server language (`"go"` or `"rust"`) |
 | `proto` | `"proto"` | Directory containing `.proto` files |
-| `server` | `"server"` | Backend source directory |
-| `client` | `"client"` | Frontend Vite directory |
+| `server` | `"server"` | Server source directory |
+| `client` | `"client"` | Web frontend Vite directory |
 | `goOut`, `rustOut`, `tsOut`, `swiftOut` | derived | Generated code output directories |
 | `routesDir`, `preloadOut` | derived | Route scanner directory & generated preload file |
+| `assetsDir`, `buildOut` | `<server>/public`, `"build"` | Built web assets directory & `gapp build` output directory |
 | `cargoPackage`, `cargoBin` | auto-detected | Cargo workspace package (`-p`) and binary (`--bin`) |
+| `preloads` | `null` | Explicit `global` and `routes` preload config (overrides route scanner; watched by `gapp run`) |
 | `codegen.ts.options` | `[]` | Extra/override `ts-proto` plugin options |
 | `codegen.swift.options` | `["Visibility=Public"]` | Extra/override `protoc-gen-swift` options |
 | `codegen.swift.identityFields` | `{}` | Validated message → scalar field map for SwiftUI `Identifiable` |
-| `codegen.rust` | `{}` | Shared Prost config consumed by both `gapp codegen` and `gapp-build` |
+| `codegen.rust` | `{}` | Shared Prost config (`sharedModels`, `externPaths`, `typeAttributes`, `fieldAttributes`, `btreeMap`) consumed by `gapp codegen` and `gapp-build` |

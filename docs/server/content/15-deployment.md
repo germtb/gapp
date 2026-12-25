@@ -2,7 +2,7 @@
 slug: deployment
 title: CLI & Deployment
 section: Reference
-description: CLI command reference and deploying single-binary Go or Rust apps to Hetzner, Caddy, and Fly.io.
+description: CLI command reference and deploying a gapp server to Hetzner, Caddy, and Fly.io.
 ---
 
 # CLI & Deployment
@@ -19,7 +19,7 @@ description: CLI command reference and deploying single-binary Go or Rust apps t
 
 ## Single-binary deployment (Hetzner + Caddy)
 
-A Go or Rust gapp production server compiles to a single static binary alongside your built Vite `public/` directory — no Node.js runtime on the server.
+A gapp server serves RPCs, WebSockets, and your built Vite `public/` directory directly — no Node.js SSR runtime in production.
 
 ```dockerfile
 FROM scratch

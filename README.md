@@ -2,9 +2,9 @@
 
 **Unified app framework** — *native UI on every platform, one protobuf core underneath.*
 
-Keep real native UI everywhere (React or Vanilla on web, SwiftUI on iOS & macOS, native Android/desktop via the open wire spec) unified around a single `.proto` contract, single-binary Go or Rust servers, batched binary web preloading without Node SSR, and typed binary WebSockets.
+Keep real native UI everywhere (web, iOS, macOS, Android, desktop) unified around a single `.proto` contract, one gapp server, batched binary web preloading without Node SSR, and typed binary WebSockets.
 
-> Live docs (running on a single Go gapp binary): **https://gapp.5-222-32-14.nip.io**
+> Live docs (running on a gapp server): **https://gapp.5-222-32-14.nip.io**
 
 ## Features
 
@@ -20,7 +20,7 @@ Keep real native UI everywhere (React or Vanilla on web, SwiftUI on iOS & macOS,
 # Install the CLI
 go install github.com/germtb/gapp/cmd/gapp@latest
 
-# Create a new project (Go or Rust backend)
+# Create a new project
 gapp init myapp --framework react -y
 gapp init myrustapp --backend rust --framework react -y
 
@@ -36,7 +36,7 @@ myapp/
 ├── gapp.json               # Optional layout & codegen config (Cargo workspaces, externPaths, Swift/TS options)
 ├── proto/service.proto     # Service definitions (supports multiple .proto files & nested packages)
 ├── server/
-│   ├── main.go             # Go or Rust server implementing generated service interfaces
+│   ├── main.go             # gapp server implementing generated service interfaces
 │   └── generated/          # Generated protobufs, service traits/interfaces, preload routes
 └── client/
     ├── src/
@@ -84,7 +84,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 |---------|-------------|
 | `gapp init <name>` | Create a new project (`--framework react\|vanilla`, `--backend go\|rust`, `--module`, `-y`) |
 | `gapp codegen` | Generate Go/Rust + TypeScript + optional Swift from `proto/` (`--project`, `--proto`, `--backend`, `--swift-out`, `--preload-only`) |
-| `gapp run [path]` | Start Go or Rust server + Vite dev server with hot reload (`-p`/`--port`) |
+| `gapp run [path]` | Start gapp server + Vite dev server with hot reload (`-p`/`--port`) |
 | `gapp build [path]` | Build single production binary + assets (`-o`) |
 | `gapp call <url> <pkg.Svc/Method> [json]` | Invoke a binary protobuf RPC from the CLI using JSON input/output |
 

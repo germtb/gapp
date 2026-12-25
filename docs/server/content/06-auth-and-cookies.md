@@ -50,7 +50,7 @@ async fn login(&self, ctx: RpcContext, req: Credentials) -> Result<Session, RpcE
 }
 ```
 
-Both Go and Rust preserve multiple `Set-Cookie` headers, flush cookies on both `Ok` and `Err` responses (e.g. clearing an expired cookie with `Max-Age=0` on `401`), and forward preload `Set-Cookie` headers onto `GET /` and `GET /__preload`.
+gapp servers preserve multiple `Set-Cookie` headers, flush cookies on both `Ok` and `Err` responses (e.g. clearing an expired cookie with `Max-Age=0` on `401`), and forward preload `Set-Cookie` headers onto `GET /` and `GET /__preload`.
 
 ## Auth middleware
 

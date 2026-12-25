@@ -9,7 +9,7 @@ description: Native UI on every platform, one protobuf core underneath — why g
 
 **gapp** is a **unified application framework** built on one thesis: **native UI on every platform, one protobuf core underneath.**
 
-Write each client in the UI toolkit that actually belongs on that platform — React or Vanilla JS on the web, SwiftUI on iOS & macOS, Compose on Android, or native desktop — while unifying your schema, transport, auth, WebSockets, and web preloading around a single `.proto` contract and a single Go or Rust server.
+Write each client in the UI toolkit that actually belongs on that platform — React or Vanilla JS on the web, SwiftUI on iOS & macOS, Compose on Android, or native desktop — while unifying your schema, transport, auth, WebSockets, and web preloading around a single `.proto` contract and a gapp server.
 
 ## Why gapp
 
@@ -23,18 +23,18 @@ gapp takes the middle path: **keep native UI on every platform, unify everything
 
 ## What gapp gives you
 
-1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. First-party runtimes ship for **Go** and **Rust** on the server and **Vanilla JS**, **React**, and **Swift** on clients — and any protobuf language (Kotlin, Python, Dart) speaks the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol).
-2. **Web without Node SSR**: On `GET /route`, your Go or Rust server immediately serves your built Vite `index.html`, kicks off route RPCs through the same `Dispatcher` and auth middleware, and streams binary length-framed protobufs over `GET /__preload` in parallel with JS download. Tiny RPCs like `GetMe` can use `preload: "inline"` to hydrate synchronously on frame 0 via `hydrate()` — or use `withPreload(transport)` with TanStack Query / SWR.
+1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. Any language with a Protobuf compiler can implement a gapp server or client via the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol), alongside first-party SDKs under **Backends** and **Clients**.
+2. **Web without Node SSR**: On `GET /route`, your gapp server immediately serves your built Vite `index.html`, kicks off route RPCs through the same `Dispatcher` and auth middleware, and streams binary length-framed protobufs over `GET /__preload` in parallel with JS download. Tiny RPCs like `GetMe` can use `preload: "inline"` to hydrate synchronously on frame 0 via `hydrate()` — or use `withPreload(transport)` with TanStack Query / SWR.
 3. **Typed binary WebSockets**: Full-duplex protobuf frames with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
-4. **Minimal, inspectable footprint**: Single static Go or Rust binary in production (~12–25 MB RSS), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
+4. **Minimal, inspectable footprint**: One server handles RPCs, WebSockets, and static assets directly (~12–25 MB RSS on compiled backends), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
 
-> **Note:** This documentation site itself runs on `gapp` + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.
+> **Note:** This documentation site itself runs on a gapp server + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.
 
 ## Footprint
 
 | Metric | Value |
 |---|---|
 | Web runtime (`@gapp/client` + `@gapp/react`) | **13.0 KB gzipped** (0 runtime dependencies) |
-| Server memory (idle static binary) | **~12–25 MB RSS** (Go or Rust) |
+| Server memory (idle compiled binary) | **~12–25 MB RSS** |
 | Wire encoding | Binary `application/x-protobuf` |
-| Production server requirement | Single binary (no Node.js runtime) |
+| Production server requirement | Your gapp server alone (no Node.js SSR runtime) |

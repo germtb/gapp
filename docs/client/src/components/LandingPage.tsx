@@ -131,8 +131,8 @@ const PILLARS = [
   },
   {
     badge: "Operations",
-    title: "Single binary, minimal footprint",
-    body: "One Go or Rust binary serves RPCs, WebSockets, and web assets. Ships with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded-cardinality RPC observability, and gapp call CLI inspection.",
+    title: "One server, minimal footprint",
+    body: "Your gapp server handles RPCs, WebSockets, and web assets directly — no Node.js SSR layer in production. Ships with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded-cardinality RPC observability, and gapp call CLI inspection.",
     href: "/docs/deployment",
   },
 ];
@@ -223,7 +223,7 @@ function WaterfallRows({
 
 const STATS = [
   { value: "13 KB", label: "Client runtime (gz)", note: "@gapp/client + @gapp/react, 0 deps" },
-  { value: "~15 MB", label: "Server RSS at rest", note: "Single static Go or Rust binary" },
+  { value: "~15 MB", label: "Server RSS at rest", note: "Single static server binary" },
   { value: "0", label: "SSR servers needed", note: "Static Vite HTML + binary preload" },
 ];
 
@@ -288,7 +288,7 @@ export function LandingPage() {
             >
               .proto
             </code>{" "}
-            contract, single-binary Go or Rust server, binary preloading, and typed WebSockets.
+            contract, one gapp server, binary preloading, and typed WebSockets.
           </Text>
         </Column>
 
