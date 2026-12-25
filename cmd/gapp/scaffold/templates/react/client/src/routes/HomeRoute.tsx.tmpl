@@ -1,4 +1,4 @@
-import { useState } from "react";
+<<if .WithStarterDemo>>import { useState } from "react";
 import { useStore } from "@gapp/react";
 import type { AppRpcDeclaration } from "../generated/preload";
 import { rpc } from "../rpc";
@@ -8,7 +8,7 @@ export const homeRoute = {
   path: "/" as const,
   factory: () => ({
     component: HomeRoute,
-    rpcs: [{ method: "GetItems" }] satisfies AppRpcDeclaration[],
+    rpcs: [{ method: "<<.ProtoPackage>>.AppService/GetItems" }] satisfies AppRpcDeclaration[],
   }),
 };
 
@@ -46,3 +46,18 @@ export function HomeRoute() {
     </div>
   );
 }
+<<else>>export const homeRoute = {
+  path: "/" as const,
+  factory: () => ({
+    component: HomeRoute,
+  }),
+};
+
+export function HomeRoute() {
+  return (
+    <div style={{ padding: "2rem", maxWidth: "600px", margin: "0 auto" }}>
+      <h1><<.Name>></h1>
+    </div>
+  );
+}
+<<end>>

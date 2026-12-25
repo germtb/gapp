@@ -1,4 +1,4 @@
-import type { AppRpcDeclaration } from "../generated/preload";
+<<if .WithStarterDemo>>import type { AppRpcDeclaration } from "../generated/preload";
 import { rpc } from "../rpc";
 import { itemStore } from "../stores/ItemStore";
 
@@ -6,7 +6,7 @@ export const homeRoute = {
   path: "/" as const,
   factory: () => ({
     render: HomeRoute,
-    rpcs: [{ method: "GetItems" }] satisfies AppRpcDeclaration[],
+    rpcs: [{ method: "<<.ProtoPackage>>.AppService/GetItems" }] satisfies AppRpcDeclaration[],
   }),
 };
 
@@ -57,3 +57,20 @@ export function HomeRoute(root: HTMLElement): () => void {
   renderItems(itemStore.getState());
   return itemStore.subscribe(renderItems);
 }
+<<else>>export const homeRoute = {
+  path: "/" as const,
+  factory: () => ({
+    render: HomeRoute,
+  }),
+};
+
+export function HomeRoute(root: HTMLElement): () => void {
+  const container = document.createElement("div");
+  container.style.cssText = "padding: 2rem; max-width: 600px; margin: 0 auto";
+  const h1 = document.createElement("h1");
+  h1.textContent = "<<.Name>>";
+  container.appendChild(h1);
+  root.appendChild(container);
+  return () => {};
+}
+<<end>>

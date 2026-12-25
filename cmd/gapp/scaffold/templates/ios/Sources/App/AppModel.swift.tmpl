@@ -1,0 +1,43 @@
+import Foundation
+import Gapp
+import Observation
+
+@MainActor
+@Observable
+final class AppModel {
+    let client: GappClient
+<<if .WithStarterDemo>>    let api: AppServiceClient
+    var items: [<<.SwiftProtoPrefix>>Item] = []
+    var errorMessage: String?
+
+    init(baseURL: URL = URL(string: "http://localhost:8080")!) {
+        client = GappClient(baseURL: baseURL)
+        api = AppServiceClient(client: client)
+    }
+
+    func loadItems() async {
+        do {
+            items = try await api.getItems().items
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func createItem(title: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let res = try await api.createItem(.with { $0.title = trimmed })
+            if res.hasItem {
+                items.append(res.item)
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+<<else>>    init(baseURL: URL = URL(string: "http://localhost:8080")!) {
+        client = GappClient(baseURL: baseURL)
+    }
+<<end>>}

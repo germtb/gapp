@@ -1,0 +1,41 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var model: AppModel
+<<if .WithStarterDemo>>    @State private var newTitle = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorMessage = model.errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                }
+                Section {
+                    HStack {
+                        TextField("New item...", text: $newTitle)
+                        Button("Add") {
+                            let title = newTitle
+                            newTitle = ""
+                            Task { await model.createItem(title: title) }
+                        }
+                        .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                Section {
+                    ForEach(model.items) { item in
+                        Text(item.title)
+                    }
+                }
+            }
+            .navigationTitle("<<.Name>>")
+            .task { await model.loadItems() }
+        }
+    }
+<<else>>    var body: some View {
+        NavigationStack {
+            Text("<<.Name>>")
+                .navigationTitle("<<.Name>>")
+        }
+    }
+<<end>>}

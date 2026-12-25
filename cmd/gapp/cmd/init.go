@@ -11,7 +11,7 @@ import (
 )
 
 func RunInit(args []string) error {
-	var name, module, framework, backend string
+	var name, module, serverFlag, clientsFlag string
 	var skipConfirm bool
 
 	for i := 0; i < len(args); i++ {
@@ -26,24 +26,24 @@ func RunInit(args []string) error {
 			module = args[i]
 		case strings.HasPrefix(arg, "--module="):
 			module = strings.TrimPrefix(arg, "--module=")
-		case arg == "--framework":
+		case arg == "--server":
 			if i+1 >= len(args) {
-				printErr("Missing value for --framework", "")
-				return fmt.Errorf("missing value for --framework")
+				printErr("Missing value for --server", "")
+				return fmt.Errorf("missing value for --server")
 			}
 			i++
-			framework = args[i]
-		case strings.HasPrefix(arg, "--framework="):
-			framework = strings.TrimPrefix(arg, "--framework=")
-		case arg == "--backend":
+			serverFlag = args[i]
+		case strings.HasPrefix(arg, "--server="):
+			serverFlag = strings.TrimPrefix(arg, "--server=")
+		case arg == "--clients":
 			if i+1 >= len(args) {
-				printErr("Missing value for --backend", "")
-				return fmt.Errorf("missing value for --backend")
+				printErr("Missing value for --clients", "")
+				return fmt.Errorf("missing value for --clients")
 			}
 			i++
-			backend = args[i]
-		case strings.HasPrefix(arg, "--backend="):
-			backend = strings.TrimPrefix(arg, "--backend=")
+			clientsFlag = args[i]
+		case strings.HasPrefix(arg, "--clients="):
+			clientsFlag = strings.TrimPrefix(arg, "--clients=")
 		case arg == "-y":
 			skipConfirm = true
 		case strings.HasPrefix(arg, "-"):
@@ -59,14 +59,13 @@ func RunInit(args []string) error {
 	}
 
 	if name == "" {
-		printErr("usage: gapp init <name> --framework react|vanilla [--backend go|rust]", "")
+		printErr("usage: gapp init <name> --clients react|vanilla|ios[,...] [--server go|rust]", "")
 		return fmt.Errorf("missing project name")
 	}
 	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
 		printErr("Invalid project name: "+name, "name must be a single directory name")
 		return fmt.Errorf("invalid project name: %s", name)
 	}
-
 	if module == "" {
 		module = name
 	}
@@ -77,64 +76,77 @@ func RunInit(args []string) error {
 		return fmt.Errorf("directory %s already exists", name)
 	}
 
-	var fw scaffold.Framework
-	switch framework {
-	case "react":
-		fw = scaffold.FrameworkReact
-	case "vanilla":
-		fw = scaffold.FrameworkVanilla
-	case "":
+	var clients []scaffold.ClientSpec
+	if clientsFlag == "" {
 		if skipConfirm {
-			fw = scaffold.FrameworkReact
+			clients = []scaffold.ClientSpec{{Kind: scaffold.ClientReact}}
 		} else {
-			printErr("Missing --framework flag", "")
-			fmt.Printf("\n%s  gapp init %s --framework react [--backend go|rust]%s\n", colorDim, name, colorReset)
-			fmt.Printf("%s  gapp init %s --framework vanilla [--backend go|rust]%s\n", colorDim, name, colorReset)
+			printErr("Missing --clients flag", "")
+			fmt.Printf("\n%s  gapp init %s --clients react [--server go|rust]%s\n", colorDim, name, colorReset)
+			fmt.Printf("%s  gapp init %s --clients react,ios [--server go|rust]%s\n", colorDim, name, colorReset)
+			fmt.Printf("%s  gapp init %s --clients ios [--server go|rust]%s\n", colorDim, name, colorReset)
 			fmt.Printf("%s  gapp init %s -y%s\n", colorDim, name, colorReset)
-			return fmt.Errorf("missing --framework flag")
+			return fmt.Errorf("missing --clients flag")
 		}
-	default:
-		printErr(fmt.Sprintf("Unknown framework %q (use react or vanilla)", framework), "")
-		return fmt.Errorf("unknown framework %q", framework)
+	} else {
+		var err error
+		clients, err = scaffold.ParseClientList(clientsFlag)
+		if err != nil {
+			printErr(err.Error(), "")
+			return err
+		}
 	}
 
-	var bk scaffold.Backend
-	switch backend {
+	var srvLang scaffold.ServerLang
+	switch serverFlag {
 	case "", "go":
-		bk = scaffold.BackendGo
+		srvLang = scaffold.ServerGo
 	case "rust":
-		bk = scaffold.BackendRust
+		srvLang = scaffold.ServerRust
 	default:
-		printErr(fmt.Sprintf("Unknown backend %q (use go or rust)", backend), "")
-		return fmt.Errorf("unknown backend %q", backend)
+		printErr(fmt.Sprintf("Unknown server %q (use go or rust)", serverFlag), "")
+		return fmt.Errorf("unknown server %q", serverFlag)
 	}
 
-	gappClientPath, gappReactPath, gappServerPath, gappRustPath := resolveGappPackages()
+	gappClientPath, gappReactPath, gappServerPath, gappRustPath, gappSwiftPath := resolveGappPackages()
 
 	config := scaffold.ProjectConfig{
 		Name:           name,
 		Module:         module,
-		Framework:      fw,
-		Backend:        bk,
+		Server:         srvLang,
+		Clients:        clients,
 		GappClientPath: gappClientPath,
 		GappReactPath:  gappReactPath,
 		GappServerPath: gappServerPath,
 		GappRustPath:   gappRustPath,
+		GappSwiftPath:  gappSwiftPath,
 	}
 
-	files, err := scaffold.Generate(config, dir)
+	files, metas, err := scaffold.Generate(config, dir)
 	if err != nil {
 		printErr(err.Error(), "")
 		return err
 	}
 
-	printInfo("Installing client dependencies...")
-	npmCmd := exec.Command("npm", "install")
-	npmCmd.Dir = filepath.Join(dir, "client")
-	npmCmd.Stderr = os.Stderr
-	if err := npmCmd.Run(); err != nil {
-		printErr("npm install failed", err.Error())
-		return fmt.Errorf("npm install failed: %w", err)
+	cfgFile := ProjectConfigFile{
+		Proto: "proto",
+		Server: &ServerConfig{
+			Lang: string(srvLang),
+			Dir:  "server",
+		},
+		Clients: make(map[string]ClientConfig, len(metas)),
+	}
+	for _, m := range metas {
+		cfgFile.Clients[m.Name] = clientConfigFromMeta(m)
+	}
+	if err := writeProjectConfig(dir, cfgFile); err != nil {
+		printErr("Write gapp.json", err.Error())
+		return err
+	}
+	files = append(files, "gapp.json")
+
+	if err := setupAddedClients(dir, metas); err != nil {
+		return err
 	}
 
 	printInfo("Running codegen...")
@@ -143,7 +155,7 @@ func RunInit(args []string) error {
 		return fmt.Errorf("codegen failed: %w", err)
 	}
 
-	if bk == scaffold.BackendRust {
+	if srvLang == scaffold.ServerRust {
 		printInfo("Checking Rust server dependencies...")
 		cargoCmd := exec.Command("cargo", "check")
 		cargoCmd.Dir = filepath.Join(dir, "server")
@@ -163,13 +175,22 @@ func RunInit(args []string) error {
 		}
 	}
 
-	printOK(fmt.Sprintf("Created %s/ (%s + %s)", name, fw, bk))
+	var labels []string
+	for _, c := range config.Clients {
+		labels = append(labels, string(c.Kind))
+	}
+	printOK(fmt.Sprintf("Created %s/ (server: %s, clients: %s)", name, srvLang, strings.Join(labels, ", ")))
 	for _, f := range files {
 		fmt.Printf("%s    %s%s\n", colorDim, f, colorReset)
 	}
 	fmt.Printf("\n%s  Next steps:%s\n", colorBold, colorReset)
 	fmt.Printf("%s    cd %s%s%s\n", colorDim, colorCyan, name, colorReset)
 	fmt.Printf("%s    gapp run%s\n", colorDim, colorReset)
+	for _, m := range metas {
+		if m.NeedsSwift {
+			fmt.Printf("%s    open %s/Package.swift%s\n", colorDim, m.Dir, colorReset)
+		}
+	}
 	return nil
 }
 
@@ -178,14 +199,14 @@ func codegenArgsForProject(projectDir string) []string {
 }
 
 // resolveGappPackages walks up from the running binary to detect a local gapp dev checkout.
-func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath string) {
+func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPath string) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", "", "", ""
+		return "", "", "", "", ""
 	}
 	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		return "", "", "", ""
+		return "", "", "", "", ""
 	}
 
 	dir := filepath.Dir(exe)
@@ -199,7 +220,10 @@ func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath string) 
 			if fileExists(filepath.Join(rustDir, "Cargo.toml")) {
 				rustPath = rustDir
 			}
-			return clientDir, reactDir, dir, rustPath
+			if fileExists(filepath.Join(dir, "Package.swift")) {
+				swiftPath = dir
+			}
+			return clientDir, reactDir, dir, rustPath, swiftPath
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -207,5 +231,5 @@ func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath string) 
 		}
 		dir = parent
 	}
-	return "", "", "", ""
+	return "", "", "", "", ""
 }

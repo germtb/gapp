@@ -21,6 +21,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
 			os.Exit(1)
 		}
+	case "add":
+		if err := cmd.RunAdd(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
+			os.Exit(1)
+		}
 	case "codegen":
 		if err := cmd.RunCodegen(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
@@ -57,18 +62,24 @@ Usage:
   gapp <command> [arguments]
 
 Commands:
-  init <name>    Create a new gapp project
-  codegen        Run proto codegen for server and all configured clients
-  run [path]     Start gapp server and web client dev server
-  build [path]   Build for production
-  call           Invoke a binary protobuf RPC from the CLI with JSON input/output
-  help           Show this help message
+  init <name>              Create a new gapp project
+  add client <kind>        Add a new client (react, vanilla, ios) to an existing project
+  codegen                  Run proto codegen for server and all configured clients
+  run [path]               Start gapp server and web client dev server
+  build [path]             Build for production
+  call                     Invoke a binary protobuf RPC from the CLI with JSON input/output
+  help                     Show this help message
 
 Init Options:
+  --server go|rust         Server language (default: go)
+  --clients <list>         Comma-separated clients: react, vanilla, ios (default: react with -y)
   --module <path>          Go module path (default: project name)
-  --framework react|vanilla  Web client framework (default: react)
-  --backend go|rust        Server language (default: go)
   -y                       Skip confirmation, use defaults
+
+Add Client Options:
+  --name <name>            Client key in gapp.json (default: web or ios)
+  --dir <dir>              Target directory relative to project root
+  --project <dir>          Project root directory (default: .)
 
 Codegen Options:
   --project <dir>        Project root directory (reads gapp.json if present)

@@ -1,12 +1,12 @@
-# Stage 1: Build client
+<<if .HasWebClient>># Stage 1: Build client
 FROM node:22-slim AS client-builder
-WORKDIR /app/client
-COPY client/package.json client/package-lock.json ./
+WORKDIR /app/<<.WebClientDir>>
+COPY <<.WebClientDir>>/package.json <<.WebClientDir>>/package-lock.json ./
 RUN npm ci
-COPY client/ ./
+COPY <<.WebClientDir>>/ ./
 RUN npm run build
 
-# Stage 2: Build server
+<<end>># Build server
 FROM golang:1.24-alpine AS server-builder
 WORKDIR /app/server
 # NOTE: If server/go.mod uses a local "replace" directive for the gapp module,
@@ -14,14 +14,14 @@ WORKDIR /app/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-COPY --from=client-builder /app/server/public ./public
-RUN CGO_ENABLED=0 go build -o /app/server-bin .
+<<if .HasWebClient>>COPY --from=client-builder /app/server/public ./public
+<<end>>RUN CGO_ENABLED=0 go build -o /app/server-bin .
 
-# Stage 3: Runtime
+# Runtime
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=server-builder /app/server-bin ./server
-COPY --from=server-builder /app/server/public ./public
-EXPOSE 8080
+<<if .HasWebClient>>COPY --from=server-builder /app/server/public ./public
+<<end>>EXPOSE 8080
 CMD ["./server"]

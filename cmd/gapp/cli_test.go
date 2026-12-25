@@ -21,17 +21,17 @@ func TestInitGeneratesReactProject(t *testing.T) {
 	projectDir := filepath.Join(dir, "test-app")
 
 	config := scaffold.ProjectConfig{
-		Name:      "test-app",
-		Module:    "test-app",
-		Framework: scaffold.FrameworkReact,
+		Name:    "test-app",
+		Module:  "test-app",
+		Clients: []scaffold.ClientSpec{{Kind: scaffold.ClientReact}},
 	}
 
-	files, err := scaffold.Generate(config, projectDir)
+	files, metas, err := scaffold.Generate(config, projectDir)
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
-	if len(files) == 0 {
-		t.Fatal("No files generated")
+	if len(files) == 0 || len(metas) != 1 {
+		t.Fatalf("unexpected generated files/metas: %d / %d", len(files), len(metas))
 	}
 
 	expectedFiles := []string{
@@ -60,12 +60,14 @@ func TestInitGeneratesReactProject(t *testing.T) {
 		t.Error("Proto file does not contain sanitized package name")
 	}
 
+	homeContent, _ := os.ReadFile(filepath.Join(projectDir, "client/src/routes/HomeRoute.tsx"))
+	if !strings.Contains(string(homeContent), `"test_app.AppService/GetItems"`) {
+		t.Errorf("HomeRoute.tsx should use canonical qualified method name:\n%s", string(homeContent))
+	}
+
 	pkgContent, _ := os.ReadFile(filepath.Join(projectDir, "client/package.json"))
 	if !strings.Contains(string(pkgContent), `"@gapp/react"`) {
 		t.Error("React package.json should contain @gapp/react")
-	}
-	if strings.Contains(string(pkgContent), `"rxjs"`) {
-		t.Error("React package.json should not contain rxjs")
 	}
 }
 
@@ -73,10 +75,10 @@ func TestInitGeneratesVanillaProject(t *testing.T) {
 	dir := t.TempDir()
 	projectDir := filepath.Join(dir, "testapp")
 
-	_, err := scaffold.Generate(scaffold.ProjectConfig{
-		Name:      "testapp",
-		Module:    "testapp",
-		Framework: scaffold.FrameworkVanilla,
+	_, _, err := scaffold.Generate(scaffold.ProjectConfig{
+		Name:    "testapp",
+		Module:  "testapp",
+		Clients: []scaffold.ClientSpec{{Kind: scaffold.ClientVanilla}},
 	}, projectDir)
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
@@ -94,8 +96,92 @@ func TestInitGeneratesVanillaProject(t *testing.T) {
 	}
 
 	pkgContent, _ := os.ReadFile(filepath.Join(projectDir, "client/package.json"))
-	if strings.Contains(string(pkgContent), `"react"`) || strings.Contains(string(pkgContent), `"rxjs"`) {
-		t.Error("Vanilla package.json should not contain react or rxjs")
+	if strings.Contains(string(pkgContent), `"react"`) {
+		t.Error("Vanilla package.json should not contain react")
+	}
+}
+
+func TestInitMultiClientReactAndIOSAndAddClient(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Scaffold server + iOS only (no client/ dir, server-only Dockerfile)
+	iosOnlyDir := filepath.Join(t.TempDir(), "mobile-app")
+	_, metas, err := scaffold.Generate(scaffold.ProjectConfig{
+		Name:          "mobile-app",
+		Module:        "mobile-app",
+		Server:        scaffold.ServerGo,
+		Clients:       []scaffold.ClientSpec{{Kind: scaffold.ClientIOS}},
+		GappSwiftPath: repoRoot,
+	}, iosOnlyDir)
+	if err != nil {
+		t.Fatalf("Generate ios-only failed: %v", err)
+	}
+	if len(metas) != 1 || metas[0].Name != "ios" || metas[0].Out != "ios/Sources/App/Generated" {
+		t.Fatalf("unexpected ios meta: %+v", metas)
+	}
+	for _, f := range []string{
+		"ios/Package.swift",
+		"ios/Sources/App/App.swift",
+		"ios/Sources/App/AppModel.swift",
+		"ios/Sources/App/ContentView.swift",
+	} {
+		if _, err := os.Stat(filepath.Join(iosOnlyDir, f)); err != nil {
+			t.Fatalf("missing expected ios file %s: %v", f, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(iosOnlyDir, "client")); err == nil {
+		t.Fatal("ios-only scaffold should not create client/ directory")
+	}
+	dockerfile, _ := os.ReadFile(filepath.Join(iosOnlyDir, "Dockerfile"))
+	if strings.Contains(string(dockerfile), "client-builder") {
+		t.Fatalf("ios-only Dockerfile should not include web client-builder stage:\n%s", string(dockerfile))
+	}
+	appModel, _ := os.ReadFile(filepath.Join(iosOnlyDir, "ios/Sources/App/AppModel.swift"))
+	if !strings.Contains(string(appModel), "[MobileApp_Item]") {
+		t.Fatalf("AppModel.swift missing expected SwiftProtoPrefix type:\n%s", string(appModel))
+	}
+
+	// 2. `gapp add client ios` on an existing React project updates gapp.json while preserving web
+	existing := filepath.Join(t.TempDir(), "my-app")
+	if _, _, err := scaffold.Generate(scaffold.ProjectConfig{
+		Name:    "my-app",
+		Module:  "my-app",
+		Clients: []scaffold.ClientSpec{{Kind: scaffold.ClientReact}},
+	}, existing); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunAdd([]string{"client", "ios", "--project", existing, "--no-install"}); err != nil {
+		t.Fatalf("gapp add client ios failed: %v", err)
+	}
+	cfgRaw, err := os.ReadFile(filepath.Join(existing, "gapp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfgRaw), `"web"`) || !strings.Contains(string(cfgRaw), `"ios"`) || !strings.Contains(string(cfgRaw), `"ios/Sources/App/Generated"`) {
+		t.Fatalf("unexpected gapp.json after add client ios:\n%s", string(cfgRaw))
+	}
+	// Duplicate client name must fail cleanly
+	if err := cmd.RunAdd([]string{"client", "ios", "--project", existing, "--no-install"}); err == nil {
+		t.Fatal("expected duplicate client error on second add client ios")
+	}
+
+	// 3. `gapp add client react --name admin --dir admin` on a custom-proto project (no service.proto)
+	custom := filepath.Join(t.TempDir(), "custom-app")
+	_ = os.MkdirAll(filepath.Join(custom, "proto"), 0755)
+	_ = os.MkdirAll(filepath.Join(custom, "server"), 0755)
+	_ = os.WriteFile(filepath.Join(custom, "proto", "tasks.proto"), []byte(`syntax = "proto3"; package tasks;`), 0644)
+	if err := cmd.RunAdd([]string{"client", "react", "--name", "admin", "--dir", "admin", "--project", custom, "--no-install"}); err != nil {
+		t.Fatalf("gapp add client react --name admin failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(custom, "admin", "src", "stores", "ItemStore.ts")); err == nil {
+		t.Fatal("custom-proto add client should not generate starter ItemStore.ts referencing nonexistent service.proto")
+	}
+	adminRpc, _ := os.ReadFile(filepath.Join(custom, "admin", "src", "rpc.ts"))
+	if strings.Contains(string(adminRpc), "generated/service") {
+		t.Fatalf("custom-proto admin/src/rpc.ts should not import ./generated/service:\n%s", string(adminRpc))
 	}
 }
 
@@ -107,10 +193,10 @@ func TestScaffoldedServerCodegenAndGoBuild(t *testing.T) {
 
 	dir := t.TempDir()
 	projectDir := filepath.Join(dir, "testapp")
-	_, err = scaffold.Generate(scaffold.ProjectConfig{
+	_, _, err = scaffold.Generate(scaffold.ProjectConfig{
 		Name:           "testapp",
 		Module:         "testapp",
-		Framework:      scaffold.FrameworkReact,
+		Clients:        []scaffold.ClientSpec{{Kind: scaffold.ClientReact}},
 		GappServerPath: repoRoot,
 	}, projectDir)
 	if err != nil {
