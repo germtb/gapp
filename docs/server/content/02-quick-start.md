@@ -2,7 +2,7 @@
 slug: quick-start
 title: Quick Start
 section: Getting Started
-description: Install the gapp CLI, scaffold a Go or Rust full-stack project, and run local development with live codegen.
+description: Install the gapp CLI, scaffold a Go or Rust app with web and native clients, and run local development with live codegen.
 ---
 
 # Quick Start

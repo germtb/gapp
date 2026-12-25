@@ -275,8 +275,8 @@ func main() {
 				return gapp.PageMeta{Title: "Not Found — gapp"}
 			}
 			meta := gapp.PageMeta{
-				Title:       "gapp — Full-Stack Protobuf RPC Framework",
-				Description: "Minimalistic full-stack protobuf RPC framework for Go, Rust, TypeScript, React, and Swift.",
+				Title:       "gapp — Unified App Framework",
+				Description: "Native UI on every platform. One protobuf core underneath — Go or Rust server, React/Vanilla web, and native mobile & desktop clients.",
 			}
 			if baseURL != "" {
 				meta.Canonical = baseURL + "/"
@@ -293,7 +293,7 @@ func main() {
 	mux.HandleFunc("/llms.txt", func(w http.ResponseWriter, _ *http.Request) {
 		var b strings.Builder
 		b.WriteString("# gapp Documentation\n\n")
-		b.WriteString("> Full-stack protobuf RPC framework with Go & Rust servers, TypeScript/React web clients, and SwiftPM native clients.\n\n")
+		b.WriteString("> Unified app framework: native UI on every platform, one protobuf core underneath (Go & Rust servers, React/Vanilla web, Swift iOS/macOS, and open wire spec).\n\n")
 		for _, e := range svc.order {
 			b.WriteString("## " + e.summary.Section + ": " + e.summary.Title + " (/docs/" + e.summary.Slug + ")\n\n")
 			b.WriteString(e.page.Markdown + "\n\n---\n\n")

@@ -2,29 +2,31 @@
 slug: introduction
 title: Introduction
 section: Getting Started
-description: Why gapp exists, how protobuf replaces REST/tRPC/OpenAPI glue, and how binary preloading eliminates waterfalls without SSR.
+description: Native UI on every platform, one protobuf core underneath — why gapp exists alongside web full-stack, cross-platform UI, and bare RPC tools.
 ---
 
 # Introduction
 
-**gapp** is a minimalistic full-stack RPC framework built around a single `.proto` contract.
+**gapp** is a **unified application framework** built on one thesis: **native UI on every platform, one protobuf core underneath.**
 
-Instead of coupling your API to JavaScript on the server or maintaining separate REST schemas for web and mobile clients, gapp generates typed server interfaces, a 13 KB web client with binary preloading, and native mobile clients from the same protobuf definitions.
+Write each client in the UI toolkit that actually belongs on that platform — React or Vanilla JS on the web, SwiftUI on iOS & macOS, Compose on Android, or native desktop — while unifying your schema, transport, auth, WebSockets, and web preloading around a single `.proto` contract and a single Go or Rust server.
 
-## Motivation
+## Why gapp
 
-Building a modern web and native application usually forces uncomfortable trade-offs:
+Shipping one product across web, mobile, and desktop usually forces an awkward choice between three models:
 
-- **Why run a JavaScript SSR server just to avoid client fetch waterfalls?** Rendering React on the server adds memory overhead, hydration bugs, and a larger security surface — when all you actually wanted was data ready before the first paint.
-- **Why define your API twice?** TypeScript-only RPC layers like tRPC break down the moment you add a Go/Rust backend or a native iOS/Android app. OpenAPI codegen drifts and ships verbose JSON.
-- **Why hand-wire loading states, request cancellation, and WebSocket reconnects in every app?** Transport deadlines, stale-response suppression, route preloading, and auth cookies are generic infrastructure that belong in the framework.
+- **Web full-stack frameworks** (Next.js, Remix, tRPC) assume the browser is your only client and pull a Node.js SSR server into production. The moment you ship an iOS or Android app, your architecture splits in two.
+- **Cross-platform UI frameworks** (Flutter, React Native) unify code by replacing native widgets, trading away platform feel and shipping heavy web bundles.
+- **Bare RPC libraries** (gRPC, ConnectRPC) stop at transport pipes, leaving every app to reinvent web cold-load preloading, reactive store updates, WebSocket reconnect lifecycles, and auth cookie plumbing.
 
-## How gapp works
+gapp takes the middle path: **keep native UI on every platform, unify everything beneath it.**
 
-1. **One language-agnostic schema**: Define unary RPCs and binary WebSocket messages in `.proto`. First-party runtimes ship for **Go**, **Rust**, **TypeScript/React**, and **Swift** — and because the wire protocol is plain HTTP + Protobuf, any language (such as Kotlin for Android, Python, or Dart) can speak it directly.
-2. **Preloading without SSR**: On `GET /route`, the server immediately serves your built Vite `index.html`, kicks off route RPCs in the background, and streams binary length-framed protobufs over `GET /__preload` while JS downloads. Tiny RPCs like `GetMe` can be marked `preload: "inline"` to hydrate synchronously before frame 0.
-3. **One reactive store pipeline**: Generated clients integrate with `StoreRegistry` and `Router`, handling cancellation, deadlines, stale-response suppression, and targeted cache invalidation.
-4. **Single-binary production deployment**: No Node server in production. Ship one static Go or Rust binary alongside your Vite static assets.
+## What gapp gives you
+
+1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. First-party runtimes ship for **Go** and **Rust** on the server and **Vanilla JS**, **React**, and **Swift** on clients — and any protobuf language (Kotlin, Python, Dart) speaks the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol).
+2. **Web without Node SSR**: On `GET /route`, your Go or Rust server immediately serves your built Vite `index.html`, kicks off route RPCs through the same `Dispatcher` and auth middleware, and streams binary length-framed protobufs over `GET /__preload` in parallel with JS download. Tiny RPCs like `GetMe` can use `preload: "inline"` to hydrate synchronously on frame 0 via `hydrate()` — or use `withPreload(transport)` with TanStack Query / SWR.
+3. **Typed binary WebSockets**: Full-duplex protobuf frames with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
+4. **Minimal, inspectable footprint**: Single static Go or Rust binary in production (~12–25 MB RSS), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
 
 > **Note:** This documentation site itself runs on `gapp` + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.
 
@@ -32,7 +34,7 @@ Building a modern web and native application usually forces uncomfortable trade-
 
 | Metric | Value |
 |---|---|
-| Client runtime (`@gapp/client` + `@gapp/react`) | **13.0 KB gzipped** (0 runtime dependencies) |
-| Server runtime memory (idle static binary) | **~12–25 MB RSS** (Go or Rust) |
+| Web runtime (`@gapp/client` + `@gapp/react`) | **13.0 KB gzipped** (0 runtime dependencies) |
+| Server memory (idle static binary) | **~12–25 MB RSS** (Go or Rust) |
 | Wire encoding | Binary `application/x-protobuf` |
 | Production server requirement | Single binary (no Node.js runtime) |

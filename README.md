@@ -1,6 +1,8 @@
 # gapp
 
-Minimal multiplatform application structure built on a single `.proto` contract: single-binary Go or Rust servers, batched binary preloading without Node SSR, typed binary WebSockets, a 13 KB web client, and a native Swift client.
+**Unified app framework** — *native UI on every platform, one protobuf core underneath.*
+
+Keep real native UI everywhere (React or Vanilla on web, SwiftUI on iOS & macOS, native Android/desktop via the open wire spec) unified around a single `.proto` contract, single-binary Go or Rust servers, batched binary web preloading without Node SSR, and typed binary WebSockets.
 
 > Live docs (running on a single Go gapp binary): **https://gapp.5-222-32-14.nip.io**
 

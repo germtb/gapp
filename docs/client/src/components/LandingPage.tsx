@@ -111,27 +111,27 @@ let saved = try await decks.saveDeck(
 
 const PILLARS = [
   {
-    badge: "Contract",
-    title: "Protobuf-native, language-agnostic",
-    body: "Define your API once in .proto. First-party runtimes ship for Go, Rust, TypeScript, React, and Swift — and any protobuf language (Kotlin, Python, Dart) speaks the plain HTTP + Protobuf wire spec.",
+    badge: "Unified Core",
+    title: "One .proto across every client",
+    body: "Stop maintaining separate web and mobile API glue. First-party runtimes ship for Go, Rust, Vanilla JS, React, and Swift — and any protobuf language (Kotlin, Python, Dart) speaks the plain HTTP + Protobuf wire spec.",
     href: "/docs/protobuf-and-codegen",
   },
   {
-    badge: "Preloading",
-    title: "Zero waterfalls, zero SSR server",
-    body: "Serve your built Vite index.html immediately while parallel binary /__preload fetches overlap with JS download — and inline tiny RPCs like GetMe synchronously on frame 0 via hydrate().",
+    badge: "Web Without SSR",
+    title: "Batched binary preloading + hydrate()",
+    body: "Treat web as a first-class native client without running Node.js in production. Parallel binary /__preload overlaps with JS download, tiny inline RPCs hydrate synchronously on frame 0, and withPreload() works with TanStack Query too.",
     href: "/docs/preloading",
   },
   {
     badge: "Real-Time",
     title: "Typed binary WebSockets",
-    body: "Full-duplex protobuf frames across Go, Rust, TypeScript, and Swift. Authenticates via headers or subprotocols (never ?token= in URLs), with handshake & heartbeat deadlines and jittered reconnect.",
+    body: "Full-duplex protobuf frames across server, browser, and native apps. Authenticates via headers, cookies, or subprotocols (never ?token= in URLs), with handshake & heartbeat deadlines and jittered reconnect.",
     href: "/docs/websockets",
   },
   {
     badge: "Operations",
     title: "Single binary, minimal footprint",
-    body: "No Node.js server in production. Ships with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded-cardinality RPC observability, and multi-stage scratch Dockerfiles.",
+    body: "One Go or Rust binary serves RPCs, WebSockets, and web assets. Ships with pooled gzip, immutable asset caching, HttpOnly cookie helpers, bounded-cardinality RPC observability, and gapp call CLI inspection.",
     href: "/docs/deployment",
   },
 ];
@@ -164,14 +164,14 @@ export function LandingPage() {
             v0.6.1
           </Badge>
           <Badge size="small" tone="neutral">
-            Protobuf RPC
+            Unified App Framework
           </Badge>
           <Badge size="small" tone="positive">
             Zero runtime deps
           </Badge>
         </Row>
 
-        <Column gap="medium" jss={{ maxWidth: 720 }}>
+        <Column gap="medium" jss={{ maxWidth: 740 }}>
           <Text
             type="h1"
             bold
@@ -183,7 +183,7 @@ export function LandingPage() {
               margin: 0,
             }}
           >
-            Full-stack protobuf RPC, from web to native.
+            Native UI on every platform. One protobuf core underneath.
           </Text>
           <Text
             size="large"
@@ -191,12 +191,12 @@ export function LandingPage() {
             ellipsis={false}
             jss={{ lineHeight: 1.6, fontSize: 17 }}
           >
-            Define services once in{" "}
+            Keep real native UI everywhere — React or Vanilla on web, SwiftUI on iOS &amp; macOS,
+            native Android or desktop — unified around one{" "}
             <code style={{ fontFamily: '"JetBrains Mono", monospace', fontSize: "0.9em" }}>
               .proto
-            </code>
-            . Serve static HTML with parallel binary preloading, reactive web stores, typed
-            WebSockets, and native mobile clients — without running Node in production.
+            </code>{" "}
+            contract, single-binary Go or Rust server, binary preloading, and typed WebSockets.
           </Text>
         </Column>
 
@@ -234,7 +234,7 @@ export function LandingPage() {
       <Column gap="small">
         <Row align="center" justify="space-between" wrap gap="small">
           <Text size="small" bold color="secondary" ellipsis={false}>
-            One schema across backend, browser, and mobile
+            One schema across server, web, and native
           </Text>
           <Tabs
             aria-controls="hero-code-panel"
