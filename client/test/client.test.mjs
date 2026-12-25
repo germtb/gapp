@@ -7,8 +7,7 @@ import {
   createRpcProxy,
   createRpcTransport,
   createRpcWebSocket,
-  decodeAllPreloaded,
-  decodeAllPreloadedSync,
+  hydratePreloaded,
 } from "../dist/index.js";
 
 function encodeBinaryBatch(entries) {
@@ -1413,86 +1412,116 @@ test("createRpcWebSocket handles startup failures, generation replacement, hands
   }
 });
 
-test("decodeAllPreloadedSync + Router globalRpcs: frame-0 sync hydration persists across routes and invalidates cleanly", async () => {
+test("hydratePreloaded hydrates inline synchronously on frame 0, then parallel + router.loadInitial()", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
-  const buf = encodeBinaryBatch([
+  const inlineBuf = encodeBinaryBatch([
     { method: "cards.Account/GetMe", req: "", resp: "alice" },
   ]);
-  globalThis.window = { __PRELOAD_INLINE__: Buffer.from(buf).toString("base64") };
+  const parallelBuf = encodeBinaryBatch([
+    { method: "cards.Events/HallOfFame", req: "", resp: "hall-preloaded" },
+  ]);
+  let resolveParallel;
+  globalThis.window = {
+    __PRELOAD_INLINE__: Buffer.from(inlineBuf).toString("base64"),
+    __PRELOAD__: new Promise((r) => { resolveParallel = () => r(parallelBuf); }),
+  };
 
   const registry = new StoreRegistry();
   const seen = [];
-  class UserStore extends Store {
+  class AppStore extends Store {
     reduceRpc(state, ev) {
       if (ev.result.ok) seen.push(`${ev.fullMethod}:${ev.result.value}`);
-      return ev.result.ok ? ev.result.value : state;
+      return { ...state, [ev.method]: ev.result.ok ? ev.result.value : state[ev.method] };
     }
   }
-  registry.register(new UserStore(null));
-
-  try {
-    const decoded = decodeAllPreloadedSync(
-      { "cards.Account/GetMe": decode },
-      { "cards.Account/GetMe": decode },
-    );
-    assert.deepEqual(decoded, [
-      { method: "cards.Account/GetMe", request: {}, response: "alice" },
-    ]);
-    assert.equal(globalThis.window.__PRELOAD_INLINE__, undefined);
-    registry.hydrate(decoded);
-  } finally {
-    delete globalThis.window;
-  }
+  const store = registry.register(new AppStore({}));
 
   let getMeCalls = 0;
   let hallCalls = 0;
-  const accountRpc = createRpcProxy(
-    {
-      service: "cards.Account",
-      GetMe: async () => `alice-${++getMeCalls}`,
-    },
-    { registry },
-  );
+  let leagueCalls = 0;
+  const accountRpc = createRpcProxy({ service: "cards.Account", GetMe: async () => `alice-${++getMeCalls}` }, { registry });
   const eventsRpc = createRpcProxy(
     {
       service: "cards.Events",
       HallOfFame: async () => `hall-${++hallCalls}`,
+      GetLeague: async () => `league-${++leagueCalls}`,
     },
     { registry },
   );
 
+  let currentPath = "/league";
+  let currentState = null;
+  const win = {
+    getPathname: () => currentPath,
+    getSearch: () => "",
+    getHash: () => "",
+    getState: () => currentState,
+    navigate: (to, _replace, state) => { currentPath = to; currentState = state; },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
   const router = new Router(
     [
       { path: "/", factory: () => ({ screen: "home" }) },
-      { path: "/league", factory: () => ({ screen: "league", rpcs: [{ method: "cards.Events/HallOfFame" }] }) },
+      {
+        path: "/league",
+        factory: () => ({
+          screen: "league",
+          rpcs: [
+            { method: "cards.Events/HallOfFame" },
+            { method: "cards.Events/GetLeague", preload: false },
+          ],
+        }),
+      },
       { path: "/decks", factory: () => ({ screen: "decks" }) },
     ],
     {
+      windowAPI: win,
       rpc: { "cards.Account": accountRpc, "cards.Events": eventsRpc },
       globalRpcs: [{ method: "cards.Account/GetMe", preload: "inline" }],
     },
   );
 
-  // Initial load & navigations across routes reuse frame-0 hydrated GetMe without re-fetching!
-  await router.loadInitial();
-  await router.navigate("/league");
-  await router.navigate("/decks");
-  assert.equal(getMeCalls, 0);
-  assert.equal(hallCalls, 1);
+  const decoders = {
+    "cards.Account/GetMe": decode,
+    "cards.Events/HallOfFame": decode,
+    "cards.Events/GetLeague": decode,
+  };
 
-  // Explicit invalidation re-fetches global GetMe on next navigation
-  router.invalidate("cards.Account/GetMe");
-  await router.navigate("/");
-  assert.equal(getMeCalls, 1);
-  assert.deepEqual(seen, [
-    "cards.Account/GetMe:alice",
-    "cards.Events/HallOfFame:hall-1",
-    "cards.Account/GetMe:alice-1",
-  ]);
-  router.cleanup();
+  try {
+    const done = hydratePreloaded(registry, decoders, decoders, { router });
+
+    // SYNCHRONOUSLY hydrated before first paint (before parallel resolves!)
+    assert.equal(store.getState().GetMe, "alice");
+    assert.equal(store.getState().HallOfFame, undefined);
+    assert.equal(globalThis.window.__PRELOAD_INLINE__, undefined);
+
+    resolveParallel();
+    await done;
+
+    // Parallel HallOfFame hydrated from /__preload (0 network calls), client-only GetLeague fetched via loadInitial!
+    assert.equal(store.getState().HallOfFame, "hall-preloaded");
+    assert.equal(store.getState().GetLeague, "league-1");
+    assert.equal(getMeCalls, 0);
+    assert.equal(hallCalls, 0);
+    assert.equal(leagueCalls, 1);
+
+    // Navigating across routes preserves global GetMe without re-fetching
+    await router.navigate("/decks");
+    assert.equal(getMeCalls, 0);
+
+    // Explicit invalidation re-fetches global GetMe on next navigation
+    router.invalidate("cards.Account/GetMe");
+    await router.navigate("/");
+    assert.equal(getMeCalls, 1);
+  } finally {
+    router.cleanup();
+    delete globalThis.window;
+  }
 });
 
-test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {
+test("hydratePreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([
     { method: "Echo", req: "req", resp: "res" },
@@ -1502,7 +1531,7 @@ test("decodeAllPreloaded decodes binary batch zero-copy and clears global", asyn
   globalThis.window = { __PRELOAD__: Promise.resolve(buf) };
 
   try {
-    const out = await decodeAllPreloaded({ Echo: decode }, { Echo: decode });
+    const out = await hydratePreloaded(new StoreRegistry(), { Echo: decode }, { Echo: decode });
     assert.deepEqual(out, [{ method: "Echo", request: "req", response: "res" }]);
     assert.equal(globalThis.window.__PRELOAD__, undefined);
   } finally {
@@ -1510,7 +1539,7 @@ test("decodeAllPreloaded decodes binary batch zero-copy and clears global", asyn
   }
 });
 
-test("decodeAllPreloaded fuzz: malformed/truncated binary batches never crash or OOM", async () => {
+test("hydratePreloaded fuzz: malformed/truncated binary batches never crash or OOM", async () => {
   let seed = 1337;
   const nextByte = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) >>> 24) & 0xff;
   const decode = (bytes) => bytes.length;
@@ -1533,7 +1562,7 @@ test("decodeAllPreloaded fuzz: malformed/truncated binary batches never crash or
   try {
     for (const buf of edgeCases) {
       globalThis.window = { __PRELOAD__: Promise.resolve(buf) };
-      const res = await decodeAllPreloaded({ A: decode }, { A: decode });
+      const res = await hydratePreloaded(new StoreRegistry(), { A: decode }, { A: decode });
       assert.ok(Array.isArray(res));
     }
   } finally {

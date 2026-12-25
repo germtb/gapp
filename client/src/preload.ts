@@ -1,3 +1,4 @@
+import type { StoreRegistry } from "./registry";
 import type { DecodedRpc } from "./store";
 
 declare global {
@@ -22,7 +23,9 @@ export type RpcDeclaration<Method extends string = string> = {
 
 export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
 
-export type DecodePreloadOptions = {
+export type HydratePreloadOptions = {
+  /** Optional router whose `loadInitial()` runs after parallel preloads settle. */
+  router?: { loadInitial(): Promise<void> };
   onError?: (error: unknown, method: string) => void;
 };
 
@@ -34,7 +37,7 @@ function decodeBinaryBatch(
   buf: ArrayBuffer,
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
-  options?: DecodePreloadOptions,
+  options?: HydratePreloadOptions,
 ): DecodedRpc[] {
   const view = new DataView(buf);
   const len = buf.byteLength;
@@ -92,19 +95,14 @@ function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-/** Synchronously decodes inline HTML-embedded preloads (`window.__PRELOAD_INLINE__`) before first render. */
-export function decodeAllPreloadedSync(
+function decodeInline(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
-  options?: DecodePreloadOptions,
+  options?: HydratePreloadOptions,
 ): DecodedRpc[] {
-  if (typeof window === "undefined") {
-    return [];
-  }
+  if (typeof window === "undefined") return [];
   const b64 = window.__PRELOAD_INLINE__;
-  if (!b64) {
-    return [];
-  }
+  if (!b64) return [];
   delete window.__PRELOAD_INLINE__;
 
   try {
@@ -121,31 +119,52 @@ export function decodeAllPreloadedSync(
   }
 }
 
-// Awaits the in-flight binary preload fetch and decodes all RPC entries zero-copy.
-export async function decodeAllPreloaded(
+async function decodeParallel(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
-  options?: DecodePreloadOptions,
+  options?: HydratePreloadOptions,
 ): Promise<DecodedRpc[]> {
-  if (typeof window === "undefined") {
-    return [];
-  }
-
+  if (typeof window === "undefined") return [];
   const pending = window.__PRELOAD__;
-  if (!pending) {
-    return [];
-  }
+  if (!pending) return [];
   delete window.__PRELOAD__;
 
   try {
     const buf = await pending;
-    if (!buf || buf.byteLength === 0) {
-      return [];
-    }
+    if (!buf || buf.byteLength === 0) return [];
     return decodeBinaryBatch(buf, requestDecoders, responseDecoders, options);
   } catch (err) {
     options?.onError?.(err, "__preload");
     console.warn("[Preload] Failed to load preload data:", err);
     return [];
   }
+}
+
+/**
+ * Hydrates server-preloaded RPCs into `registry` in a single call:
+ * 1. Synchronously decodes and hydrates inline HTML preloads (`window.__PRELOAD_INLINE__`) before returning.
+ * 2. Asynchronously awaits and hydrates parallel `/__preload` entries, then invokes `router.loadInitial()` if provided.
+ */
+export function hydratePreloaded(
+  registry: StoreRegistry,
+  requestDecoders: DecoderMap,
+  responseDecoders: DecoderMap,
+  options?: HydratePreloadOptions,
+): Promise<DecodedRpc[]> {
+  const inline = decodeInline(requestDecoders, responseDecoders, options);
+  if (inline.length > 0) {
+    registry.hydrate(inline);
+  }
+
+  return decodeParallel(requestDecoders, responseDecoders, options).then(
+    async (parallel) => {
+      if (parallel.length > 0) {
+        registry.hydrate(parallel);
+      }
+      if (options?.router) {
+        await options.router.loadInitial();
+      }
+      return inline.length > 0 ? [...inline, ...parallel] : parallel;
+    },
+  );
 }

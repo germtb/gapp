@@ -845,7 +845,7 @@ func TestGoRustTraceReplay(t *testing.T) {
 		if _, err := exec.LookPath("node"); err == nil {
 			script := `
 import assert from "node:assert/strict";
-import { Store, StoreRegistry, decodeAllPreloaded } from "./client/dist/index.js";
+import { Store, StoreRegistry, hydratePreloaded } from "./client/dist/index.js";
 
 function decodeStringValue(bytes) {
   if (bytes.length >= 2 && bytes[0] === 0x0a) {
@@ -866,8 +866,7 @@ async function hydrateFromBase64(b64) {
   }
   const reg = new StoreRegistry();
   const store = reg.register(new NoteStore({ notes: "" }));
-  const decoded = await decodeAllPreloaded({ ListNotes: decodeStringValue }, { ListNotes: decodeStringValue });
-  reg.hydrate(decoded);
+  await hydratePreloaded(reg, { ListNotes: decodeStringValue }, { ListNotes: decodeStringValue });
   return store.getState();
 }
 

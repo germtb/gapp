@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Router } from "@gapp/client";
 import { useCurrentRoute, useStore } from "@gapp/react";
-import { decodePreloaded } from "./generated/preload";
+import { hydrate } from "./generated/preload";
 import { authRpc, registry, rpc } from "./rpc";
 import { authStore } from "./stores/AuthStore";
 import { homeRoute } from "./routes/HomeRoute";
@@ -22,15 +22,10 @@ function App() {
   return <Component />;
 }
 
-async function main() {
-  registry.hydrate(await decodePreloaded());
-  await router.loadInitial();
-  authRpc.Status({});
+hydrate(registry, router);
+authRpc.Status({});
 
-  const root = document.getElementById("root");
-  if (root) {
-    createRoot(root).render(<App />);
-  }
+const root = document.getElementById("root");
+if (root) {
+  createRoot(root).render(<App />);
 }
-
-main();

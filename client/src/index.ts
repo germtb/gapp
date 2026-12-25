@@ -34,9 +34,8 @@ export {
   type WsState,
 } from "./ws";
 export {
-  decodeAllPreloaded,
-  decodeAllPreloadedSync,
-  type DecodePreloadOptions,
+  hydratePreloaded,
+  type HydratePreloadOptions,
   type RpcDeclaration,
   type DecoderMap,
 } from "./preload";

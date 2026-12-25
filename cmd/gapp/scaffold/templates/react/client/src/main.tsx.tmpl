@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Router } from "@gapp/client";
 import { useCurrentRoute } from "@gapp/react";
-import { decodePreloaded } from "./generated/preload";
+import { hydrate } from "./generated/preload";
 import { registry, rpc } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
 import "./stores/ItemStore";
@@ -15,13 +15,9 @@ function App() {
   return <Component />;
 }
 
-async function main() {
-  registry.hydrate(await decodePreloaded());
-  await router.loadInitial();
-  const root = document.getElementById("root");
-  if (root) {
-    createRoot(root).render(<App />);
-  }
-}
+hydrate(registry, router);
 
-main();
+const root = document.getElementById("root");
+if (root) {
+  createRoot(root).render(<App />);
+}

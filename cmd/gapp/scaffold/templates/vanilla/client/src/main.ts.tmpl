@@ -1,18 +1,15 @@
 import { Router } from "@gapp/client";
-import { decodePreloaded } from "./generated/preload";
+import { hydrate } from "./generated/preload";
 import { registry, rpc } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
 import "./stores/ItemStore";
 
 const router = new Router([homeRoute], { rpc });
 
-async function main() {
-  registry.hydrate(await decodePreloaded());
-  await router.loadInitial();
+hydrate(registry, router);
 
-  const root = document.getElementById("root");
-  if (!root) return;
-
+const root = document.getElementById("root");
+if (root) {
   let currentCleanup: (() => void) | undefined;
 
   const mount = (metadata: ReturnType<typeof router.current>) => {
@@ -24,5 +21,3 @@ async function main() {
   mount(router.current());
   router.subscribe(mount);
 }
-
-main();

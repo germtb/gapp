@@ -56,15 +56,21 @@ myapp/
 
 Route RPCs and app-wide `globalRpcs` support three preload modes:
 
-- `preload: true` *(default)* — executes in parallel via binary `GET /__preload?id=...` without blocking HTML flush; hydrated via `await decodePreloaded()`.
-- `preload: "inline"` — executes through `Dispatcher` during `GET /` (reusing the app's own cookie/auth middleware) and embeds the binary frame base64-encoded as `window.__PRELOAD_INLINE__`; hydrated synchronously before first render via `registry.hydrate(decodePreloadedSync())`. Because inline RPCs block HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads (e.g. `{ id, username }`). Failed inline RPCs (such as `UNAUTHENTICATED` for logged-out visitors) are omitted cleanly.
+- `preload: true` *(default)* — executes in parallel via binary `GET /__preload?id=...` without blocking HTML flush.
+- `preload: "inline"` — executes through `Dispatcher` during `GET /` (reusing the app's own cookie/auth middleware) and embeds the binary frame base64-encoded as `window.__PRELOAD_INLINE__`. Because inline RPCs block HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads (e.g. `{ id, username }`). Failed inline RPCs (such as `UNAUTHENTICATED` for logged-out visitors) are omitted cleanly.
 - `preload: false` — client-only; skipped on server HTML preload and fetched during client navigation.
 
 ```ts
+import { hydrate } from "./generated/preload";
+
 const router = new Router(routes, {
   rpc: { "app.Account": accountRpc, "app.Events": eventsRpc },
   globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
 });
+
+// Synchronously hydrates inline RPCs before first paint, then awaits parallel /__preload + router.loadInitial()
+hydrate(registry, router);
+createRoot(document.getElementById("root")!).render(<App />);
 ```
 
 ## CLI Commands
