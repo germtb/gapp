@@ -18,38 +18,42 @@ const SHOWCASE_TABS = [
     id: "proto",
     label: "Proto",
     lang: "protobuf",
-    filename: "proto/decks.proto",
+    filename: "proto/tasks.proto",
     code: `syntax = "proto3";
-package app.decks;
+package app.tasks;
 
-message Empty {}
-message Deck {
-  string id = 1;
-  string name = 2;
-  optional string theme = 3;
+service Tasks {
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
 }
-message DeckList { repeated Deck decks = 1; }
 
-service Decks {
-  rpc ListDecks(Empty) returns (DeckList);
-  rpc SaveDeck(Deck) returns (Deck);
-}`,
+message Task {
+  string id = 1;
+  string title = 2;
+  bool completed = 3;
+}
+
+message ListTasksRequest  { optional bool completed = 1; }
+message ListTasksResponse { repeated Task tasks = 1; }
+message CreateTaskRequest { string title = 1; }
+message CreateTaskResponse { Task task = 1; }`,
   },
   {
     id: "rust",
     label: "Rust",
     lang: "rust",
-    filename: "crates/server/src/decks.rs",
-    code: `impl service::DecksServer for AppState {
-    async fn list_decks(&self, ctx: RpcContext, _: Empty) -> Result<DeckList, RpcError> {
+    filename: "crates/server/src/tasks.rs",
+    code: `impl service::TasksServer for AppState {
+    async fn list_tasks(&self, ctx: RpcContext, req: ListTasksRequest) -> Result<ListTasksResponse, RpcError> {
         let user = gapp::require_auth::<User>(&ctx)?;
-        let decks = self.db.list_decks(&user.id).await.map_err(RpcError::internal)?;
-        Ok(DeckList { decks })
+        let tasks = self.db.list_tasks(&user.id, req.completed).await.map_err(RpcError::internal)?;
+        Ok(ListTasksResponse { tasks })
     }
 
-    async fn save_deck(&self, ctx: RpcContext, deck: Deck) -> Result<Deck, RpcError> {
+    async fn create_task(&self, ctx: RpcContext, req: CreateTaskRequest) -> Result<CreateTaskResponse, RpcError> {
         let user = gapp::require_auth::<User>(&ctx)?;
-        self.db.save_deck(&user.id, deck).await.map_err(RpcError::validation)
+        let task = self.db.create_task(&user.id, &req.title).await.map_err(RpcError::validation)?;
+        Ok(CreateTaskResponse { task: Some(task) })
     }
 }`,
   },
@@ -57,17 +61,17 @@ service Decks {
     id: "go",
     label: "Go",
     lang: "go",
-    filename: "server/decks.go",
-    code: `func (a *App) ListDecks(ctx context.Context, _ *pb.Empty) (*pb.DeckList, error) {
+    filename: "server/tasks.go",
+    code: `func (a *App) ListTasks(ctx context.Context, req *pb.ListTasksRequest) (*pb.ListTasksResponse, error) {
 	user, ok := gapp.AuthToken[*User](ctx)
 	if !ok {
 		return nil, gapp.ErrUnauthenticated("sign in required")
 	}
-	decks, err := a.db.ListDecks(ctx, user.ID)
+	tasks, err := a.db.ListTasks(ctx, user.ID, req.Completed)
 	if err != nil {
 		return nil, gapp.ErrInternal(err.Error())
 	}
-	return &pb.DeckList{Decks: decks}, nil
+	return &pb.ListTasksResponse{Tasks: tasks}, nil
 }`,
   },
   {
@@ -76,14 +80,14 @@ service Decks {
     lang: "tsx",
     filename: "web/src/main.tsx",
     code: `const router = new Router(
-  [{ path: "/decks", factory: () => ({ rpcs: [{ method: "app.decks.Decks/ListDecks" }] }) }],
+  [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "app.tasks.Tasks/ListTasks" }] }) }],
   {
-    rpc: { "app.decks.Decks": decksRpc },
+    rpc: { "app.tasks.Tasks": tasksRpc },
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
   },
 );
 
-// Frame-0 sync hydration for GetMe + parallel binary /__preload for ListDecks
+// Frame-0 sync hydration for GetMe + parallel binary /__preload for ListTasks
 hydrate(registry, router);
 createRoot(document.getElementById("root")!).render(<App router={router} />);`,
   },
@@ -96,11 +100,11 @@ createRoot(document.getElementById("root")!).render(<App router={router} />);`,
     baseURL: URL(string: "https://api.example.com")!,
     tokenProvider: { KeychainStore.loadToken() }
 )
-let decks = DecksClient(client: rpc)
+let tasks = TasksClient(client: rpc)
 
-// Typed SwiftProtobuf message (auto-conforms to SwiftUI Identifiable)
-let saved = try await decks.saveDeck(
-    .with { $0.id = "d-1"; $0.name = "Brass & Frost" },
+// Task auto-conforms to SwiftUI Identifiable via its string id field
+let res = try await tasks.createTask(
+    .with { $0.title = "Ship iOS client" },
     options: .init(timeout: 4)
 )`,
   },
