@@ -211,10 +211,10 @@ func RunRun(args []string) error {
 
 	if fileExists(protoDir) {
 		var codegenMu sync.Mutex
-		cgWatcher, err := WatchCodegenFiles(protoDir, routesDir, 500*time.Millisecond, func() {
+		cgWatcher, err := WatchCodegenFiles(protoDir, routesDir, filepath.Join(projectDir, "gapp.json"), 500*time.Millisecond, func() {
 			codegenMu.Lock()
 			defer codegenMu.Unlock()
-			logPrefix("gapp", colorCyan, "Proto/route change detected, running codegen...")
+			logPrefix("gapp", colorCyan, "Proto/route/config change detected, running codegen...")
 			if err := RunCodegen(codegenArgsForProject(projectDir)); err != nil {
 				logPrefix("gapp", colorRed, "Codegen error: "+err.Error())
 			}

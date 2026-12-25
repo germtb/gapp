@@ -15,6 +15,7 @@ import (
 func WatchGoFiles(dir string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	return watchFiles(
 		[]string{dir},
+		nil,
 		func(name string) bool { return strings.HasSuffix(name, ".go") },
 		debounce,
 		onChange,
@@ -25,30 +26,76 @@ func WatchGoFiles(dir string, debounce time.Duration, onChange func()) (*fsnotif
 func WatchRustFiles(dir string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	return watchFiles(
 		[]string{filepath.Join(dir, "src")},
+		nil,
 		func(name string) bool { return strings.HasSuffix(name, ".rs") },
 		debounce,
 		onChange,
 	)
 }
 
-// WatchCodegenFiles recursively watches .proto files in protoDir and .ts/.tsx files in routesDir.
-func WatchCodegenFiles(protoDir, routesDir string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+// WatchCodegenFiles watches .proto files in protoDir, .ts/.tsx files in routesDir, and configFile (e.g. gapp.json).
+func WatchCodegenFiles(protoDir, routesDir, configFile string, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+	cleanProto := absClean(protoDir)
+	cleanRoutes := absClean(routesDir)
+	cleanConfig := ""
+	var shallowDirs []string
+	if configFile != "" {
+		cleanConfig = absClean(configFile)
+		shallowDirs = []string{filepath.Dir(cleanConfig)}
+	}
 	return watchFiles(
 		[]string{protoDir, routesDir},
+		shallowDirs,
 		func(name string) bool {
-			return strings.HasSuffix(name, ".proto") ||
-				strings.HasSuffix(name, ".ts") ||
-				strings.HasSuffix(name, ".tsx")
+			clean := absClean(name)
+			if cleanConfig != "" && clean == cleanConfig {
+				return true
+			}
+			if isUnderDir(clean, cleanProto) && strings.HasSuffix(clean, ".proto") {
+				return true
+			}
+			if isUnderDir(clean, cleanRoutes) && (strings.HasSuffix(clean, ".ts") || strings.HasSuffix(clean, ".tsx")) {
+				return true
+			}
+			return false
 		},
 		debounce,
 		onChange,
 	)
 }
 
-func watchFiles(dirs []string, match func(string) bool, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
+func absClean(p string) string {
+	if p == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return filepath.Clean(p)
+}
+
+func isUnderDir(path, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func watchFiles(recursiveDirs, shallowDirs []string, match func(string) bool, debounce time.Duration, onChange func()) (*fsnotify.Watcher, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
+	}
+
+	cleanRecursive := make([]string, 0, len(recursiveDirs))
+	for _, dir := range recursiveDirs {
+		if dir != "" {
+			cleanRecursive = append(cleanRecursive, absClean(dir))
+		}
 	}
 
 	addRecursive := func(root string) error {
@@ -67,10 +114,18 @@ func watchFiles(dirs []string, match func(string) bool, debounce time.Duration, 
 		})
 	}
 
-	for _, dir := range dirs {
+	for _, dir := range recursiveDirs {
 		if err := addRecursive(dir); err != nil {
 			_ = watcher.Close()
 			return nil, err
+		}
+	}
+	for _, dir := range shallowDirs {
+		if _, err := os.Stat(dir); err == nil {
+			if err := watcher.Add(dir); err != nil {
+				_ = watcher.Close()
+				return nil, err
+			}
 		}
 	}
 
@@ -96,7 +151,13 @@ func watchFiles(dirs []string, match func(string) bool, debounce time.Duration, 
 				}
 				if event.Op&fsnotify.Create != 0 {
 					if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-						_ = addRecursive(event.Name)
+						clean := absClean(event.Name)
+						for _, root := range cleanRecursive {
+							if isUnderDir(clean, root) {
+								_ = addRecursive(event.Name)
+								break
+							}
+						}
 						continue
 					}
 				}

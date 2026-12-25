@@ -616,3 +616,49 @@ async fn rpc_response_headers_and_multiple_set_cookies() {
     assert_eq!(resp_err.headers().get(header::CONTENT_TYPE).unwrap(), "application/json");
     assert_eq!(resp_err.headers().get_all(header::SET_COOKIE).iter().count(), 2);
 }
+
+#[tokio::test]
+async fn preload_allowed_methods_filters_and_escapes_preload_methods_js() {
+    let mut d = Dispatcher::new();
+    d.handle("app.Posts/Get", |_ctx, _: StrMsg| async {
+        Ok(StrMsg { value: "ok".into() })
+    });
+    let mut allowed = std::collections::HashSet::new();
+    allowed.insert("app.Posts/Get".to_string());
+    allowed.insert("app.Safe</script>/Ping".to_string());
+
+    let engine = PreloadEngine::new(PreloadEngineConfig {
+        dispatcher: Some(d.into_shared()),
+        allowed_methods: Some(allowed),
+        routes: vec![
+            RouteSpec {
+                pattern: "/post".into(),
+                rpcs: vec![
+                    RpcSpec { method: "app.Posts/Get".into(), params: std::collections::HashMap::new(), inline: false },
+                    RpcSpec { method: "app.Blocked/Secret".into(), params: std::collections::HashMap::new(), inline: false },
+                ],
+            },
+            RouteSpec {
+                pattern: "/escape".into(),
+                rpcs: vec![
+                    RpcSpec { method: "app.Safe</script>/Ping".into(), params: std::collections::HashMap::new(), inline: false },
+                ],
+            },
+        ],
+        ..Default::default()
+    });
+    let app = axum::Router::new().fallback({
+        let e = Arc::clone(&engine);
+        move |req| Arc::clone(&e).serve_html(req)
+    });
+
+    let resp = app.clone().oneshot(Request::get("/post").body(Body::empty()).unwrap()).await.unwrap();
+    let html = String::from_utf8(axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(html.contains(r#"window.__PRELOAD_METHODS__=["app.Posts/Get"];"#), "html: {html}");
+    assert!(!html.contains("app.Blocked/Secret"), "blocked method leaked: {html}");
+
+    let resp_esc = app.oneshot(Request::get("/escape").body(Body::empty()).unwrap()).await.unwrap();
+    let html_esc = String::from_utf8(axum::body::to_bytes(resp_esc.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(!html_esc.contains(r#""app.Safe</script>/Ping""#), "unescaped </script>: {html_esc}");
+    assert!(html_esc.contains(r#"\u003c/script\u003e"#), "missing escaped script tag: {html_esc}");
+}

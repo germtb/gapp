@@ -813,12 +813,21 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 	pe := NewPreloadEngine(PreloadEngineConfig{
 		Dispatcher:     d,
 		PreloadTimeout: 30 * time.Millisecond,
+		AllowedMethods: []string{"app.Posts/Get", "app.Slow/Wait", "app.Safe</script>/Ping"},
 		HeadFunc: func(_ *http.Request, _ string, _ map[string]string) PageMeta {
 			return PageMeta{Title: "Only Title"} // empty Description must still emit og:title!
 		},
 		Routes: []RouteSpec{
-			{Pattern: "/post", Rpcs: []RpcSpec{{Method: "app.Posts/Get"}}},
+			{
+				Pattern: "/post",
+				Rpcs: []RpcSpec{
+					{Method: "app.Posts/Get"},
+					{Method: "app.Blocked/Secret"},
+				},
+			},
 			{Pattern: "/slow", Rpcs: []RpcSpec{{Method: "app.Slow/Wait", Inline: true}}},
+			{Pattern: "/slow-parallel", Rpcs: []RpcSpec{{Method: "app.Slow/Wait"}}},
+			{Pattern: "/escape", Rpcs: []RpcSpec{{Method: "app.Safe</script>/Ping"}}},
 		},
 	})
 
@@ -829,16 +838,37 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 		t.Fatalf("missing og:title when Description empty: %s", htmlBody)
 	}
 	if !strings.Contains(htmlBody, `window.__PRELOAD_METHODS__=["app.Posts/Get"];`) {
-		t.Fatalf("missing window.__PRELOAD_METHODS__: %s", htmlBody)
+		t.Fatalf("missing or leaked window.__PRELOAD_METHODS__: %s", htmlBody)
+	}
+	if strings.Contains(htmlBody, "app.Blocked/Secret") {
+		t.Fatalf("blocked method leaked into __PRELOAD_METHODS__: %s", htmlBody)
+	}
+
+	// </script> in method name must be escaped as \u003c
+	wEsc := httptest.NewRecorder()
+	pe.ServeHTML(wEsc, httptest.NewRequest(http.MethodGet, "/escape", nil))
+	if strings.Contains(wEsc.Body.String(), `"app.Safe</script>/Ping"`) {
+		t.Fatalf("unescaped </script> in __PRELOAD_METHODS__: %s", wEsc.Body.String())
 	}
 
 	start := time.Now()
 	wSlow := httptest.NewRecorder()
 	pe.ServeHTML(wSlow, httptest.NewRequest(http.MethodGet, "/slow", nil))
 	if elapsed := time.Since(start); elapsed > 180*time.Millisecond {
-		t.Fatalf("PreloadTimeout(30ms) took %v", elapsed)
+		t.Fatalf("PreloadTimeout(30ms) inline took %v", elapsed)
 	}
 	if strings.Contains(wSlow.Body.String(), "__PRELOAD_INLINE__") {
 		t.Fatalf("timed-out inline preload should be omitted")
+	}
+
+	// HandlePreloadEndpoint fallback path must also enforce PreloadTimeout
+	startFb := time.Now()
+	wFb := httptest.NewRecorder()
+	pe.HandlePreloadEndpoint(wFb, httptest.NewRequest(http.MethodGet, "/__preload?path=/slow-parallel", nil))
+	if elapsed := time.Since(startFb); elapsed > 180*time.Millisecond {
+		t.Fatalf("PreloadTimeout(30ms) fallback took %v", elapsed)
+	}
+	if wFb.Body.Len() != 0 {
+		t.Fatalf("timed-out fallback preload should return empty body, got %d bytes", wFb.Body.Len())
 	}
 }

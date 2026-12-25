@@ -45,7 +45,7 @@ export interface RpcTransport {
   ): Promise<Uint8Array>;
 }
 
-function makeAbortError(name: "AbortError" | "TimeoutError", message: string): Error {
+export function makeAbortError(name: "AbortError" | "TimeoutError", message: string): Error {
   if (typeof DOMException !== "undefined") {
     return new DOMException(message, name);
   }
@@ -73,7 +73,7 @@ function setHeader(
   target[key] = value;
 }
 
-function createDeadlineSignal(
+export function createDeadlineSignal(
   caller: AbortSignal | undefined,
   timeoutMs: number,
 ): { signal: AbortSignal | undefined; cleanup: () => void } {
@@ -102,7 +102,7 @@ function createDeadlineSignal(
   };
 }
 
-function raceWithSignal<T>(
+export function raceWithSignal<T>(
   value: T | Promise<T>,
   signal: AbortSignal | undefined,
 ): Promise<T> {

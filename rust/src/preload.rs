@@ -163,9 +163,15 @@ impl PreloadEngine {
         static_html.extend_from_slice(&head_prefix);
         static_html.extend_from_slice(&head_suffix);
 
+        let allowed = config.allowed_methods.as_ref().filter(|s| !s.is_empty());
+        let is_allowed = |method: &str| allowed.is_none_or(|set| set.contains(method));
+
         let mut global_inline = Vec::new();
         let mut global_parallel = Vec::new();
         for spec in config.global_rpcs {
+            if !is_allowed(&spec.method) {
+                continue;
+            }
             if spec.inline {
                 global_inline.push(spec);
             } else {
@@ -184,7 +190,7 @@ impl PreloadEngine {
         sorted.sort_by(compare_route_spec);
         let routes = sorted
             .into_iter()
-            .map(|r| compile_route(r, &global_inline, &global_parallel))
+            .map(|r| compile_route(r, &global_inline, &global_parallel, allowed))
             .collect();
 
         Arc::new(Self {
@@ -747,6 +753,11 @@ fn build_preload_methods_js(specs: &[RpcSpec]) -> Vec<u8> {
             match ch {
                 '\\' => out.push_str(r"\\"),
                 '"' => out.push_str(r#"\""#),
+                '<' => out.push_str(r"\u003c"),
+                '>' => out.push_str(r"\u003e"),
+                '&' => out.push_str(r"\u0026"),
+                '\n' => out.push_str(r"\n"),
+                '\r' => out.push_str(r"\r"),
                 _ => out.push(ch),
             }
         }
@@ -760,6 +771,7 @@ fn compile_route(
     spec: RouteSpec,
     global_inline: &[RpcSpec],
     global_parallel: &[RpcSpec],
+    allowed: Option<&HashSet<String>>,
 ) -> CompiledRoute {
     let segments = split_pattern(&spec.pattern)
         .into_iter()
@@ -786,6 +798,11 @@ fn compile_route(
     let mut inline_rpcs = global_inline.to_vec();
     let mut parallel_rpcs = global_parallel.to_vec();
     for r in &spec.rpcs {
+        if let Some(set) = allowed
+            && !set.contains(&r.method)
+        {
+            continue;
+        }
         if r.inline {
             inline_rpcs.push(r.clone());
         } else {

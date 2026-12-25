@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,5 +181,86 @@ func TestCodegenExplicitPreloadsInGappJson(t *testing.T) {
 	out := string(raw)
 	if !strings.Contains(out, `{Method: "app.Account/GetMe", Params: nil, Inline: true}`) || !strings.Contains(out, `Pattern: "/posts/:slug"`) {
 		t.Fatalf("unexpected generated preload_routes.go:\n%s", out)
+	}
+}
+
+func TestGeneratePreloadTSExportsDecodersAndReadInline(t *testing.T) {
+	dir := t.TempDir()
+	protoContent := `syntax = "proto3";
+package app.greet;
+message HelloReq { string name = 1; }
+message HelloResp { string message = 1; }
+service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
+`
+	_ = os.WriteFile(filepath.Join(dir, "greet.proto"), []byte(protoContent), 0644)
+	req, err := codegen.CompileProtos(dir, []string{"greet.proto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := codegen.GeneratePreloadTS(req, "greet.proto")
+	for _, want := range []string{
+		"export const requestDecoders: DecoderMap",
+		"export const responseDecoders: DecoderMap",
+		"export function readInline(",
+		"export function hydrate(",
+	} {
+		if !strings.Contains(ts, want) {
+			t.Fatalf("generated preload.ts missing %q:\n%s", want, ts)
+		}
+	}
+}
+
+func TestRunCallCurlStyleFlagsAndTrailingRpcPath(t *testing.T) {
+	dir := t.TempDir()
+	protoDir := filepath.Join(dir, "proto")
+	_ = os.MkdirAll(protoDir, 0755)
+	_ = os.WriteFile(filepath.Join(protoDir, "greet.proto"), []byte(`syntax = "proto3";
+package app.greet;
+message HelloReq { string name = 1; }
+message HelloResp { string message = 1; }
+service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
+`), 0644)
+
+	var gotPath, gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		body, _ := io.ReadAll(r.Body)
+		// Echo protobuf bytes back: HelloReq field 1 (string) has the exact same wire format as HelloResp field 1 (string)!
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	// Capture stdout from RunCall
+	oldStdout := os.Stdout
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = pw
+	callErr := cmd.RunCall([]string{
+		srv.URL + "/rpc/",
+		"app.greet.Greeter/SayHello",
+		`{"name":"world"}`,
+		"-H", "Authorization: Bearer tok-123",
+		"--proto", protoDir,
+	})
+	_ = pw.Close()
+	os.Stdout = oldStdout
+	outBytes, _ := io.ReadAll(pr)
+
+	if callErr != nil {
+		t.Fatalf("RunCall failed: %v", callErr)
+	}
+	if gotPath != "/rpc/app.greet.Greeter/SayHello" {
+		t.Fatalf("got path %q, want /rpc/app.greet.Greeter/SayHello", gotPath)
+	}
+	if gotAuth != "Bearer tok-123" {
+		t.Fatalf("got auth %q, want Bearer tok-123", gotAuth)
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(outBytes, &decoded); err != nil || decoded["message"] != "world" {
+		t.Fatalf("unexpected stdout JSON (%v):\n%s", err, string(outBytes))
 	}
 }

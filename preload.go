@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"html"
 	"log/slog"
 	"net/http"
@@ -98,8 +99,8 @@ type PreloadEngineConfig struct {
 	Dispatcher     *Dispatcher
 	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
-	HtmlPath       string   // built index.html template (defaults to "<PublicDir>/index.html")
-	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
+	HtmlPath       string        // built index.html template (defaults to "<PublicDir>/index.html")
+	PublicDir      string        // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
 	SkipPrefixes   []string      // extra path prefixes excluded from SPA HTML fallback
 	AllowedMethods []string      // optional allowlist of read-only RPC methods permitted during preload
 	PreloadTimeout time.Duration // max execution time per preload batch (defaults to 2s)
@@ -107,20 +108,20 @@ type PreloadEngineConfig struct {
 
 // PreloadEngine handles route-based binary RPC preloading and early-flushed HTML serving.
 type PreloadEngine struct {
-	routes            []compiledRoute
-	globalInline      []RpcSpec
-	globalParallel    []RpcSpec
-	globalMethodsJS   []byte
-	dispatcher        *Dispatcher
-	buildRequest      func(method string, params map[string]string) (proto.Message, error)
-	headFunc          func(r *http.Request, pattern string, params map[string]string) PageMeta
-	skipPrefixes      []string
-	allowedMethods    map[string]struct{}
-	preloadTimeout    time.Duration
-	headPrefix        []byte
-	headSuffix        []byte
-	staticHTML        []byte
-	staticFiles       map[string]string // "/favicon.ico" -> "public/favicon.ico"
+	routes          []compiledRoute
+	globalInline    []RpcSpec
+	globalParallel  []RpcSpec
+	globalMethodsJS []byte
+	dispatcher      *Dispatcher
+	buildRequest    func(method string, params map[string]string) (proto.Message, error)
+	headFunc        func(r *http.Request, pattern string, params map[string]string) PageMeta
+	skipPrefixes    []string
+	allowedMethods  map[string]struct{}
+	preloadTimeout  time.Duration
+	headPrefix      []byte
+	headSuffix      []byte
+	staticHTML      []byte
+	staticFiles     map[string]string // "/favicon.ico" -> "public/favicon.ico"
 
 	mu      sync.Mutex
 	pending map[string]*pendingPreload
@@ -156,6 +157,11 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 
 	var globalInline, globalParallel []RpcSpec
 	for _, spec := range config.GlobalRpcs {
+		if allowed != nil {
+			if _, ok := allowed[spec.Method]; !ok {
+				continue
+			}
+		}
 		if spec.Inline {
 			globalInline = append(globalInline, spec)
 		} else {
@@ -172,7 +178,7 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 	slices.SortFunc(sorted, compareRouteSpec)
 	compiled := make([]compiledRoute, len(sorted))
 	for i, spec := range sorted {
-		compiled[i] = compileRoute(spec, globalInline, globalParallel)
+		compiled[i] = compileRoute(spec, globalInline, globalParallel, allowed)
 	}
 
 	return &PreloadEngine{
@@ -221,7 +227,7 @@ func indexRootStaticFiles(publicDir string) map[string]string {
 	return files
 }
 
-func compileRoute(spec RouteSpec, globalInline, globalParallel []RpcSpec) compiledRoute {
+func compileRoute(spec RouteSpec, globalInline, globalParallel []RpcSpec, allowed map[string]struct{}) compiledRoute {
 	parts := splitPattern(spec.Pattern)
 	segs := make([]compiledSegment, len(parts))
 	hasParams := false
@@ -238,6 +244,11 @@ func compileRoute(spec RouteSpec, globalInline, globalParallel []RpcSpec) compil
 	inlineRpcs := slices.Clone(globalInline)
 	parallelRpcs := slices.Clone(globalParallel)
 	for _, r := range spec.Rpcs {
+		if allowed != nil {
+			if _, ok := allowed[r.Method]; !ok {
+				continue
+			}
+		}
 		if r.Inline {
 			inlineRpcs = append(inlineRpcs, r)
 		} else {
@@ -258,25 +269,25 @@ func buildPreloadMethodsJS(specs []RpcSpec) []byte {
 	if len(specs) == 0 {
 		return nil
 	}
-	var b strings.Builder
-	b.WriteString("window.__PRELOAD_METHODS__=[")
+	methods := make([]string, 0, len(specs))
 	seen := make(map[string]struct{}, len(specs))
-	first := true
 	for _, s := range specs {
 		if _, dup := seen[s.Method]; dup {
 			continue
 		}
 		seen[s.Method] = struct{}{}
-		if !first {
-			b.WriteByte(',')
-		}
-		first = false
-		b.WriteByte('"')
-		b.WriteString(strings.ReplaceAll(strings.ReplaceAll(s.Method, `\`, `\\`), `"`, `\"`))
-		b.WriteByte('"')
+		methods = append(methods, s.Method)
 	}
-	b.WriteString("];")
-	return []byte(b.String())
+	// json.Marshal escapes '<', '>', '&' as \u003c/\u003e/\u0026 so </script> cannot break out.
+	raw, err := json.Marshal(methods)
+	if err != nil {
+		return nil
+	}
+	out := make([]byte, 0, len("window.__PRELOAD_METHODS__=")+len(raw)+1)
+	out = append(out, "window.__PRELOAD_METHODS__="...)
+	out = append(out, raw...)
+	out = append(out, ';')
+	return out
 }
 
 func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
@@ -565,8 +576,10 @@ func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	ctx, cancel := context.WithTimeout(r.Context(), p.preloadTimeout)
+	defer cancel()
 	bp := getBuf(0)
-	out, cookies := p.executeSpecsBytes(r, specs, routeParams, routeQuery, *bp)
+	out, cookies := p.executeSpecsBytes(r.WithContext(ctx), specs, routeParams, routeQuery, *bp)
 	*bp = out
 	for _, c := range cookies {
 		w.Header().Add("Set-Cookie", c)
@@ -799,7 +812,7 @@ func matchCompiled(r *compiledRoute, trimmedPath string) (map[string]string, boo
 }
 
 func matchPattern(pattern, path string) (map[string]string, bool) {
-	r := compileRoute(RouteSpec{Pattern: pattern}, nil, nil)
+	r := compileRoute(RouteSpec{Pattern: pattern}, nil, nil, nil)
 	if idx := strings.IndexAny(path, "?#"); idx != -1 {
 		path = path[:idx]
 	}

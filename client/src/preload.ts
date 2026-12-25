@@ -1,5 +1,11 @@
 import type { StoreRegistry } from "./registry";
-import type { RpcCallOptions, RpcTransport } from "./rpcTransport";
+import {
+  createDeadlineSignal,
+  makeAbortError,
+  raceWithSignal,
+  type RpcCallOptions,
+  type RpcTransport,
+} from "./rpcTransport";
 import type { DecodedRpc } from "./store";
 
 declare global {
@@ -153,12 +159,13 @@ export function readInlinePreloads(
  * without requiring StoreRegistry or generated decoder maps.
  */
 export function withPreload(transport: RpcTransport): RpcTransport {
-  const pendingMethods = new Set<string>(
-    typeof window !== "undefined" && Array.isArray(window.__PRELOAD_METHODS__)
-      ? window.__PRELOAD_METHODS__
-      : [],
-  );
-  if (typeof window !== "undefined") {
+  const hasWin = typeof window !== "undefined";
+  const methodsHint = hasWin ? window.__PRELOAD_METHODS__ : undefined;
+  const hasExplicitMethods = Array.isArray(methodsHint);
+  const pendingMethods = new Set<string>(hasExplicitMethods ? methodsHint : []);
+  // In Vite dev mode (gappPreloadPlugin), __PRELOAD__ is injected without __PRELOAD_METHODS__.
+  let unknownMethods = !hasExplicitMethods && hasWin && window.__PRELOAD__ !== undefined;
+  if (hasWin) {
     delete window.__PRELOAD_METHODS__;
   }
 
@@ -174,16 +181,27 @@ export function withPreload(transport: RpcTransport): RpcTransport {
         ? pending
             .then((buf) => {
               const byMethod = new Map<string, RawPreloadFrame[]>();
-              if (!buf || buf.byteLength === 0) return byMethod;
-              for (const frame of parseRawFrames(buf)) {
-                const list = byMethod.get(frame.method);
-                if (list) list.push(frame);
-                else byMethod.set(frame.method, [frame]);
+              if (buf && buf.byteLength > 0) {
+                for (const frame of parseRawFrames(buf)) {
+                  const list = byMethod.get(frame.method);
+                  if (list) list.push(frame);
+                  else byMethod.set(frame.method, [frame]);
+                }
+              }
+              if (unknownMethods) {
+                unknownMethods = false;
+                for (const m of byMethod.keys()) pendingMethods.add(m);
               }
               return byMethod;
             })
-            .catch(() => new Map<string, RawPreloadFrame[]>())
-        : Promise.resolve(new Map<string, RawPreloadFrame[]>());
+            .catch(() => {
+              unknownMethods = false;
+              return new Map<string, RawPreloadFrame[]>();
+            })
+        : Promise.resolve().then(() => {
+            unknownMethods = false;
+            return new Map<string, RawPreloadFrame[]>();
+          });
     }
     return batchPromise;
   };
@@ -197,22 +215,22 @@ export function withPreload(transport: RpcTransport): RpcTransport {
     ): Promise<Uint8Array> {
       const fullMethod =
         service && !method.includes("/") ? `${service}/${method}` : method;
-      if (!pendingMethods.has(fullMethod)) {
+      if (!unknownMethods && !pendingMethods.has(fullMethod)) {
         return transport.request(service, method, data, options);
       }
 
-      const batch = await loadBatch();
-      if (options?.signal?.aborted) {
-        throw (
-          options.signal.reason ??
-          Object.assign(new Error("The operation was aborted."), {
-            name: "AbortError",
-          })
-        );
+      const timeoutMs = options?.timeoutMs ?? 0;
+      const startMs = timeoutMs > 0 ? Date.now() : 0;
+      const { signal, cleanup } = createDeadlineSignal(options?.signal, timeoutMs);
+      let batch: Map<string, RawPreloadFrame[]>;
+      try {
+        batch = await raceWithSignal(loadBatch(), signal);
+      } finally {
+        cleanup();
       }
 
       const entries = batch.get(fullMethod);
-      if (entries) {
+      if (entries && entries.length > 0) {
         const idx = entries.findIndex((e) => bytesEqual(e.req, data));
         if (idx !== -1) {
           const [hit] = entries.splice(idx, 1);
@@ -222,8 +240,20 @@ export function withPreload(transport: RpcTransport): RpcTransport {
           }
           return hit!.resp;
         }
+      } else {
+        pendingMethods.delete(fullMethod);
       }
-      pendingMethods.delete(fullMethod);
+
+      if (timeoutMs > 0) {
+        const remaining = timeoutMs - (Date.now() - startMs);
+        if (remaining <= 0) {
+          throw makeAbortError("TimeoutError", "The operation timed out.");
+        }
+        return transport.request(service, method, data, {
+          ...options,
+          timeoutMs: remaining,
+        });
+      }
       return transport.request(service, method, data, options);
     },
   };

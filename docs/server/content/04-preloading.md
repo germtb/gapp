@@ -61,7 +61,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 You do **not** have to use gapp's `Store` or `Router` to benefit from binary preloading:
 
 - Wrap your transport with `withPreload(transport)` — it reads `window.__PRELOAD_METHODS__` and intercepts matching calls one-shot from the in-flight `/__preload` binary batch with zero generated decoder maps.
-- Use `readInlinePreloads(requestDecoders, responseDecoders)` before `createRoot().render()` to seed external caches (e.g. `queryClient.setQueryData(...)`) synchronously on frame 0.
+- Use `readInline()` from `./generated/preload` (or `readInlinePreloads(requestDecoders, responseDecoders)`) before `createRoot().render()` to seed external caches (e.g. `queryClient.setQueryData(...)`) synchronously on frame 0.
 - Declare preload routes directly in `gapp.json` under `"preloads"` if you use TanStack Router or React Router instead of gapp's route scanner.
 
 ## HTML templates, SEO, timeouts & multi-replica notes

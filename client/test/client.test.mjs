@@ -1578,6 +1578,82 @@ test("withPreload wraps RpcTransport one-shot for framework-agnostic clients (Ta
   }
 });
 
+test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserves unmatched frames, and wakes on abort/timeout", async () => {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+
+  // 1. Vite dev mode: __PRELOAD__ present, __PRELOAD_METHODS__ undefined
+  const devBuf = encodeBinaryBatch([
+    { method: "app.Posts/GetPost", req: "slug=42", resp: "preloaded-42" },
+  ]);
+  globalThis.window = { __PRELOAD__: Promise.resolve(devBuf) };
+  try {
+    const netCalls = [];
+    const transport = withPreload({
+      async request(service, method, data, options) {
+        netCalls.push({ service, method, req: dec.decode(data), timeoutMs: options?.timeoutMs });
+        return enc.encode(`net:${method}:${dec.decode(data)}`);
+      },
+    });
+
+    // Param mismatch first must NOT discard preloaded slug=42 frame
+    const pinned = await transport.request("app.Posts", "GetPost", enc.encode("slug=pinned"));
+    assert.equal(dec.decode(pinned), "net:GetPost:slug=pinned");
+    assert.equal(netCalls.length, 1);
+
+    // Preloaded slug=42 still hits!
+    const post42 = await transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
+    assert.equal(dec.decode(post42), "preloaded-42");
+    assert.equal(netCalls.length, 1);
+
+    // Unrelated method after batch settles goes straight to network
+    const other = await transport.request("app.Users", "GetMe", enc.encode(""));
+    assert.equal(dec.decode(other), "net:GetMe:");
+    assert.equal(netCalls.length, 2);
+  } finally {
+    delete globalThis.window;
+  }
+
+  // 2. Caller abort & timeoutMs wake immediately while __PRELOAD__ is still pending
+  let releaseBatch;
+  const neverSettles = new Promise((resolve) => {
+    releaseBatch = resolve;
+  });
+  globalThis.window = {
+    __PRELOAD_METHODS__: ["app.Posts/Slow"],
+    __PRELOAD__: neverSettles,
+  };
+  try {
+    const transport = withPreload({
+      async request() {
+        return enc.encode("net");
+      },
+    });
+
+    // Caller AbortSignal wakes immediately
+    const ac = new AbortController();
+    const t0 = Date.now();
+    setTimeout(() => ac.abort(new Error("user-cancelled")), 15);
+    await assert.rejects(
+      () => transport.request("app.Posts", "Slow", enc.encode(""), { signal: ac.signal }),
+      /user-cancelled/,
+    );
+    assert.ok(Date.now() - t0 < 150, "abort should wake immediately without waiting on __PRELOAD__");
+
+    // Caller timeoutMs wakes immediately
+    const t1 = Date.now();
+    await assert.rejects(
+      () => transport.request("app.Posts", "Slow", enc.encode(""), { timeoutMs: 25 }),
+      (err) => err?.name === "TimeoutError",
+    );
+    assert.ok(Date.now() - t1 < 150, "timeoutMs should wake immediately without waiting on __PRELOAD__");
+
+    releaseBatch(null);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test("hydratePreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([

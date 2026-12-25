@@ -39,7 +39,8 @@ func RunCall(args []string) error {
 	var headers headerFlags
 	fs.Var(&headers, "H", "Extra HTTP header (repeatable, e.g. -H 'Authorization: Bearer tok')")
 
-	if err := fs.Parse(args); err != nil {
+	valueFlags := map[string]bool{"project": true, "proto": true, "timeout": true, "H": true}
+	if err := fs.Parse(reorderCallArgs(args, valueFlags)); err != nil {
 		return err
 	}
 	pos := fs.Args()
@@ -47,7 +48,7 @@ func RunCall(args []string) error {
 		return fmt.Errorf("usage: gapp call [--project dir] [--proto path] [-H 'Key: Val'] <base-url> <pkg.Service/Method> [json-body]")
 	}
 
-	baseURL := strings.TrimRight(pos[0], "/")
+	baseURL := strings.TrimSuffix(strings.TrimRight(pos[0], "/"), "/rpc")
 	methodRef := strings.TrimPrefix(pos[1], "/")
 	jsonBody := "{}"
 	if len(pos) == 3 && strings.TrimSpace(pos[2]) != "" {
@@ -125,6 +126,30 @@ func RunCall(args []string) error {
 	}
 	fmt.Println(string(outJSON))
 	return nil
+}
+
+func reorderCallArgs(args []string, valueFlags map[string]bool) []string {
+	flags := make([]string, 0, len(args))
+	pos := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			pos = append(pos, args[i:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			name := strings.TrimLeft(arg, "-")
+			name, _, hasEq := strings.Cut(name, "=")
+			flags = append(flags, arg)
+			if !hasEq && valueFlags[name] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		pos = append(pos, arg)
+	}
+	return append(flags, pos...)
 }
 
 func resolveProtoMethod(protoPath, methodRef string) (protoreflect.MethodDescriptor, error) {
