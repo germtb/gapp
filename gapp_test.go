@@ -690,3 +690,42 @@ func TestPreloadGlobalInlineAndParallel(t *testing.T) {
 		t.Fatalf("expected only parallel HallOfFame, got %+v", pEntries)
 	}
 }
+
+func TestResponseHeaderAndSetCookieHelpers(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "cards.Account/Login", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		SetCookie(ctx, &http.Cookie{Name: "session", Value: "tok-1", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+		SetCookie(ctx, &http.Cookie{Name: "theme", Value: "dark", Path: "/"})
+		SetResponseHeader(ctx, "X-Custom", "v1")
+		SetResponseHeader(ctx, "Content-Type", "text/plain") // must not override protocol Content-Type
+		if req.Value == "fail" {
+			return nil, ErrUnauthenticated("bad password")
+		}
+		return wrapperspb.String("ok"), nil
+	})
+
+	// Success preserves multiple Set-Cookie headers, custom headers, and application/x-protobuf
+	rec := httptest.NewRecorder()
+	d.ServeHTTP(rec, newRpcReq("/rpc/cards.Account/Login", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/x-protobuf" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	if rec.Header().Get("X-Custom") != "v1" {
+		t.Fatalf("X-Custom = %q", rec.Header().Get("X-Custom"))
+	}
+	cookies := rec.Header().Values("Set-Cookie")
+	if len(cookies) != 2 || !strings.Contains(cookies[0], "session=tok-1") || !strings.Contains(cookies[0], "HttpOnly") || !strings.Contains(cookies[1], "theme=dark") {
+		t.Fatalf("cookies = %v", cookies)
+	}
+
+	// Error response also preserves response headers (e.g. clearing an expired cookie on 401)
+	failBody, _ := proto.Marshal(wrapperspb.String("fail"))
+	recErr := httptest.NewRecorder()
+	d.ServeHTTP(recErr, newRpcReq("/rpc/cards.Account/Login", failBody))
+	if recErr.Code != http.StatusUnauthorized || len(recErr.Header().Values("Set-Cookie")) != 2 || recErr.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("err response: code=%d ct=%q cookies=%v", recErr.Code, recErr.Header().Get("Content-Type"), recErr.Header().Values("Set-Cookie"))
+	}
+}

@@ -89,14 +89,49 @@ func putBuf(bp *[]byte) {
 	}
 }
 
-type rpcMethodKeyType struct{}
+type rpcMetaKeyType struct{}
 
-var rpcMethodKey = rpcMethodKeyType{}
+var rpcMetaKey = rpcMetaKeyType{}
+
+type rpcMeta struct {
+	method     string
+	respHeader http.Header
+}
 
 // RpcMethod returns the RPC method name stored in ctx during dispatch.
 func RpcMethod(ctx context.Context) string {
-	m, _ := ctx.Value(rpcMethodKey).(string)
-	return m
+	m, _ := ctx.Value(rpcMetaKey).(rpcMeta)
+	return m.method
+}
+
+// ResponseHeader returns the outgoing HTTP response headers for the current RPC,
+// or nil when invoked outside an HTTP RPC request (e.g. during preloading).
+func ResponseHeader(ctx context.Context) http.Header {
+	m, _ := ctx.Value(rpcMetaKey).(rpcMeta)
+	return m.respHeader
+}
+
+// SetResponseHeader sets (replaces) a header on the outgoing HTTP RPC response.
+func SetResponseHeader(ctx context.Context, key, value string) {
+	if h := ResponseHeader(ctx); h != nil && !strings.EqualFold(key, "Content-Type") {
+		h.Set(key, value)
+	}
+}
+
+// AddResponseHeader appends a header on the outgoing HTTP RPC response (preserves multiple Set-Cookie headers).
+func AddResponseHeader(ctx context.Context, key, value string) {
+	if h := ResponseHeader(ctx); h != nil && !strings.EqualFold(key, "Content-Type") {
+		h.Add(key, value)
+	}
+}
+
+// SetCookie appends a Set-Cookie header to the outgoing HTTP RPC response.
+func SetCookie(ctx context.Context, cookie *http.Cookie) {
+	if h := ResponseHeader(ctx); h != nil && cookie != nil {
+		if v := cookie.String(); v != "" {
+			h.Add("Set-Cookie", v)
+		}
+	}
 }
 
 // Handler handles a raw RPC call and returns serialized protobuf bytes or an error.
@@ -318,7 +353,7 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	clear(dw.header)
 	defer discardWriterPool.Put(dw)
 
-	req := r.WithContext(context.WithValue(r.Context(), rpcMethodKey, method))
+	req := r.WithContext(context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method}))
 	out, err = d.chain(dw, req, body)
 	if observe {
 		if err != nil {
@@ -512,11 +547,13 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("Handling RPC", "method", method)
 	}
 
-	// Zero-alloc marshal fast path when no middleware wraps the handler
+	ctx := context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method, respHeader: w.Header()})
+
+	// Fast path when no middleware wraps the handler
 	if len(d.middlewares) == 0 {
 		if fh, ok := d.fastHandlers[method]; ok {
 			respBp := getBuf(0)
-			out, err := fh(r.Context(), body, *respBp)
+			out, err := fh(ctx, body, *respBp)
 			if err != nil {
 				putBuf(respBp)
 				writeHandlerError(w, method, len(body), err)
@@ -539,7 +576,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	req := r.WithContext(context.WithValue(r.Context(), rpcMethodKey, method))
+	req := r.WithContext(ctx)
 	responseBytes, err := d.chain(w, req, body)
 	if err != nil {
 		writeHandlerError(w, method, len(body), err)

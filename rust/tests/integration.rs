@@ -538,3 +538,57 @@ async fn preload_global_inline_and_parallel_overlap() {
     assert!(bin_str.contains("cards.Events/HallOfFame"));
     assert!(!bin_str.contains("cards.Account/GetMe"));
 }
+
+#[tokio::test]
+async fn rpc_response_headers_and_multiple_set_cookies() {
+    let mut d = Dispatcher::new();
+    d.handle("cards.Account/Login", |ctx, req: StrMsg| async move {
+        ctx.set_cookie("session=tok-1; Path=/; HttpOnly; SameSite=Lax");
+        ctx.set_cookie("theme=dark; Path=/");
+        ctx.set_response_header(
+            header::HeaderName::from_static("x-custom"),
+            header::HeaderValue::from_static("v1"),
+        );
+        // Must not overwrite protocol Content-Type
+        ctx.set_response_header(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/plain"),
+        );
+        if req.value == "fail" {
+            return Err(RpcError::unauthenticated("bad password"));
+        }
+        Ok(StrMsg { value: "ok".into() })
+    });
+    let app = GappApp::new(d.into_shared()).compression(false).into_router();
+
+    let resp = app
+        .clone()
+        .oneshot(rpc_post("/rpc/cards.Account/Login", &StrMsg::default()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get(header::CONTENT_TYPE).unwrap(), "application/x-protobuf");
+    assert_eq!(resp.headers().get("x-custom").unwrap(), "v1");
+    let cookies: Vec<&str> = resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        cookies,
+        vec![
+            "session=tok-1; Path=/; HttpOnly; SameSite=Lax",
+            "theme=dark; Path=/",
+        ]
+    );
+
+    // Error response preserves Set-Cookie headers and application/json Content-Type
+    let resp_err = app
+        .oneshot(rpc_post("/rpc/cards.Account/Login", &StrMsg { value: "fail".into() }))
+        .await
+        .unwrap();
+    assert_eq!(resp_err.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(resp_err.headers().get(header::CONTENT_TYPE).unwrap(), "application/json");
+    assert_eq!(resp_err.headers().get_all(header::SET_COOKIE).iter().count(), 2);
+}

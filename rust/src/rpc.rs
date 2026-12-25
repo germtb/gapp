@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -58,6 +58,30 @@ pub struct RpcContext {
     pub method: String,
     pub headers: HeaderMap,
     pub extensions: Extensions,
+    response_headers: Arc<Mutex<HeaderMap>>,
+}
+
+impl RpcContext {
+    /// Sets (replaces) a header on the outgoing HTTP RPC response.
+    pub fn set_response_header(&self, name: HeaderName, value: HeaderValue) {
+        if let Ok(mut h) = self.response_headers.lock() {
+            h.insert(name, value);
+        }
+    }
+
+    /// Appends a header on the outgoing HTTP RPC response (preserves multiple `Set-Cookie` headers).
+    pub fn append_response_header(&self, name: HeaderName, value: HeaderValue) {
+        if let Ok(mut h) = self.response_headers.lock() {
+            h.append(name, value);
+        }
+    }
+
+    /// Appends a `Set-Cookie` header value to the outgoing HTTP RPC response.
+    pub fn set_cookie(&self, cookie: impl AsRef<str>) {
+        if let Ok(val) = HeaderValue::from_str(cookie.as_ref()) {
+            self.append_response_header(header::SET_COOKIE, val);
+        }
+    }
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -195,7 +219,7 @@ impl Dispatcher {
         method: String,
         body: Bytes,
     ) -> Result<Bytes, RpcError> {
-        let (res, _) = self
+        let (res, _, _) = self
             .invoke_observed(headers, extensions, method, body, RpcSource::Http)
             .await;
         res
@@ -208,11 +232,12 @@ impl Dispatcher {
         method: String,
         body: Bytes,
         source: RpcSource,
-    ) -> (Result<Bytes, RpcError>, RpcEvent) {
+    ) -> (Result<Bytes, RpcError>, HeaderMap, RpcEvent) {
         let start = Instant::now();
         let request_bytes = body.len();
         let request_id = extract_request_id(&headers);
         let resolved = self.resolve_method(&method);
+        let response_headers = Arc::new(Mutex::new(HeaderMap::new()));
 
         let this = Arc::clone(self);
         let mut chain: RawHandler = Arc::new(move |ctx, body| {
@@ -227,6 +252,7 @@ impl Dispatcher {
             method,
             headers,
             extensions,
+            response_headers: Arc::clone(&response_headers),
         };
 
         let result = match AssertUnwindSafe(chain(ctx, body)).catch_unwind().await {
@@ -250,7 +276,11 @@ impl Dispatcher {
             request_id,
         };
         self.emit(&event);
-        (result, event)
+        let out_headers = response_headers
+            .lock()
+            .map(|mut h| std::mem::take(&mut *h))
+            .unwrap_or_default();
+        (result, out_headers, event)
     }
 
     fn emit(&self, event: &RpcEvent) {
@@ -357,7 +387,7 @@ impl Dispatcher {
             }
         };
 
-        let (result, event) = self
+        let (result, resp_headers, event) = self
             .invoke_observed(
                 parts.headers,
                 parts.extensions,
@@ -379,6 +409,17 @@ impl Dispatcher {
             }
             Err(rpc_err) => rpc_err.into_response(),
         };
+        let mut last_name: Option<HeaderName> = None;
+        for (name, val) in resp_headers {
+            if let Some(n) = name {
+                last_name = Some(n);
+            }
+            if let Some(n) = &last_name
+                && *n != header::CONTENT_TYPE
+            {
+                resp.headers_mut().append(n.clone(), val);
+            }
+        }
         resp.extensions_mut().insert(event);
         with_cors(resp)
     }

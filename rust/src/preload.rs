@@ -470,7 +470,7 @@ impl PreloadEngine {
             extend(headers, &mut ext);
         }
 
-        let (res, _) = dispatcher
+        let (res, _, _) = dispatcher
             .invoke_observed(
                 headers.clone(),
                 ext,
