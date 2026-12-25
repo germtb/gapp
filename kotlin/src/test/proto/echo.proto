@@ -1,0 +1,8 @@
+syntax = "proto3";
+package test.echo;
+option java_package = "dev.gapp.testproto";
+option java_multiple_files = true;
+
+message EchoMsg {
+  string text = 1;
+}

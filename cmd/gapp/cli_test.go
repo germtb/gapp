@@ -634,4 +634,45 @@ func main() {
 			t.Fatalf("Swift stream codegen missing %q:\n%s", want, swiftOut)
 		}
 	}
+
+	// 5. Kotlin service codegen (unary + bidi + server-streaming) + add client android
+	ktOut := codegen.GenerateKotlinService(req, []string{"chat.proto"}, codegen.KotlinOptions{Package: "com.example.chat"})
+	for _, want := range []string{
+		"package com.example.chat",
+		"class ChatClient(val client: GappClient)",
+		"fun connect(",
+		"GappWebSocket<app.chat.ChatOuterClass.ServerEvent, app.chat.ChatOuterClass.ClientEvent>",
+		"fun watch(",
+		"initialMessage = request",
+		`"app.chat.Chat/Connect"`,
+	} {
+		if !strings.Contains(ktOut, want) {
+			t.Fatalf("Kotlin stream codegen missing %q:\n%s", want, ktOut)
+		}
+	}
+
+	androidProj := filepath.Join(t.TempDir(), "droid-app")
+	_ = os.MkdirAll(filepath.Join(androidProj, "proto"), 0755)
+	_ = os.MkdirAll(filepath.Join(androidProj, "server"), 0755)
+	_ = os.WriteFile(filepath.Join(androidProj, "proto", "service.proto"), []byte(`syntax = "proto3";
+package droid;
+option java_multiple_files = true;
+message Item { string id = 1; }
+message GetItemsRequest {}
+message GetItemsResponse { repeated Item items = 1; }
+service AppService { rpc GetItems(GetItemsRequest) returns (GetItemsResponse); }
+`), 0644)
+	if err := cmd.RunAdd([]string{"client", "android", "--project", androidProj, "--no-install"}); err != nil {
+		t.Fatalf("gapp add client android failed: %v", err)
+	}
+	if err := cmd.RunCodegen([]string{"--project", androidProj, "--client", "android"}); err != nil {
+		t.Fatalf("gapp codegen --client android failed: %v", err)
+	}
+	ktSvcRaw, err := os.ReadFile(filepath.Join(androidProj, "android", "src", "main", "kotlin", "generated", "GappService.kt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ktSvcRaw), "suspend fun getItems(") || !strings.Contains(string(ktSvcRaw), "droid.GetItemsResponse") {
+		t.Fatalf("unexpected generated GappService.kt:\n%s", string(ktSvcRaw))
+	}
 }

@@ -92,7 +92,7 @@
         "properties": {
           "lang": {
             "type": "string",
-            "enum": ["ts", "swift"],
+            "enum": ["ts", "swift", "kotlin"],
             "description": "Client target language."
           },
           "dir": {
@@ -102,6 +102,10 @@
           "out": {
             "type": "string",
             "description": "Generated client code output directory."
+          },
+          "package": {
+            "type": "string",
+            "description": "Kotlin: package name for generated GappService.kt."
           },
           "routes": {
             "type": "string",

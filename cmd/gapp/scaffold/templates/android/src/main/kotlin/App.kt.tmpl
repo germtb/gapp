@@ -1,0 +1,12 @@
+package <<.ProtoPackage>>
+
+import dev.gapp.GappClient
+import kotlinx.coroutines.runBlocking
+
+fun main() = runBlocking {
+    val client = GappClient(baseUrl = "http://localhost:8080")
+<<if .WithStarterDemo>>    val api = AppServiceClient(client)
+    val resp = api.getItems()
+    println("Loaded ${resp.itemsCount} items")
+<<else>>    println("Connected gapp Kotlin client to ${client.baseUrl}")
+<<end>>}

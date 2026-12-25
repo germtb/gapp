@@ -28,11 +28,12 @@ type ServerConfig struct {
 	BTreeMap        []string          `json:"btreeMap,omitempty"`        // Rust: proto paths using BTreeMap
 }
 
-// ClientConfig configures one named client target in gapp.json (e.g. "web", "admin", "ios").
+// ClientConfig configures one named client target in gapp.json (e.g. "web", "admin", "ios", "android").
 type ClientConfig struct {
-	Lang           string            `json:"lang"`                     // "ts" | "swift"
+	Lang           string            `json:"lang"`                     // "ts" | "swift" | "kotlin"
 	Dir            string            `json:"dir,omitempty"`            // client root directory
 	Out            string            `json:"out,omitempty"`            // generated output directory
+	Package        string            `json:"package,omitempty"`        // Kotlin: package name for GappService.kt
 	Routes         *string           `json:"routes,omitempty"`         // TS routes dir (nil -> "<dir>/src/routes"; "" disables preload scanning)
 	Protos         []string          `json:"protos,omitempty"`         // optional subset of .proto files (transitive imports included automatically)
 	Options        []string          `json:"options,omitempty"`        // extra/override protoc plugin options
@@ -71,6 +72,7 @@ type resolvedClient struct {
 	Lang           string
 	Dir            string
 	Out            string
+	Package        string
 	Routes         string
 	Protos         []string
 	Options        []string
@@ -205,8 +207,8 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 		slices.Sort(names)
 		for _, name := range names {
 			c := cfg.Clients[name]
-			if c.Lang != "ts" && c.Lang != "swift" {
-				return resolvedLayout{}, fmt.Errorf("client %q: unsupported lang %q (supported: ts, swift)", name, c.Lang)
+			if c.Lang != "ts" && c.Lang != "swift" && c.Lang != "kotlin" {
+				return resolvedLayout{}, fmt.Errorf("client %q: unsupported lang %q (supported: ts, swift, kotlin)", name, c.Lang)
 			}
 			dir := resolveFromRoot(projectDir, c.Dir)
 			out := resolveFromRoot(projectDir, c.Out)
@@ -232,12 +234,20 @@ func loadProjectLayout(projectDir string) (resolvedLayout, error) {
 				if out == "" {
 					return resolvedLayout{}, fmt.Errorf("client %q: must specify dir or out", name)
 				}
+			case "kotlin":
+				if out == "" && dir != "" {
+					out = filepath.Join(dir, "src", "main", "kotlin", "generated")
+				}
+				if out == "" {
+					return resolvedLayout{}, fmt.Errorf("client %q: must specify dir or out", name)
+				}
 			}
 			clients = append(clients, resolvedClient{
 				Name:           name,
 				Lang:           c.Lang,
 				Dir:            dir,
 				Out:            out,
+				Package:        c.Package,
 				Routes:         routes,
 				Protos:         c.Protos,
 				Options:        c.Options,

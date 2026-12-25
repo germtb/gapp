@@ -24,6 +24,7 @@ func RunCodegen(args []string) error {
 	rustOutFlag := fs.String("rust-out", "", "Rust server output directory override")
 	tsOutFlag := fs.String("ts-out", "", "TypeScript client output directory override")
 	swiftOutFlag := fs.String("swift-out", "", "Swift client output directory override")
+	kotlinOutFlag := fs.String("kotlin-out", "", "Kotlin client output directory override")
 	routesDirFlag := fs.String("routes-dir", "", "Routes directory override for preload scanning")
 	preloadOutFlag := fs.String("preload-out", "", "Preload routes output path override")
 	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes, skip proto compilation")
@@ -100,6 +101,19 @@ func RunCodegen(args []string) error {
 		}
 		if !updated {
 			clients = append(clients, resolvedClient{Name: "swift", Lang: "swift", Out: *swiftOutFlag})
+		}
+	}
+	if setFlags["kotlin-out"] {
+		updated := false
+		for i := range clients {
+			if clients[i].Lang == "kotlin" {
+				clients[i].Out = *kotlinOutFlag
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			clients = append(clients, resolvedClient{Name: "android", Lang: "kotlin", Out: *kotlinOutFlag})
 		}
 	}
 	if *clientFlag != "" {
@@ -308,6 +322,19 @@ func RunCodegen(args []string) error {
 				swiftKeep["GappService.swift"] = struct{}{}
 				_ = codegen.CleanStaleGenerated(client.Out, []string{".swift"}, swiftKeep)
 				printOK(fmt.Sprintf("Client %s (swift) → %s", client.Name, client.Out))
+
+			case "kotlin":
+				if err := os.MkdirAll(client.Out, 0755); err != nil {
+					return err
+				}
+				svcKt := codegen.GenerateKotlinService(clientReq, clientProtos, codegen.KotlinOptions{
+					Package: client.Package,
+				})
+				if _, err := codegen.WriteFileIfChanged(filepath.Join(client.Out, "GappService.kt"), []byte(svcKt)); err != nil {
+					printErr("Client "+client.Name+" (kotlin)", err.Error())
+					return err
+				}
+				printOK(fmt.Sprintf("Client %s (kotlin) → %s", client.Name, client.Out))
 			}
 		}
 	}

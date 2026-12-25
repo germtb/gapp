@@ -27,11 +27,11 @@ go install github.com/germtb/gapp/cmd/gapp@v0.7.0
 # Go server + React web client
 gapp init myapp --server go --clients react
 
-# Rust server + React web + iOS SwiftUI client
-gapp init myapp --server rust --clients react,ios
+# Rust server + React web + iOS & Android clients
+gapp init myapp --server rust --clients react,ios,android
 
-# Server + iOS SwiftUI client only (no web)
-gapp init myapp --server go --clients ios
+# Server + native mobile clients only (no web)
+gapp init myapp --server go --clients ios,android
 ```
 
 ## Add clients later
@@ -40,6 +40,7 @@ You can add a new client to any existing project at any time — `gapp add clien
 
 ```bash
 gapp add client ios
+gapp add client android
 gapp add client react --name admin --dir admin
 ```
 

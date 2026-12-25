@@ -63,7 +63,7 @@ Usage:
 
 Commands:
   init <name>              Create a new gapp project
-  add client <kind>        Add a new client (react, vanilla, ios) to an existing project
+  add client <kind>        Add a new client (react, vanilla, ios, android) to an existing project
   codegen                  Run proto codegen for server and all configured clients
   run [path]               Start gapp server and web client dev server
   build [path]             Build for production
@@ -72,12 +72,12 @@ Commands:
 
 Init Options:
   --server go|rust         Server language (default: go)
-  --clients <list>         Comma-separated clients: react, vanilla, ios (default: react with -y)
+  --clients <list>         Comma-separated clients: react, vanilla, ios, android (default: react with -y)
   --module <path>          Go module path (default: project name)
   -y                       Skip confirmation, use defaults
 
 Add Client Options:
-  --name <name>            Client key in gapp.json (default: web or ios)
+  --name <name>            Client key in gapp.json (default: web, ios, or android)
   --dir <dir>              Target directory relative to project root
   --project <dir>          Project root directory (default: .)
 
@@ -90,6 +90,7 @@ Codegen Options:
   --rust-out <dir>       Rust server output directory override
   --ts-out <dir>         TypeScript client output directory override
   --swift-out <dir>      Swift client output directory override
+  --kotlin-out <dir>     Kotlin client output directory override
   --routes-dir <dir>     Routes directory override for preload scanning
   --preload-out <path>   Preload routes output path override
   --preload-only         Only regenerate preload routes

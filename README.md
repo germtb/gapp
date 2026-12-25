@@ -22,10 +22,11 @@ go install github.com/germtb/gapp/cmd/gapp@latest
 
 # Create a new project
 gapp init myapp --server go --clients react
-gapp init myapp --server rust --clients react,ios
+gapp init myapp --server rust --clients react,ios,android
 
 # Or add another client later
 gapp add client ios
+gapp add client android
 gapp add client react --name admin --dir admin
 
 # Start development
@@ -85,8 +86,8 @@ createRoot(document.getElementById("root")!).render(<App />);
 
 | Command | Description |
 |---------|-------------|
-| `gapp init <name>` | Create a new project (`--server go\|rust`, `--clients react\|vanilla\|ios[,...]`, `--module`, `-y`) |
-| `gapp add client <kind>` | Add a `react`, `vanilla`, or `ios` client to an existing project (`--name`, `--dir`, `--project`) |
+| `gapp init <name>` | Create a new project (`--server go\|rust`, `--clients react\|vanilla\|ios\|android[,...]`, `--module`, `-y`) |
+| `gapp add client <kind>` | Add a `react`, `vanilla`, `ios`, or `android` client to an existing project (`--name`, `--dir`, `--project`) |
 | `gapp codegen` | Generate code for `server` and all `clients` in `gapp.json` (`--project`, `--client`, `--proto`, `--preload-only`) |
 | `gapp run [path]` | Start gapp server + web dev server with hot reload (`-p`/`--port`, `--client`) |
 | `gapp build [path]` | Build production server + web assets (`-o`, `--client`) |

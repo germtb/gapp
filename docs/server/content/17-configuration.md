@@ -77,9 +77,10 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 
 | Field | Default | Description |
 |---|---|---|
-| `lang` | required | Client target language (`ts` or `swift`) |
+| `lang` | required | Client target language (`ts`, `swift`, or `kotlin`) |
 | `dir` | none | Client root directory (used by `gapp run --client` and `gapp build --client`) |
-| `out` | derived | `<dir>/src/generated` (ts) or `<dir>/Generated` (swift) |
+| `out` | derived | `<dir>/src/generated` (ts), `<dir>/Generated` (swift), or `<dir>/src/main/kotlin/generated` (kotlin) |
+| `package` | proto pkg | Kotlin: package name for generated `GappService.kt` |
 | `routes` | `<dir>/src/routes` | TypeScript routes directory scanned for web HTML preloads (set `""` to opt out) |
 | `protos` | all | Optional subset of `.proto` files for this client (transitive imports included automatically) |
 | `options` | defaults | Extra/override protoc plugin options (`Visibility=Public` default for Swift) |

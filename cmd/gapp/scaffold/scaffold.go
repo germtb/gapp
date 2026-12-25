@@ -19,6 +19,7 @@ const (
 	ClientReact   ClientKind = "react"
 	ClientVanilla ClientKind = "vanilla"
 	ClientIOS     ClientKind = "ios"
+	ClientAndroid ClientKind = "android"
 )
 
 type ServerLang string
@@ -56,6 +57,7 @@ type ProjectConfig struct {
 	GappServerPath  string // absolute path to gapp Go module (dev checkouts only)
 	GappRustPath    string // absolute path to gapp Rust crate (dev checkouts only)
 	GappSwiftPath   string // absolute path to gapp SwiftPM root (dev checkouts only)
+	GappKotlinPath  string // absolute path to gapp Kotlin/Gradle dir (dev checkouts only)
 }
 
 // NormalizeClientSpec validates kind and fills default Name and Dir.
@@ -79,8 +81,15 @@ func NormalizeClientSpec(spec ClientSpec) (ClientSpec, error) {
 		if spec.Dir == "" {
 			spec.Dir = spec.Name
 		}
+	case ClientAndroid:
+		if spec.Name == "" {
+			spec.Name = "android"
+		}
+		if spec.Dir == "" {
+			spec.Dir = spec.Name
+		}
 	default:
-		return ClientSpec{}, fmt.Errorf("unknown client kind %q (supported: react, vanilla, ios)", spec.Kind)
+		return ClientSpec{}, fmt.Errorf("unknown client kind %q (supported: react, vanilla, ios, android)", spec.Kind)
 	}
 	return spec, nil
 }
@@ -155,6 +164,12 @@ var iosClientFiles = []templateFile{
 	{"Sources/App/App.swift.tmpl", "Sources/App/App.swift"},
 	{"Sources/App/AppModel.swift.tmpl", "Sources/App/AppModel.swift"},
 	{"Sources/App/ContentView.swift.tmpl", "Sources/App/ContentView.swift"},
+}
+
+var androidClientFiles = []templateFile{
+	{"settings.gradle.kts.tmpl", "settings.gradle.kts"},
+	{"build.gradle.kts.tmpl", "build.gradle.kts"},
+	{"src/main/kotlin/App.kt.tmpl", "src/main/kotlin/App.kt"},
 }
 
 // GenerateServer creates proto/service.proto, server/, and Dockerfile in dir.
@@ -258,6 +273,25 @@ func AddClient(config ProjectConfig, spec ClientSpec, projectDir string) ([]stri
 			Dir:        filepath.ToSlash(spec.Dir),
 			Out:        genRel,
 			NeedsSwift: true,
+		}, nil
+
+	case ClientAndroid:
+		genRel := filepath.ToSlash(filepath.Join(spec.Dir, "src", "main", "kotlin", "generated"))
+		if err := os.MkdirAll(filepath.Join(projectDir, filepath.FromSlash(genRel)), 0755); err != nil {
+			return nil, ClientMeta{}, fmt.Errorf("creating directory %s: %w", genRel, err)
+		}
+		for _, tf := range androidClientFiles {
+			f, err := writeTemplate(projectDir, "android", tf.src, filepath.ToSlash(filepath.Join(spec.Dir, tf.dst)), config)
+			if err != nil {
+				return nil, ClientMeta{}, err
+			}
+			created = append(created, f)
+		}
+		return created, ClientMeta{
+			Name: spec.Name,
+			Lang: "kotlin",
+			Dir:  filepath.ToSlash(spec.Dir),
+			Out:  genRel,
 		}, nil
 	}
 

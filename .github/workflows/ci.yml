@@ -92,3 +92,21 @@ jobs:
 
       - name: Run native Apple Swift client & WebSocket lifecycle tests
         run: swift test && go test -tags parity -v -run TestAppleSwiftWebSocketLifecycle .
+
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build and test Kotlin/Android runtime
+        working-directory: kotlin
+        run: gradle test

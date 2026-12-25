@@ -108,7 +108,7 @@ func RunInit(args []string) error {
 		return fmt.Errorf("unknown server %q", serverFlag)
 	}
 
-	gappClientPath, gappReactPath, gappServerPath, gappRustPath, gappSwiftPath := resolveGappPackages()
+	gappClientPath, gappReactPath, gappServerPath, gappRustPath, gappSwiftPath, gappKotlinPath := resolveGappPackages()
 
 	config := scaffold.ProjectConfig{
 		Name:           name,
@@ -120,6 +120,7 @@ func RunInit(args []string) error {
 		GappServerPath: gappServerPath,
 		GappRustPath:   gappRustPath,
 		GappSwiftPath:  gappSwiftPath,
+		GappKotlinPath: gappKotlinPath,
 	}
 
 	files, metas, err := scaffold.Generate(config, dir)
@@ -200,14 +201,14 @@ func codegenArgsForProject(projectDir string) []string {
 }
 
 // resolveGappPackages walks up from the running binary to detect a local gapp dev checkout.
-func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPath string) {
+func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPath, kotlinPath string) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", "", "", "", ""
+		return "", "", "", "", "", ""
 	}
 	exe, err = filepath.EvalSymlinks(exe)
 	if err != nil {
-		return "", "", "", "", ""
+		return "", "", "", "", "", ""
 	}
 
 	dir := filepath.Dir(exe)
@@ -215,6 +216,7 @@ func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPa
 		clientDir := filepath.Join(dir, "client")
 		reactDir := filepath.Join(dir, "react")
 		rustDir := filepath.Join(dir, "rust")
+		kotlinDir := filepath.Join(dir, "kotlin")
 		if fileExists(filepath.Join(dir, "go.mod")) &&
 			fileExists(filepath.Join(clientDir, "package.json")) &&
 			fileExists(filepath.Join(reactDir, "package.json")) {
@@ -224,7 +226,10 @@ func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPa
 			if fileExists(filepath.Join(dir, "Package.swift")) {
 				swiftPath = dir
 			}
-			return clientDir, reactDir, dir, rustPath, swiftPath
+			if fileExists(filepath.Join(kotlinDir, "build.gradle.kts")) {
+				kotlinPath = kotlinDir
+			}
+			return clientDir, reactDir, dir, rustPath, swiftPath, kotlinPath
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -232,5 +237,5 @@ func resolveGappPackages() (clientPath, reactPath, serverPath, rustPath, swiftPa
 		}
 		dir = parent
 	}
-	return "", "", "", "", ""
+	return "", "", "", "", "", ""
 }

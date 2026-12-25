@@ -16,7 +16,7 @@ import (
 // RunAdd adds a component (currently `gapp add client <react|vanilla|ios>`) to an existing gapp project.
 func RunAdd(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: gapp add client <react|vanilla|ios> [--name name] [--dir dir] [--project .]")
+		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|android> [--name name] [--dir dir] [--project .]")
 	}
 	switch args[0] {
 	case "client":
@@ -39,7 +39,7 @@ func runAddClient(args []string) error {
 	}
 	pos := fs.Args()
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: gapp add client <react|vanilla|ios> [--name name] [--dir dir] [--project .]")
+		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|android> [--name name] [--dir dir] [--project .]")
 	}
 
 	spec, err := scaffold.NormalizeClientSpec(scaffold.ClientSpec{
@@ -73,7 +73,7 @@ func runAddClient(args []string) error {
 		protoDir = filepath.Join(projectDir, "proto")
 	}
 
-	gappClientPath, gappReactPath, gappServerPath, gappRustPath, gappSwiftPath := resolveGappPackages()
+	gappClientPath, gappReactPath, gappServerPath, gappRustPath, gappSwiftPath, gappKotlinPath := resolveGappPackages()
 	scCfg := scaffold.ProjectConfig{
 		Name:            projectName,
 		WithStarterDemo: hasStarterAppService(protoDir),
@@ -82,6 +82,7 @@ func runAddClient(args []string) error {
 		GappServerPath:  gappServerPath,
 		GappRustPath:    gappRustPath,
 		GappSwiftPath:   gappSwiftPath,
+		GappKotlinPath:  gappKotlinPath,
 	}
 
 	files, meta, err := scaffold.AddClient(scCfg, spec, projectDir)

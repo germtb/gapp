@@ -1,0 +1,146 @@
+package dev.gapp
+
+import com.google.protobuf.MessageLite
+import com.google.protobuf.Parser
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/** Per-call overrides for [GappClient.call]. */
+data class GappCallOptions(
+    val timeoutMs: Long? = null,
+    val skipAuth: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+/**
+ * Unary protobuf RPC client for gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
+ * Works on Android (API 26+) and JVM with end-to-end coroutine deadlines and cancellation.
+ */
+class GappClient(
+    val baseUrl: String,
+    val rpcPath: String = "/rpc",
+    val defaultTimeoutMs: Long = 30_000L,
+    private val tokenProvider: (suspend () -> String?)? = null,
+    private val defaultHeaders: (suspend () -> Map<String, String>)? = null,
+    private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
+    val httpClient: OkHttpClient = OkHttpClient(),
+) {
+    private val protobufMediaType = "application/x-protobuf".toMediaType()
+
+    /** Invokes a unary protobuf RPC with a single end-to-end deadline covering headers, auth, and HTTP I/O. */
+    suspend fun <Req : MessageLite, Resp : MessageLite> call(
+        method: String,
+        request: Req,
+        parser: Parser<Resp>,
+        options: GappCallOptions = GappCallOptions(),
+    ): Resp {
+        val timeout = options.timeoutMs ?: defaultTimeoutMs
+        val run: suspend () -> Resp = { executeCall(method, request, parser, options) }
+        return if (timeout > 0L) withTimeout(timeout) { run() } else run()
+    }
+
+    /** Creates a typed binary-protobuf [GappWebSocket] at `/ws/<qualifiedMethod>` inheriting auth and headers. */
+    fun <In : MessageLite, Out : MessageLite> webSocket(
+        qualifiedMethod: String,
+        parser: Parser<In>,
+        initialMessage: Out? = null,
+        handshakeTimeoutMs: Long = 10_000L,
+        reconnect: Boolean = true,
+        maxReconnectAttempts: Int? = null,
+    ): GappWebSocket<In, Out> {
+        val trimmed = baseUrl.trimEnd('/')
+        val wsBase = when {
+            trimmed.startsWith("https://") -> "wss://" + trimmed.removePrefix("https://")
+            trimmed.startsWith("http://") -> "ws://" + trimmed.removePrefix("http://")
+            else -> trimmed
+        }
+        val cleanMethod = qualifiedMethod.trimStart('/')
+        return GappWebSocket(
+            url = "$wsBase/ws/$cleanMethod",
+            parser = parser,
+            tokenProvider = tokenProvider,
+            headersProvider = defaultHeaders,
+            initialMessage = initialMessage,
+            handshakeTimeoutMs = handshakeTimeoutMs,
+            reconnect = reconnect,
+            maxReconnectAttempts = maxReconnectAttempts,
+            httpClient = httpClient,
+        )
+    }
+
+    private suspend fun <Req : MessageLite, Resp : MessageLite> executeCall(
+        method: String,
+        request: Req,
+        parser: Parser<Resp>,
+        options: GappCallOptions,
+    ): Resp {
+        val reqBuilder = Request.Builder()
+            .url(buildEndpointUrl(method))
+            .post(request.toByteArray().toRequestBody(protobufMediaType))
+            .header("Content-Type", "application/x-protobuf")
+
+        defaultHeaders?.invoke()?.forEach { (k, v) ->
+            if (!options.skipAuth || !k.equals("Authorization", ignoreCase = true)) {
+                reqBuilder.header(k, v)
+            }
+        }
+        if (!options.skipAuth) {
+            val token = tokenProvider?.invoke()
+            if (!token.isNullOrEmpty()) {
+                reqBuilder.header("Authorization", "Bearer $token")
+            }
+        }
+        options.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        val call = httpClient.newCall(reqBuilder.build())
+        val (statusCode, bodyBytes) = awaitCall(call)
+
+        if (statusCode !in 200..299) {
+            val rpcErr = GappErrorParser.parse(bodyBytes.decodeToString(), statusCode)
+            if (!options.skipAuth && (statusCode == 401 || rpcErr.code == GappErrorCode.UNAUTHENTICATED)) {
+                onUnauthorized?.invoke(rpcErr)
+            }
+            throw rpcErr
+        }
+
+        return parser.parseFrom(bodyBytes)
+    }
+
+    private fun buildEndpointUrl(method: String): String {
+        val base = baseUrl.trimEnd('/')
+        val rpc = rpcPath.trim('/')
+        val cleanMethod = method.trimStart('/')
+        return if (rpc.isEmpty()) "$base/$cleanMethod" else "$base/$rpc/$cleanMethod"
+    }
+
+    private suspend fun awaitCall(call: Call): Pair<Int, ByteArray> =
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { res ->
+                        try {
+                            val bytes = res.body?.bytes() ?: ByteArray(0)
+                            if (cont.isActive) cont.resume(res.code to bytes)
+                        } catch (e: Throwable) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+                    }
+                }
+            })
+        }
+}
