@@ -3,7 +3,7 @@ module e2eapp
 go 1.24.0
 
 require (
-	github.com/germtb/gapp v0.6.0
+	github.com/germtb/gapp v0.6.1
 	google.golang.org/protobuf v1.36.5
 )
 
