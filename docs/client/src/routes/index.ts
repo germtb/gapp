@@ -1,5 +1,5 @@
-import { Router, type Route } from "@gapp/client";
-import type { AppRpcDeclaration } from "../generated/preload";
+import type { Route } from "@gapp/client";
+import { createRouter, type AppRpcDeclaration } from "../generated/preload";
 import { docsStore } from "../rpc";
 
 export type DocsRouteMeta =
@@ -20,8 +20,8 @@ export const docRoute: Route<"/docs/:slug", DocsRouteMeta> = {
   }),
 };
 
-export const router = new Router<DocsRouteMeta>([homeRoute, docRoute], {
-  rpc: { "docs.Docs": docsStore.rpc },
+export const router = createRouter<DocsRouteMeta>([homeRoute, docRoute], {
+  registry: docsStore.registry,
   // Docs content is embedded in the binary — cache fetched pages for instant revisits
   staleTimeMs: Infinity,
   // Tiny sidebar catalog embedded synchronously in <head> for frame-0 paint

@@ -45,12 +45,11 @@ await account.Play(move, {
 Use `Router`, `Store.subscribe`, and `hydrate()` directly in `main.ts`:
 
 ```ts
-import { Router } from "@gapp/client";
-import { hydrate } from "./generated/preload";
-import { registry, rpc } from "./rpc";
+import { createRouter, hydrate } from "./generated/preload";
+import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
 
-const router = new Router([homeRoute], { rpc });
+const router = createRouter([homeRoute], { transport, registry });
 
 hydrate(registry, router);
 

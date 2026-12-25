@@ -1,16 +1,13 @@
-import { Router } from "@gapp/client";
-import { hydrate } from "./generated/preload";
-<<if .WithStarterDemo>>import { registry, rpc } from "./rpc";
+import { createRouter, hydrate } from "./generated/preload";
+<<if .WithStarterDemo>>import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
 import "./stores/ItemStore";
 
-const router = new Router([homeRoute], {
-  rpc: { "<<.ProtoPackage>>.AppService": rpc },
-});
-<<else>>import { registry } from "./rpc";
+const router = createRouter([homeRoute], { transport, registry });
+<<else>>import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
 
-const router = new Router([homeRoute]);
+const router = createRouter([homeRoute], { transport, registry });
 <<end>>
 hydrate(registry, router);
 

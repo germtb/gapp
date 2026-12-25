@@ -19,22 +19,26 @@ Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initi
 
 ```ts
 // client/src/routes/index.ts
-export const router = new Router(
+import { createRouter } from "../generated/preload";
+import { registry, transport } from "../rpc";
+
+export const router = createRouter(
   [
     { path: "/", factory: () => ({ screen: "home" }) },
     {
-      path: "/league",
+      path: "/tasks",
       factory: () => ({
-        screen: "league",
+        screen: "tasks",
         rpcs: [
-          { method: "app.Events/HallOfFame" },                  // parallel binary /__preload
-          { method: "app.Events/GetHistory", preload: false },  // client-only
+          { method: "app.tasks.Tasks/ListTasks" },                    // parallel binary /__preload
+          { method: "app.tasks.Tasks/ListActivity", preload: false }, // client-only
         ],
       }),
     },
   ],
   {
-    rpc: { "app.Account": accountRpc, "app.Events": eventsRpc },
+    transport,
+    registry,
     // App-wide RPC loaded once, hydrated synchronously on frame 0
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
   },

@@ -79,10 +79,10 @@ message CreateTaskResponse { Task task = 1; }`,
     label: "React",
     lang: "tsx",
     filename: "web/src/main.tsx",
-    code: `const router = new Router(
+    code: `const router = createRouter(
   [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "app.tasks.Tasks/ListTasks" }] }) }],
   {
-    rpc: { "app.tasks.Tasks": tasksRpc },
+    registry,
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
   },
 );

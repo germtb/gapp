@@ -333,6 +333,8 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	for _, want := range []string{
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
+		"export function createRouter<Metadata>(",
+		`"app.greet.Greeter": registry ? createRpcProxy(new GreeterClientImpl(t), { registry }) : new GreeterClientImpl(t),`,
 		"export function readInline(",
 		"export function hydrate(",
 	} {

@@ -15,9 +15,9 @@ Routes are declared as a flat, searchable array sorted automatically by specific
 
 ```ts
 // client/src/routes/index.ts
-import { Router, type Route } from "@gapp/client";
-import type { AppRpcDeclaration } from "../generated/preload";
-import { accountStore, taskStore } from "../rpc";
+import type { Route } from "@gapp/client";
+import { createRouter, type AppRpcDeclaration } from "../generated/preload";
+import { registry, transport } from "../rpc";
 
 export type AppRouteMeta =
   | { screen: "home"; rpcs?: AppRpcDeclaration[] }
@@ -55,13 +55,11 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
   }),
 };
 
-export const router = new Router<AppRouteMeta>(
+export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
-    rpc: {
-      "app.Account": accountStore.rpc,
-      "app.tasks.Tasks": taskStore.rpc,
-    },
+    transport,
+    registry,
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
