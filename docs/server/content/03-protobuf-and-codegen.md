@@ -2,16 +2,16 @@
 slug: protobuf-and-codegen
 title: Protobuf & Codegen
 section: Core
-description: Schema authoring, canonical service-qualified RPC paths, proto2/proto3/oneof support, and structured RpcError handling.
+description: Author .proto services and run gapp codegen to generate typed server interfaces and client stubs across every platform.
 ---
 
 # Protobuf & Codegen
 
-All API contracts live in `proto/*.proto`. gapp compiles multi-file schemas, cross-package imports, nested packages, `proto2`, `proto3`, `oneof`, `map`, `optional`, and `repeated` fields.
+All API contracts live in `proto/*.proto`. gapp embeds `protocompile` (no `protoc` install needed) and supports multi-file schemas, cross-package imports, nested packages, `proto2`, `proto3`, `oneof`, `map`, `optional`, and `repeated` fields.
 
 ## Defining a service
 
-A service declares its RPC methods along with their typed request and response messages:
+A service declares its unary RPC methods along with their typed request and response messages:
 
 ```protobuf
 syntax = "proto3";
@@ -46,31 +46,18 @@ message CreateTaskResponse {
 }
 ```
 
-Run `gapp codegen` (or let `gapp run` trigger it automatically) to emit typed server interfaces and client stubs for every target in `gapp.json`. Files are only written when output bytes change, avoiding unnecessary rebuilds.
+## Generating code
 
-## Canonical RPC addressing
+Run `gapp codegen` (or let `gapp run` trigger it automatically on save). For every target in [`gapp.json`](/docs/configuration), codegen emits:
 
-Every unary method has one canonical identity — `<package>.<Service>/<Method>` — called over:
+- **Server**: Typed service interfaces/traits, registration helpers, and (when web clients exist) server preload route tables.
+- **TypeScript clients**: Binary-only `ts-proto` service clients with per-call `RpcCallOptions`, plus typed `hydrate()` and `readInline()` helpers.
+- **Swift clients**: SwiftProtobuf message types, typed async `*Client` structs, and automatic SwiftUI `Identifiable` conformance for messages with scalar `id` fields.
 
-```http
-POST /rpc/app.tasks.Tasks/CreateTask
-Content-Type: application/x-protobuf
-```
+Files are only written when output bytes change, so compilers and dev servers never rebuild unnecessarily.
 
-- Services can freely share method names (e.g. `app.Tasks/List` and `app.Projects/List`) without collisions.
-- Same-origin CSRF protection is enforced by default (`Sec-Fetch-Site` check + strict `application/x-protobuf` content type).
-- Request bodies are bounded (default 4 MiB, configurable per dispatcher).
+## Method identity & errors
 
-## Structured errors
-
-Handlers return typed `RpcError` values serialized as JSON with consistent HTTP status codes across all runtimes:
-
-| Error Code | HTTP Status | Typical Use |
-|---|---|---|
-| `VALIDATION_ERROR` | `400` | Invalid input (supports field-level `details` map) |
-| `UNAUTHENTICATED` | `401` | Missing or expired credentials |
-| `PERMISSION_DENIED` | `403` | Authenticated user lacks access |
-| `NOT_FOUND` | `404` | Resource or method does not exist |
-| `ALREADY_EXISTS` | `409` | Unique constraint conflict |
-| `RATE_LIMITED` | `429` | Request throttled |
-| `INTERNAL` | `500` | Unexpected server failure (or recovered panic) |
+- **Service-qualified names**: Every method is identified as `<package>.<Service>/<Method>` (e.g. `app.tasks.Tasks/CreateTask`), so separate services can safely reuse method names like `List` or `Get`. Generated clients handle transport addressing automatically; you only reference this string in logs, `gapp call`, or web preload declarations.
+- **Typed `RpcError`**: Handlers return structured `RpcError` values (validation errors with optional field-level `details`, auth/permission errors, not-found, conflicts, rate limits) that decode into typed errors on every client. See [Wire Protocol](/docs/wire-protocol) for the exact HTTP status and JSON error mapping.
+- **Safe defaults**: Request bodies are bounded (default 4 MiB, configurable per dispatcher) and same-origin CSRF checks are enforced automatically.

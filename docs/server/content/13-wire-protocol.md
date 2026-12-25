@@ -24,10 +24,20 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
   ```json
   {
     "code": "VALIDATION_ERROR",
-    "message": "deck name is required",
-    "details": { "field": "name" }
+    "message": "title is required",
+    "details": { "field": "title" }
   }
   ```
+
+| Error Code | HTTP Status |
+|---|---|
+| `VALIDATION_ERROR` | `400` |
+| `UNAUTHENTICATED` | `401` |
+| `PERMISSION_DENIED` | `403` |
+| `NOT_FOUND` | `404` |
+| `ALREADY_EXISTS` | `409` |
+| `RATE_LIMITED` | `429` |
+| `INTERNAL` | `500` |
 
 ## Binary Preload Framing
 
