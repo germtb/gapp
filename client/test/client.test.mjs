@@ -8,6 +8,7 @@ import {
   createRpcTransport,
   createRpcWebSocket,
   decodeAllPreloaded,
+  getBootstrapData,
 } from "../dist/index.js";
 
 function encodeBinaryBatch(entries) {
@@ -1409,6 +1410,17 @@ test("createRpcWebSocket handles startup failures, generation replacement, hands
     assert.equal(wsAuto.state(), "closed");
     assert.deepEqual(errors, ["TimeoutError", "TimeoutError"]);
     wsAuto.close();
+  }
+});
+
+test("getBootstrapData synchronously reads and optionally consumes window.__BOOTSTRAP__", () => {
+  globalThis.window = { __BOOTSTRAP__: { id: "u-1", username: "alice" } };
+  try {
+    assert.deepEqual(getBootstrapData(), { id: "u-1", username: "alice" });
+    assert.deepEqual(getBootstrapData(true), { id: "u-1", username: "alice" });
+    assert.equal(getBootstrapData(), undefined);
+  } finally {
+    delete globalThis.window;
   }
 });
 

@@ -619,3 +619,40 @@ func TestPreloadHtmlPathTemplateInjection(t *testing.T) {
 		t.Fatalf("unexpected preloaded html: code=%d body=%s", w2.Code, body)
 	}
 }
+
+func TestPreloadBootstrapInlineUserAndXSSSafety(t *testing.T) {
+	d := NewDispatcher()
+	Handle(d, "cards.Events/HallOfFame", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("hall"), nil
+	})
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		Dispatcher: d,
+		Routes:     []RouteSpec{{Pattern: "/", Rpcs: []RpcSpec{{Method: "cards.Events/HallOfFame"}}}},
+		BootstrapFunc: func(r *http.Request) any {
+			if u := r.Header.Get("X-User"); u != "" {
+				return map[string]string{"id": "u-1", "username": u}
+			}
+			return nil
+		},
+	})
+
+	// Logged-out request emits no __BOOTSTRAP__
+	wAnon := httptest.NewRecorder()
+	pe.ServeHTML(wAnon, httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(wAnon.Body.String(), "__BOOTSTRAP__") {
+		t.Fatalf("unexpected __BOOTSTRAP__ for anon user: %s", wAnon.Body.String())
+	}
+
+	// Logged-in request emits escaped __BOOTSTRAP__ AND parallel __PRELOAD__
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-User", `</script><img src=x>&`)
+	wAuth := httptest.NewRecorder()
+	pe.ServeHTML(wAuth, req)
+	htmlBody := wAuth.Body.String()
+	if !strings.Contains(htmlBody, `window.__BOOTSTRAP__={"id":"u-1","username":"\u003c/script\u003e\u003cimg src=x\u003e\u0026"};`) {
+		t.Fatalf("missing or unescaped __BOOTSTRAP__: %s", htmlBody)
+	}
+	if !strings.Contains(htmlBody, "window.__PRELOAD__=fetch(") {
+		t.Fatalf("missing parallel __PRELOAD__: %s", htmlBody)
+	}
+}

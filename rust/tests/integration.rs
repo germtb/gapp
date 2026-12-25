@@ -457,3 +457,51 @@ async fn preload_html_path_injects_script_before_closing_head() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn preload_bootstrap_embeds_xss_safe_user_alongside_parallel_preload() {
+    let mut d = Dispatcher::new();
+    d.handle("cards.Events/HallOfFame", |_ctx, _req: StrMsg| async move {
+        Ok(StrMsg { value: "hall".into() })
+    });
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        dispatcher: Some(d.into_shared()),
+        routes: vec![RouteSpec {
+            pattern: "/".into(),
+            rpcs: vec![RpcSpec {
+                method: "cards.Events/HallOfFame".into(),
+                params: HashMap::new(),
+            }],
+        }],
+        bootstrap_func: Some(gapp::bootstrap_fn(|headers| async move {
+            let u = headers.get("x-user")?.to_str().ok()?.to_string();
+            Some(serde_json::json!({ "id": "u-1", "username": u }))
+        })),
+        ..Default::default()
+    });
+    let app = GappApp::new(Dispatcher::new().into_shared())
+        .preload(preload)
+        .into_router();
+
+    // Logged-out request omits __BOOTSTRAP__
+    let r_anon = app.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+    let h_anon = String::from_utf8(axum::body::to_bytes(r_anon.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(!h_anon.contains("__BOOTSTRAP__"));
+
+    // Logged-in request embeds XSS-escaped __BOOTSTRAP__ AND parallel __PRELOAD__
+    let r_auth = app
+        .oneshot(
+            Request::get("/")
+                .header("x-user", "</script><img src=x>&")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let h_auth = String::from_utf8(axum::body::to_bytes(r_auth.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(
+        h_auth.contains(r#"window.__BOOTSTRAP__={"id":"u-1","username":"\u003c/script\u003e\u003cimg src=x\u003e\u0026"};"#),
+        "{h_auth}"
+    );
+    assert!(h_auth.contains("window.__PRELOAD__=fetch("));
+}

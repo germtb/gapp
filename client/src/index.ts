@@ -35,6 +35,7 @@ export {
 } from "./ws";
 export {
   decodeAllPreloaded,
+  getBootstrapData,
   type DecodePreloadOptions,
   type RpcDeclaration,
   type DecoderMap,

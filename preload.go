@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"html"
 	"log/slog"
 	"net/http"
@@ -87,6 +88,9 @@ type PreloadEngineConfig struct {
 	Dispatcher     *Dispatcher
 	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
+	// BootstrapFunc optionally returns tiny JSON-serializable state (e.g. {id, username})
+	// embedded synchronously as `window.__BOOTSTRAP__` in <head> for frame-0 logged-in UI.
+	BootstrapFunc  func(r *http.Request) any
 	HtmlPath       string   // built index.html template (defaults to "<PublicDir>/index.html")
 	PublicDir      string   // root static dir for favicon.ico, robots.txt, etc. (defaults to "public")
 	SkipPrefixes   []string // extra path prefixes excluded from SPA HTML fallback
@@ -99,6 +103,7 @@ type PreloadEngine struct {
 	dispatcher     *Dispatcher
 	buildRequest   func(method string, params map[string]string) (proto.Message, error)
 	headFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
+	bootstrapFunc  func(r *http.Request) any
 	skipPrefixes   []string
 	allowedMethods map[string]struct{}
 	headPrefix     []byte
@@ -150,6 +155,7 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		dispatcher:     config.Dispatcher,
 		buildRequest:   config.BuildRequest,
 		headFunc:       config.HeadFunc,
+		bootstrapFunc:  config.BootstrapFunc,
 		skipPrefixes:   slices.Clone(config.SkipPrefixes),
 		allowedMethods: allowed,
 		headPrefix:     prefix,
@@ -158,6 +164,22 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 		staticFiles:    indexRootStaticFiles(publicDir),
 		pending:        make(map[string]*pendingPreload),
 	}
+}
+
+// marshalSafeScriptJSON serializes v to JSON safe for embedding directly inside an HTML <script> tag.
+// json.Marshal escapes <, >, and &; we also escape U+2028/U+2029 line separators.
+func marshalSafeScriptJSON(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	s := string(raw)
+	if strings.ContainsAny(s, "\u2028\u2029") {
+		s = strings.ReplaceAll(s, "\u2028", `\u2028`)
+		s = strings.ReplaceAll(s, "\u2029", `\u2029`)
+		return []byte(s), nil
+	}
+	return raw, nil
 }
 
 func splitHTMLTemplate(raw []byte) (prefix, suffix []byte) {
@@ -291,7 +313,15 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	}
 
 	hasPreloads := p.dispatcher != nil && route != nil && len(route.spec.Rpcs) > 0
-	if !hasPreloads && p.headFunc == nil {
+	var bootstrapJSON []byte
+	if p.bootstrapFunc != nil {
+		if val := p.bootstrapFunc(r); val != nil {
+			if b, err := marshalSafeScriptJSON(val); err == nil {
+				bootstrapJSON = b
+			}
+		}
+	}
+	if !hasPreloads && p.headFunc == nil && len(bootstrapJSON) == 0 {
 		if status != http.StatusOK {
 			w.WriteHeader(status)
 		}
@@ -299,7 +329,7 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + 256)
+	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + len(bootstrapJSON) + 256)
 	buf := *bp
 	if p.headFunc != nil {
 		pattern := ""
@@ -310,6 +340,12 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		buf = appendPageMeta(buf, p.headPrefix, meta)
 	} else {
 		buf = append(buf, p.headPrefix...)
+	}
+
+	if len(bootstrapJSON) > 0 {
+		buf = append(buf, `<script>window.__BOOTSTRAP__=`...)
+		buf = append(buf, bootstrapJSON...)
+		buf = append(buf, `;</script>`...)
 	}
 
 	if hasPreloads {
