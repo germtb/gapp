@@ -1901,3 +1901,105 @@ test("Router: buffered prefetch never clobbers single-slot Store or triggers onU
 
   router.cleanup();
 });
+
+test("Router: hydrated entries replay on Back with staleTimeMs > 0, and cached commits wait until navigation commits", async () => {
+  const registry = new StoreRegistry();
+  class PostStore extends Store {
+    constructor() {
+      super({ post: null, extra: null });
+      registry.register(this);
+    }
+    reduceRpc(state, ev) {
+      if (!ev.result.ok) return state;
+      if (ev.method === "GetPost") return { ...state, post: ev.result.value.slug };
+      if (ev.method === "GetExtra") return { ...state, extra: ev.result.value.slug };
+      return state;
+    }
+  }
+  const store = new PostStore();
+
+  let releaseSlowExtra;
+  const netCalls = [];
+  const raw = {
+    service: "app.Posts",
+    GetPost: async ({ slug }) => {
+      netCalls.push(`GetPost:${slug}`);
+      return { slug };
+    },
+    GetExtra: async ({ slug }) => {
+      netCalls.push(`GetExtra:${slug}`);
+      if (slug === "slow") {
+        await new Promise((r) => {
+          releaseSlowExtra = r;
+        });
+      }
+      return { slug };
+    },
+  };
+  const proxied = createRpcProxy(raw, { registry });
+
+  let curPath = "/posts/1";
+  const win = {
+    getPathname: () => curPath,
+    getSearch: () => "",
+    getState: () => null,
+    navigate: (to) => {
+      curPath = to;
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+
+  // 1. Server-hydrate /posts/1 before loadInitial()
+  registry.hydrate([
+    { method: "app.Posts/GetPost", request: { slug: "1" }, response: { slug: "1" } },
+  ]);
+  const router = new Router(
+    [
+      {
+        path: "/posts/:slug",
+        factory: ({ slug }) => ({
+          slug,
+          rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }],
+        }),
+      },
+      {
+        path: "/mixed/:slug",
+        factory: ({ slug }) => ({
+          slug,
+          rpcs: [
+            { method: "app.Posts/GetPost", params: { slug: ":slug" } },
+            { method: "app.Posts/GetExtra", params: { slug: ":slug" } },
+          ],
+        }),
+      },
+    ],
+    { windowAPI: win, rpc: { "app.Posts": proxied }, staleTimeMs: 10_000 },
+  );
+
+  await router.loadInitial();
+  assert.equal(store.getState().post, "1");
+  assert.deepEqual(netCalls, []);
+
+  // Navigate to /posts/2 (overwrites single-slot store), then back to hydrated /posts/1
+  await router.navigate("/posts/2");
+  assert.equal(store.getState().post, "2");
+  await router.navigate("/posts/1");
+  assert.equal(store.getState().post, "1", "revisiting hydrated /posts/1 must replay into single-slot store");
+  assert.deepEqual(netCalls, ["GetPost:2"]);
+
+  // 2. Cached GetPost("slow") + slow uncached GetExtra("slow"): if cancelled before commit, active store stays "1"!
+  await router.prefetch("/posts/slow");
+  assert.equal(store.getState().post, "1");
+  const pendingMixed = router.navigate("/mixed/slow");
+  // While GetExtra("slow") is still pending, cached GetPost("slow") must NOT have overwritten store.post!
+  assert.equal(store.getState().post, "1");
+  // Supersede with /posts/2 before GetExtra("slow") resolves
+  await router.navigate("/posts/2");
+  assert.equal(store.getState().post, "2");
+  releaseSlowExtra();
+  await pendingMixed;
+  assert.equal(store.getState().post, "2");
+
+  router.cleanup();
+});

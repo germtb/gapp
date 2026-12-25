@@ -26,7 +26,7 @@ function splitQualifiedMethod(raw: string): {
 export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   private stores = new Set<RegisteredStore>();
   private hydratedMethods = new Set<string>();
-  private hydratedKeys = new Set<string>();
+  private hydratedKeys = new Map<string, RpcEvent>();
 
   register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
@@ -53,15 +53,16 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     if (decoded.length === 0) return;
     const events = decoded.map((event) => {
       const { service, method, fullMethod } = splitQualifiedMethod(event.method);
-      this.hydratedMethods.add(fullMethod);
-      this.hydratedKeys.add(canonicalRpcKey(fullMethod, event.request));
-      return {
+      const rpcEvent = {
         service,
         method,
         fullMethod,
         request: event.request,
         result: { ok: true, value: event.response },
-      };
+      } as RpcEvent;
+      this.hydratedMethods.add(fullMethod);
+      this.hydratedKeys.set(canonicalRpcKey(fullMethod, event.request), rpcEvent);
+      return rpcEvent;
     });
     for (const store of this.stores) {
       store.applyRpcBatch(events);
@@ -88,6 +89,15 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     return true;
   }
 
+  /** One-shot hydration check returning the hydrated event for replay caching. */
+  consumeHydratedEvent(method: string, request: unknown): RpcEvent | undefined {
+    const key = canonicalRpcKey(method, request);
+    const event = this.hydratedKeys.get(key);
+    if (event === undefined) return undefined;
+    this.hydratedKeys.delete(key);
+    return event;
+  }
+
   clearHydrated(method?: string): void {
     if (!method) {
       this.hydratedMethods.clear();
@@ -97,7 +107,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     for (const m of Array.from(this.hydratedMethods)) {
       if (matchesRpcMethod(m, method)) this.hydratedMethods.delete(m);
     }
-    for (const k of Array.from(this.hydratedKeys)) {
+    for (const k of Array.from(this.hydratedKeys.keys())) {
       if (matchesRpcMethod(k, method)) this.hydratedKeys.delete(k);
     }
   }

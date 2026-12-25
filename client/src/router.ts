@@ -547,6 +547,7 @@ export class Router<Metadata> {
       }
     }
 
+    const deferredCommits: Array<() => void> = [];
     const promises =
       match.metadata !== null || this.globalRpcs.length > 0
         ? this.startRouteRpcs(
@@ -555,6 +556,7 @@ export class Router<Metadata> {
             match.searchParams,
             sameRoute,
             forceRevalidate,
+            deferredCommits,
           )
         : [];
 
@@ -562,6 +564,9 @@ export class Router<Metadata> {
       explicitKey ?? (replace ? this.currentLocation.key : nextHistoryKey());
 
     const commit = () => {
+      for (const fn of deferredCommits) {
+        fn();
+      }
       if (pushHistory) {
         this.windowAPI.navigate(to, replace, wrapState(entryKey, nextState));
         // Initial server-preload hydration phase ends once any navigation commits;
@@ -650,10 +655,13 @@ export class Router<Metadata> {
   ): boolean {
     const bucket = isGlobal ? this.completedGlobalKeys : this.completedRpcKeys;
     if (bucket.has(key)) return true;
-    if (this.registry?.consumeHydrated(decl.method, req)) {
+    const hydrated = this.registry?.consumeHydratedEvent(decl.method, req);
+    if (hydrated !== undefined) {
       bucket.add(key);
       const ttl = decl.staleTimeMs ?? this.staleTimeMs;
-      if (!isGlobal && ttl > 0) this.recordCache(key, ttl);
+      if (!isGlobal && ttl > 0) {
+        this.recordCache(key, ttl, () => this.registry?.dispatchRpc(hydrated));
+      }
       return true;
     }
     return false;
@@ -745,6 +753,7 @@ export class Router<Metadata> {
     searchParams: URLSearchParams,
     sameRoute: boolean,
     forceRevalidate: boolean,
+    deferredCommits: Array<() => void>,
   ): Promise<unknown>[] {
     if (!this.rpc) return [];
     const items: Array<{ decl: RpcDeclaration; global: boolean }> = [];
@@ -775,13 +784,14 @@ export class Router<Metadata> {
           const cached = this.getFreshCache(key);
           if (cached) {
             const ttl = decl.staleTimeMs ?? this.staleTimeMs;
-            // Replay buffered response into StoreRegistry right on navigation commit
-            cached.commit?.();
-            this.completedRpcKeys.add(key);
-            if (ttl <= 0) {
-              // One-shot prefetch buffer consumed when staleTimeMs is 0
-              this.cachedRpcs.delete(key);
-            }
+            // Defer replay until commit() so cancelled navigations never mutate the active store
+            deferredCommits.push(() => {
+              cached.commit?.();
+              this.completedRpcKeys.add(key);
+              if (ttl <= 0) {
+                this.cachedRpcs.delete(key);
+              }
+            });
             continue;
           }
         }
