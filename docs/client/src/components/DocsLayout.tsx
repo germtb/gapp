@@ -128,6 +128,8 @@ export function DocsLayout({ children }: { children: ReactNode }) {
               textDecoration: "none",
               fontWeight: 700,
               letterSpacing: "-0.02em",
+              lineHeight: 1,
+              verticalAlign: "middle",
             }}
           >
             <img
@@ -137,7 +139,7 @@ export function DocsLayout({ children }: { children: ReactNode }) {
               height={20}
               style={{ display: "block", flexShrink: 0 }}
             />
-            gapp
+            <span style={{ transform: "translateY(-0.5px)" }}>gapp</span>
           </BaseLink>
         }
         navigationToggleMaterial="glass"
