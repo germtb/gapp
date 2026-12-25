@@ -1,15 +1,10 @@
 import { createRouter, hydrate } from "./generated/preload";
-<<if .WithStarterDemo>>import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
-import "./stores/ItemStore";
-
-const router = createRouter([homeRoute], { transport, registry });
-<<else>>import { registry, transport } from "./rpc";
-import { homeRoute } from "./routes/HomeRoute";
-
-const router = createRouter([homeRoute], { transport, registry });
+<<if .WithStarterDemo>>import "./stores/ItemStore";
 <<end>>
-hydrate(registry, router);
+const router = createRouter([homeRoute]);
+
+hydrate(router);
 
 const root = document.getElementById("root");
 if (root) {

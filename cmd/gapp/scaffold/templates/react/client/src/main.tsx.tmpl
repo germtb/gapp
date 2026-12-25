@@ -1,16 +1,11 @@
 import { createRoot } from "react-dom/client";
 import { useCurrentRoute } from "@gapp/react";
 import { createRouter, hydrate } from "./generated/preload";
-<<if .WithStarterDemo>>import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
-import "./stores/ItemStore";
-
-const router = createRouter([homeRoute], { transport, registry });
-<<else>>import { registry, transport } from "./rpc";
-import { homeRoute } from "./routes/HomeRoute";
-
-const router = createRouter([homeRoute], { transport, registry });
+<<if .WithStarterDemo>>import "./stores/ItemStore";
 <<end>>
+const router = createRouter([homeRoute]);
+
 function App() {
   const metadata = useCurrentRoute(router);
   if (!metadata) return null;
@@ -18,7 +13,7 @@ function App() {
   return <Component />;
 }
 
-hydrate(registry, router);
+hydrate(router);
 
 const root = document.getElementById("root");
 if (root) {

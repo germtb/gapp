@@ -1,17 +1,6 @@
-import {
-  createRpcProxy,
-  createRpcTransport,
-  Store,
-  StoreRegistry,
-  type RpcResultFromService,
-} from "@gapp/client";
-import {
-  DocsClientImpl,
-  type DocPage,
-  type Docs,
-  type DocSummary,
-  type SearchHit,
-} from "./generated/docs";
+import type { RpcResultFromService } from "@gapp/client";
+import { Store, rpc } from "./generated/preload";
+import type { DocPage, Docs, DocSummary, SearchHit } from "./generated/docs";
 
 export type DocsState = {
   docs: DocSummary[];
@@ -23,11 +12,8 @@ export type DocsState = {
 
 type DocsEvent = RpcResultFromService<Docs>;
 
-const transport = createRpcTransport({ url: "/rpc" });
-
 export class DocsStore extends Store<DocsState, DocsEvent> {
-  readonly registry = new StoreRegistry();
-  readonly rpc: Docs;
+  private searchAbort: AbortController | null = null;
 
   constructor() {
     super({
@@ -37,17 +23,16 @@ export class DocsStore extends Store<DocsState, DocsEvent> {
       searchHits: [],
       searching: false,
     });
-    this.registry.register(this);
-    this.rpc = createRpcProxy(new DocsClientImpl(transport), {
-      registry: this.registry,
-      latestOnly: new Set(["GetDoc", "SearchDocs"]),
-    });
   }
 
-  reduceSendRpc(
-    state: DocsState,
-    event: { method: string },
-  ): DocsState {
+  search(query: string): void {
+    this.searchAbort?.abort();
+    const ac = new AbortController();
+    this.searchAbort = ac;
+    void rpc.Docs.SearchDocs({ query }, { signal: ac.signal }).catch(() => {});
+  }
+
+  reduceSendRpc(state: DocsState, event: { method: string }): DocsState {
     if (event.method === "SearchDocs") {
       return { ...state, searching: true };
     }

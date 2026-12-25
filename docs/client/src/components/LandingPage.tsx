@@ -81,14 +81,11 @@ message CreateTaskResponse { Task task = 1; }`,
     filename: "web/src/main.tsx",
     code: `const router = createRouter(
   [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "app.tasks.Tasks/ListTasks" }] }) }],
-  {
-    registry,
-    globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
-  },
+  { globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] },
 );
 
 // Frame-0 sync hydration for GetMe + parallel binary /__preload for ListTasks
-hydrate(registry, router);
+hydrate(router);
 createRoot(document.getElementById("root")!).render(<App router={router} />);`,
   },
   {

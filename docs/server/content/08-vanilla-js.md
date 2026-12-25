@@ -9,49 +9,46 @@ description: Zero-dependency @gapp/client for Vanilla TypeScript/JavaScript apps
 
 `@gapp/client` has **zero runtime dependencies** (~11.2 KB gzipped) and works without React or any UI framework — in browsers and Node 20+.
 
-## Transport & per-call `RpcCallOptions`
+## Config & per-call `RpcCallOptions`
 
-Generated `ts-proto` service clients accept an optional second `RpcCallOptions` argument on every method:
+`gapp codegen` exports `configure()` and ready-to-use `rpc.<Service>` clients from `./generated/preload` — every generated method accepts an optional second `RpcCallOptions` argument:
 
 ```ts
-import { createRpcTransport } from "@gapp/client";
-import { AccountClientImpl } from "./generated/account";
+import { configure, rpc } from "./generated/preload";
 
-const transport = createRpcTransport({
-  url: "/rpc",
+// Optional — defaults to { url: "/rpc", credentials: "include", timeoutMs: 30_000 }
+configure({
   timeoutMs: 15_000,
   authToken: () => getToken(),
   onUnauthorized: () => handleExpiredSession(),
 });
 
-const account = new AccountClientImpl(transport);
-
 // Short timeout for startup fallback
-await account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
+await rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
 
 // Skip existing Authorization header and onUnauthorized hook on login
-await account.Login({ username, password }, { skipAuth: true });
+await rpc.Account.Login({ username, password }, { skipAuth: true });
 
 // Cancel when leaving a view, plus custom correlation header
 const controller = new AbortController();
-await account.Play(move, {
-  signal: controller.signal,
-  headers: { "X-Request-ID": requestId },
-});
+await rpc.Tasks.CreateTask(
+  { title: "Ship web" },
+  { signal: controller.signal, headers: { "X-Request-ID": requestId } },
+);
 ```
 
 ## Mounting routes & stores without React
 
-Use `Router`, `Store.subscribe`, and `hydrate()` directly in `main.ts`:
+Use `createRouter`, `Store.subscribe`, and `hydrate()` directly in `main.ts`:
 
 ```ts
 import { createRouter, hydrate } from "./generated/preload";
-import { registry, transport } from "./rpc";
 import { homeRoute } from "./routes/HomeRoute";
+import "./stores/TaskStore";
 
-const router = createRouter([homeRoute], { transport, registry });
+const router = createRouter([homeRoute]);
 
-hydrate(registry, router);
+hydrate(router);
 
 const root = document.getElementById("root")!;
 let cleanup: (() => void) | undefined;

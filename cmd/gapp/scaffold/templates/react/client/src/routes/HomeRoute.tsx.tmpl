@@ -1,7 +1,6 @@
 <<if .WithStarterDemo>>import { useState } from "react";
 import { useStore } from "@gapp/react";
-import type { AppRpcDeclaration } from "../generated/preload";
-import { rpc } from "../rpc";
+import { rpc, type AppRpcDeclaration } from "../generated/preload";
 import { itemStore } from "../stores/ItemStore";
 
 export const homeRoute = {
@@ -19,7 +18,7 @@ export function HomeRoute() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await rpc.CreateItem({ title: title.trim() });
+    await rpc.AppService.CreateItem({ title: title.trim() });
     setTitle("");
   };
 

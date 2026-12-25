@@ -17,7 +17,6 @@ Routes are declared as a flat, searchable array sorted automatically by specific
 // client/src/routes/index.ts
 import type { Route } from "@gapp/client";
 import { createRouter, type AppRpcDeclaration } from "../generated/preload";
-import { registry, transport } from "../rpc";
 
 export type AppRouteMeta =
   | { screen: "home"; rpcs?: AppRpcDeclaration[] }
@@ -58,8 +57,6 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
 export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
-    transport,
-    registry,
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
@@ -73,25 +70,19 @@ export const router = createRouter<AppRouteMeta>(
 
 ## Reactive stores
 
-Extend `Store<State, RpcEvent>` and wrap generated clients with `createRpcProxy`:
+Extend the generated `Store<State, RpcEvent>` — it automatically listens to every RPC response across your app (from route loads, preloads, or `rpc.<Service>.*` calls), with no coupling to routing:
 
 ```ts
-import { createRpcProxy, Store, StoreRegistry, type RpcResultFromService } from "@gapp/client";
-import { TasksClientImpl, type Tasks, type Task } from "./generated/tasks";
+import type { RpcResultFromService } from "@gapp/client";
+import { Store, rpc } from "../generated/preload";
+import type { Task, Tasks } from "../generated/tasks";
 
 type State = { tasks: Task[]; loading: boolean };
 type Event = RpcResultFromService<Tasks>;
 
-export class TaskStore extends Store<State, Event> {
-  readonly registry = new StoreRegistry();
-  readonly rpc = createRpcProxy(new TasksClientImpl(transport), {
-    registry: this.registry,
-    latestOnly: new Set(["ListTasks"]),
-  });
-
+class TaskStore extends Store<State, Event> {
   constructor() {
     super({ tasks: [], loading: false });
-    this.registry.register(this);
   }
 
   reduceSendRpc(state: State): State {
@@ -115,9 +106,14 @@ export class TaskStore extends Store<State, Event> {
     }
   }
 }
+
+export const taskStore = new TaskStore();
+
+// Call RPCs anywhere — responses flow straight into TaskStore:
+// await rpc.Tasks.CreateTask({ title: "Ship web" });
 ```
 
-- **`latestOnly`**: Ref-counted sequence tracking drops late out-of-order responses while keeping zero entries in memory at rest.
+- **App-wide config**: Call `configure({ authToken, headers, timeoutMs, onUnauthorized })` once in `main.tsx` if you need custom RPC settings (defaults to `{ url: "/rpc", credentials: "include", timeoutMs: 30_000 }`).
 - **Cancellation vs timeouts**: Caller cancellation (`AbortController`) is intentionally quiet (does not dispatch errors to stores); `TimeoutError` propagates to stores and `onError` so UI loading states recover cleanly.
 
 > **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).

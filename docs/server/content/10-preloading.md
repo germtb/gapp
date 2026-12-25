@@ -20,7 +20,6 @@ Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initi
 ```ts
 // client/src/routes/index.ts
 import { createRouter } from "../generated/preload";
-import { registry, transport } from "../rpc";
 
 export const router = createRouter(
   [
@@ -37,8 +36,6 @@ export const router = createRouter(
     },
   ],
   {
-    transport,
-    registry,
     // App-wide RPC loaded once, hydrated synchronously on frame 0
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
   },
@@ -47,18 +44,19 @@ export const router = createRouter(
 
 ## Hydrating on the client
 
-Call the generated `hydrate(registry, router)` once in `main.tsx`, right before mounting React:
+Call the generated `hydrate(router)` once in `main.tsx`, right before mounting React:
 
 ```tsx
 import { hydrate } from "./generated/preload";
+import { router } from "./routes";
 
-hydrate(registry, router);
+hydrate(router);
 createRoot(document.getElementById("root")!).render(<App />);
 ```
 
 `hydrate()` executes in two steps automatically:
-1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into `registry` before returning — so `createRoot().render()` already has frame-0 data on its very first render.
-2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into `registry`, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
+1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning — so `createRoot().render()` already has frame-0 data on its very first render.
+2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into your stores, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
 
 ## Transport-level preloading (custom routers & stores)
 

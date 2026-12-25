@@ -45,8 +45,6 @@ func TestInitGeneratesReactProject(t *testing.T) {
 		"client/vite.config.ts",
 		"client/index.html",
 		"client/src/main.tsx",
-		"client/src/rpc.ts",
-		"client/src/rpcTypes.ts",
 		"client/src/stores/ItemStore.ts",
 		"client/src/routes/HomeRoute.tsx",
 	}
@@ -180,9 +178,9 @@ func TestInitMultiClientReactAndIOSAndAddClient(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(custom, "admin", "src", "stores", "ItemStore.ts")); err == nil {
 		t.Fatal("custom-proto add client should not generate starter ItemStore.ts referencing nonexistent service.proto")
 	}
-	adminRpc, _ := os.ReadFile(filepath.Join(custom, "admin", "src", "rpc.ts"))
-	if strings.Contains(string(adminRpc), "generated/service") {
-		t.Fatalf("custom-proto admin/src/rpc.ts should not import ./generated/service:\n%s", string(adminRpc))
+	adminMain, _ := os.ReadFile(filepath.Join(custom, "admin", "src", "main.tsx"))
+	if strings.Contains(string(adminMain), "ItemStore") {
+		t.Fatalf("custom-proto admin/src/main.tsx should not import ItemStore:\n%s", string(adminMain))
 	}
 }
 
@@ -331,10 +329,14 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	}
 	ts := codegen.GeneratePreloadTS(req, "greet.proto")
 	for _, want := range []string{
+		"export function configure(",
+		"export abstract class Store<",
+		"export const rpc = {",
+		"Greeter: createRpcProxy(new GreeterClientImpl(appTransport), { registry }),",
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
 		"export function createRouter<Metadata>(",
-		`"app.greet.Greeter": registry ? createRpcProxy(new GreeterClientImpl(t), { registry }) : new GreeterClientImpl(t),`,
+		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(t), { registry: reg }),`,
 		"export function readInline(",
 		"export function hydrate(",
 	} {

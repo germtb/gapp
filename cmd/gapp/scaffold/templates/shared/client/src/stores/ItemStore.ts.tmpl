@@ -1,14 +1,15 @@
-import { Store } from "@gapp/client";
-import { registry } from "../rpc";
-import type { RpcResult } from "../rpcTypes";
-import type { Item } from "../generated/service";
+import type { RpcResultFromService } from "@gapp/client";
+import { Store } from "../generated/preload";
+import type { AppService, Item } from "../generated/service";
 
 type ItemState = {
   items: Item[];
 };
 
-class ItemStore extends Store<ItemState, RpcResult> {
-  reduceRpc(state: ItemState, event: RpcResult): ItemState {
+type ItemEvent = RpcResultFromService<AppService>;
+
+class ItemStore extends Store<ItemState, ItemEvent> {
+  reduceRpc(state: ItemState, event: ItemEvent): ItemState {
     if (event.method === "GetItems" && event.result.ok) {
       return { ...state, items: event.result.value.items };
     }
@@ -19,4 +20,4 @@ class ItemStore extends Store<ItemState, RpcResult> {
   }
 }
 
-export const itemStore = registry.register(new ItemStore({ items: [] }));
+export const itemStore = new ItemStore({ items: [] });

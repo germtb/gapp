@@ -46,12 +46,12 @@ export function DocsLayout({ children }: { children: ReactNode }) {
   const openSearch = useCallback(() => {
     setQuery("");
     setSearchOpen(true);
-    void docsStore.rpc.SearchDocs({ query: "" });
+    docsStore.search("");
   }, []);
 
   const handleQueryChange = useCallback((next: string) => {
     setQuery(next);
-    void docsStore.rpc.SearchDocs({ query: next });
+    docsStore.search(next);
   }, []);
 
   const shortcuts = useRefEffect(

@@ -82,7 +82,7 @@ function App() {
 }
 
 // Frame-0 sync hydration for inline ListDocs + background parallel /__preload for GetDoc
-hydrate(docsStore.registry, router);
+hydrate(router);
 
 const root = document.getElementById("root");
 if (root) {

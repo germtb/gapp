@@ -128,12 +128,7 @@ var rustServerFiles = []templateFile{
 	{"Dockerfile.tmpl", "Dockerfile"},
 }
 
-var webCommonFiles = []templateFile{
-	{"client/src/rpc.ts.tmpl", "src/rpc.ts"},
-}
-
 var webStarterOnlyFiles = []templateFile{
-	{"client/src/rpcTypes.ts.tmpl", "src/rpcTypes.ts"},
 	{"client/src/stores/ItemStore.ts.tmpl", "src/stores/ItemStore.ts"},
 }
 
@@ -215,13 +210,6 @@ func AddClient(config ProjectConfig, spec ClientSpec, projectDir string) ([]stri
 		genDir := filepath.Join(clientRoot, "src", "generated")
 		if err := os.MkdirAll(genDir, 0755); err != nil {
 			return nil, ClientMeta{}, fmt.Errorf("creating directory %s: %w", genDir, err)
-		}
-		for _, tf := range webCommonFiles {
-			f, err := writeTemplate(projectDir, "shared", tf.src, filepath.ToSlash(filepath.Join(spec.Dir, tf.dst)), config)
-			if err != nil {
-				return nil, ClientMeta{}, err
-			}
-			created = append(created, f)
 		}
 		if config.WithStarterDemo {
 			for _, tf := range webStarterOnlyFiles {
