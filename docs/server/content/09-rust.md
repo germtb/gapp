@@ -1,11 +1,11 @@
 ---
-slug: rust-server
-title: Rust Server
-section: Runtimes
+slug: rust
+title: Rust
+section: Backends
 description: Composable Axum/Prost GappApp builder, async auth middleware, RpcEvent observability, and single-source gapp-build.
 ---
 
-# Rust Server
+# Rust Backend
 
 The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) implements the exact same wire protocol as Go, verified by differential fuzzing and cross-language conformance tests.
 

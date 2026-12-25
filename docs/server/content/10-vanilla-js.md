@@ -1,13 +1,13 @@
 ---
-slug: typescript
-title: TypeScript
-section: Runtimes
-description: Zero-dependency @gapp/client transport with per-call RpcCallOptions, end-to-end deadlines, and cancellation.
+slug: vanilla-js
+title: Vanilla JS
+section: Clients
+description: Zero-dependency @gapp/client for Vanilla TypeScript/JavaScript apps — transport, RpcCallOptions, stores, router, and hydrate().
 ---
 
-# TypeScript Client
+# Vanilla JS / TypeScript Client
 
-`@gapp/client` has **zero runtime dependencies** (~11.2 KB gzipped) and works in browsers and Node 20+.
+`@gapp/client` has **zero runtime dependencies** (~11.2 KB gzipped) and works without React or any UI framework — in browsers and Node 20+.
 
 ## Transport & per-call `RpcCallOptions`
 
@@ -40,8 +40,35 @@ await account.Play(move, {
 });
 ```
 
+## Mounting routes & stores without React
+
+Use `Router`, `Store.subscribe`, and `hydrate()` directly in `main.ts`:
+
+```ts
+import { Router } from "@gapp/client";
+import { hydrate } from "./generated/preload";
+import { registry, rpc } from "./rpc";
+import { homeRoute } from "./routes/HomeRoute";
+
+const router = new Router([homeRoute], { rpc });
+
+hydrate(registry, router);
+
+const root = document.getElementById("root")!;
+let cleanup: (() => void) | undefined;
+
+const render = (meta: ReturnType<typeof router.current>) => {
+  cleanup?.();
+  root.innerHTML = "";
+  cleanup = meta?.render(root);
+};
+
+render(router.current());
+router.subscribe(render);
+```
+
 ## Deadline guarantees
 
 - Deadlines cover the **entire** call: async `headers()`, async `authToken()`, `fetch()`, and body reads.
-- If a deadline expires or `signal` aborts while an async token provider is still pending, the caller settles immediately and `fetch()` is never invoked.
+- If a deadline expires or `signal` aborts while an async token provider is pending, the caller settles immediately and `fetch()` is never invoked.
 - Caller aborts (`AbortError`) and timeouts (`TimeoutError`) remain cleanly distinguishable, and mutations are never silently retried.

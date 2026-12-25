@@ -1,7 +1,7 @@
 ---
 slug: wire-protocol
 title: Wire Protocol
-section: Runtimes
+section: Reference
 description: Exact HTTP, Protobuf, Preload, and WebSocket wire specification for implementing clients or servers in any language (Kotlin, Python, Dart, etc.).
 ---
 

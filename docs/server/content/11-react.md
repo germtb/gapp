@@ -1,11 +1,11 @@
 ---
 slug: react
 title: React
-section: Runtimes
+section: Clients
 description: Lightweight @gapp/react bindings built on useSyncExternalStore for React 18 and 19.
 ---
 
-# React Bindings
+# React Client
 
 `@gapp/react` (~1.8 KB gzipped, React 18 & 19) binds `Router` and `Store` to React via `useSyncExternalStore`.
 
