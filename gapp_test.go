@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -617,5 +618,75 @@ func TestPreloadHtmlPathTemplateInjection(t *testing.T) {
 	body := w2.Body.String()
 	if w2.Code != http.StatusOK || !strings.Contains(body, "<title>Vite App</title>") || !strings.Contains(body, "__PRELOAD__") || strings.Index(body, "__PRELOAD__") > strings.Index(body, "</head>") {
 		t.Fatalf("unexpected preloaded html: code=%d body=%s", w2.Code, body)
+	}
+}
+
+func TestPreloadGlobalInlineAndParallel(t *testing.T) {
+	d := NewDispatcher()
+	d.Use(AuthMiddleware(func(r *http.Request) any {
+		if u := r.Header.Get("X-User"); u != "" {
+			return u
+		}
+		return nil
+	}))
+	Handle(d, "cards.Account/GetMe", RequireAuth(func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		u, _ := AuthToken[string](ctx)
+		return wrapperspb.String("user:" + u), nil
+	}))
+	Handle(d, "cards.Events/HallOfFame", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return wrapperspb.String("hall"), nil
+	})
+
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		Dispatcher: d,
+		GlobalRpcs: []RpcSpec{{Method: "cards.Account/GetMe", Inline: true}},
+		Routes: []RouteSpec{
+			{Pattern: "/"},
+			{Pattern: "/league", Rpcs: []RpcSpec{{Method: "cards.Events/HallOfFame"}}},
+		},
+	})
+
+	// Logged-out visitor on /: inline GetMe fails UNAUTHENTICATED -> omitted cleanly, no __PRELOAD_INLINE__
+	wAnon := httptest.NewRecorder()
+	pe.ServeHTML(wAnon, httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(wAnon.Body.String(), "__PRELOAD_INLINE__") {
+		t.Fatalf("expected no inline script for logged-out user: %s", wAnon.Body.String())
+	}
+
+	// Logged-in visitor on /league: embeds base64 inline GetMe AND parallel __PRELOAD__ for HallOfFame
+	req := httptest.NewRequest(http.MethodGet, "/league", nil)
+	req.Header.Set("X-User", "alice")
+	wAuth := httptest.NewRecorder()
+	pe.ServeHTML(wAuth, req)
+	htmlBody := wAuth.Body.String()
+	m := regexp.MustCompile(`window\.__PRELOAD_INLINE__="([^"]+)";`).FindStringSubmatch(htmlBody)
+	if len(m) != 2 {
+		t.Fatalf("missing __PRELOAD_INLINE__: %s", htmlBody)
+	}
+	raw, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatalf("invalid base64: %v", err)
+	}
+	entries := decodePreloadBatch(t, raw)
+	if len(entries) != 1 || entries[0].method != "cards.Account/GetMe" {
+		t.Fatalf("unexpected inline entries: %+v", entries)
+	}
+	var got wrapperspb.StringValue
+	_ = proto.Unmarshal(entries[0].resp, &got)
+	if got.Value != "user:alice" {
+		t.Fatalf("inline GetMe = %q, want user:alice", got.Value)
+	}
+	if !strings.Contains(htmlBody, "window.__PRELOAD__=fetch(") {
+		t.Fatalf("missing parallel __PRELOAD__ on /league: %s", htmlBody)
+	}
+
+	// /__preload?path=/league executes ONLY parallel HallOfFame (not inline GetMe)
+	wPre := httptest.NewRecorder()
+	preReq := httptest.NewRequest(http.MethodGet, "/__preload?path=/league", nil)
+	preReq.Header.Set("X-User", "alice")
+	pe.HandlePreloadEndpoint(wPre, preReq)
+	pEntries := decodePreloadBatch(t, wPre.Body.Bytes())
+	if len(pEntries) != 1 || pEntries[0].method != "cards.Events/HallOfFame" {
+		t.Fatalf("expected only parallel HallOfFame, got %+v", pEntries)
 	}
 }

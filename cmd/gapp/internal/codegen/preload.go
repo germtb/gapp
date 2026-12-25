@@ -12,10 +12,11 @@ import (
 	"strings"
 )
 
-// RpcSpec defines an RPC to preload with optional parameter mappings.
+// RpcSpec defines an RPC to preload with optional parameter mappings and inline mode.
 type RpcSpec struct {
 	Method string
 	Params map[string]string
+	Inline bool
 }
 
 // RoutePreload defines preload configuration for a route pattern.
@@ -25,22 +26,30 @@ type RoutePreload struct {
 }
 
 var (
-	constStrRe   = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `)`)
-	constArrRe   = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*\[`)
-	pathPropRe   = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
-	factoryPropRe = regexp.MustCompile(`\bfactory\s*:`)
-	rpcsPropRe   = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
-	methodRe       = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
-	preloadFalseRe = regexp.MustCompile(`\bpreload\s*:\s*false\b`)
-	paramsRe       = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
-	paramKV      = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	constStrRe      = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `)`)
+	constArrRe      = regexp.MustCompile(`\bconst\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*\[`)
+	pathPropRe      = regexp.MustCompile(`\bpath\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	factoryPropRe   = regexp.MustCompile(`\bfactory\s*:`)
+	rpcsPropRe      = regexp.MustCompile(`\brpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
+	globalRpcsPropRe = regexp.MustCompile(`\bglobalRpcs\s*(?::\s*(\[|[A-Za-z_][A-Za-z0-9_]*)|[,}\s])`)
+	methodRe        = regexp.MustCompile(`\bmethod\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
+	preloadFalseRe  = regexp.MustCompile(`\bpreload\s*:\s*false\b`)
+	preloadInlineRe = regexp.MustCompile(`\bpreload\s*:\s*(?:"inline"|'inline')`)
+	paramsRe        = regexp.MustCompile(`\bparams\s*:\s*\{([^}]+)\}`)
+	paramKV         = regexp.MustCompile(`(?:"([^"]+)"|'([^']+)'|([A-Za-z_][A-Za-z0-9_]*))\s*:\s*(?:"([^"]+)"|'([^']+)'|` + "`([^`$`]+)`" + `|([A-Za-z_][A-Za-z0-9_]*))`)
 )
 
 // ParseRouteFile extracts route definitions (including 0-RPC routes for HTTP 404/HeadFunc) from a TS route file.
 func ParseRouteFile(filePath string) ([]RoutePreload, error) {
+	routes, _, err := ParseRouteFileWithGlobals(filePath)
+	return routes, err
+}
+
+// ParseRouteFileWithGlobals extracts route definitions and any `globalRpcs` declarations from a TS route file.
+func ParseRouteFileWithGlobals(filePath string) ([]RoutePreload, []RpcSpec, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	content := stripJSComments(string(data))
 
@@ -53,6 +62,26 @@ func ParseRouteFile(filePath string) ([]RoutePreload, error) {
 		name := content[loc[2]:loc[3]]
 		if block, _, ok := extractBracketBlock(content[loc[1]-1:], '[', ']'); ok {
 			constArrays[name] = block
+		}
+	}
+
+	var globals []RpcSpec
+	for _, loc := range globalRpcsPropRe.FindAllStringSubmatchIndex(content, -1) {
+		var arrayContent string
+		if loc[2] != -1 {
+			val := content[loc[2]:loc[3]]
+			if val == "[" {
+				if block, _, ok := extractBracketBlock(content[loc[2]:], '[', ']'); ok {
+					arrayContent = block
+				}
+			} else {
+				arrayContent = constArrays[val]
+			}
+		} else {
+			arrayContent = constArrays["globalRpcs"]
+		}
+		if arrayContent != "" {
+			globals = append(globals, parseRpcArray(arrayContent, constStrings)...)
 		}
 	}
 
@@ -120,7 +149,7 @@ func ParseRouteFile(filePath string) ([]RoutePreload, error) {
 		routes = append(routes, RoutePreload{Path: routePath, Rpcs: rpcs})
 	}
 
-	return routes, nil
+	return routes, globals, nil
 }
 
 func findEnclosingOpenBrace(s string, pos int) int {
@@ -186,7 +215,10 @@ func parseRpcArray(arrayContent string, constStrings map[string]string) []RpcSpe
 				if method == "" {
 					continue
 				}
-				rpc := RpcSpec{Method: method}
+				rpc := RpcSpec{
+					Method: method,
+					Inline: preloadInlineRe.MatchString(objContent),
+				}
 
 				if p := paramsRe.FindStringSubmatch(objContent); p != nil {
 					rpc.Params = make(map[string]string)
@@ -297,7 +329,14 @@ func firstNonEmpty(vals ...string) string {
 
 // ScanRoutes recursively scans routesDir for .ts/.tsx files and returns routes sorted by specificity.
 func ScanRoutes(routesDir string) ([]RoutePreload, error) {
+	routes, _, err := ScanPreloads(routesDir)
+	return routes, err
+}
+
+// ScanPreloads recursively scans routesDir for route definitions and globalRpcs declarations.
+func ScanPreloads(routesDir string) ([]RoutePreload, []RpcSpec, error) {
 	var routes []RoutePreload
+	var globals []RpcSpec
 	err := filepath.WalkDir(routesDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -309,19 +348,20 @@ func ScanRoutes(routesDir string) ([]RoutePreload, error) {
 		if !strings.HasSuffix(name, ".ts") && !strings.HasSuffix(name, ".tsx") {
 			return nil
 		}
-		found, err := ParseRouteFile(path)
+		found, foundGlobals, err := ParseRouteFileWithGlobals(path)
 		if err != nil {
 			return fmt.Errorf("parsing %s: %w", name, err)
 		}
 		routes = append(routes, found...)
+		globals = append(globals, foundGlobals...)
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading routes directory: %w", err)
+		return nil, nil, fmt.Errorf("reading routes directory: %w", err)
 	}
 
 	slices.SortFunc(routes, compareRoutePreload)
-	return routes, nil
+	return routes, globals, nil
 }
 
 func segmentRank(seg string) int {
@@ -357,8 +397,24 @@ func compareRoutePreload(a, b RoutePreload) int {
 	return cmp.Compare(a.Path, b.Path)
 }
 
-// GeneratePreloadGo generates Go source code for RoutePreloads compatible with gapp.NewPreloadEngine.
-func GeneratePreloadGo(routes []RoutePreload, packageName string) string {
+func formatGoRpcSpec(rpc RpcSpec) string {
+	params := "nil"
+	if len(rpc.Params) > 0 {
+		var kvs []string
+		for k, v := range rpc.Params {
+			kvs = append(kvs, fmt.Sprintf("%q: %q", k, v))
+		}
+		sort.Strings(kvs)
+		params = "map[string]string{" + strings.Join(kvs, ", ") + "}"
+	}
+	if rpc.Inline {
+		return fmt.Sprintf("{Method: %q, Params: %s, Inline: true}", rpc.Method, params)
+	}
+	return fmt.Sprintf("{Method: %q, Params: %s}", rpc.Method, params)
+}
+
+// GeneratePreloadGo generates Go source code for RoutePreloads & GlobalPreloads compatible with gapp.NewPreloadEngine.
+func GeneratePreloadGo(routes []RoutePreload, packageName string, globalRpcs ...RpcSpec) string {
 	sorted := slices.Clone(routes)
 	slices.SortFunc(sorted, compareRoutePreload)
 
@@ -376,22 +432,17 @@ func GeneratePreloadGo(routes []RoutePreload, packageName string) string {
 		} else {
 			b.WriteString("\t\tRpcs: []gapp.RpcSpec{\n")
 			for _, rpc := range route.Rpcs {
-				params := "nil"
-				if len(rpc.Params) > 0 {
-					var kvs []string
-					for k, v := range rpc.Params {
-						kvs = append(kvs, fmt.Sprintf("%q: %q", k, v))
-					}
-					sort.Strings(kvs)
-					params = "map[string]string{" + strings.Join(kvs, ", ") + "}"
-				}
-				b.WriteString(fmt.Sprintf("\t\t\t{Method: %q, Params: %s},\n", rpc.Method, params))
+				b.WriteString("\t\t\t" + formatGoRpcSpec(rpc) + ",\n")
 			}
 			b.WriteString("\t\t},\n")
 		}
 		b.WriteString("\t},\n")
 	}
 
+	b.WriteString("}\n\nvar GlobalPreloads = []gapp.RpcSpec{\n")
+	for _, rpc := range globalRpcs {
+		b.WriteString("\t" + formatGoRpcSpec(rpc) + ",\n")
+	}
 	b.WriteString("}\n")
 	return b.String()
 }

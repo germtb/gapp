@@ -6,7 +6,7 @@ Full-stack Go/Rust + TypeScript framework with protobuf RPC, code generation, an
 
 - **Type-safe RPCs** — Define services in protobuf, get generated Go service interfaces and TypeScript clients
 - **Code generation** — Single `gapp codegen` command compiles `proto/` with embedded `protocompile` (no `protoc` needed)
-- **Binary preloading** — Early-flushed HTML shell with in-flight binary protobuf preloads (zero base64, zero SSR attack surface)
+- **Binary preloading** — Early-flushed HTML with parallel binary `/__preload` fetches, plus optional synchronous inline preloading (`preload: "inline"`) for tiny RPCs like `GetMe`
 - **React hooks** — `useStore` and `useCurrentRoute` built on `useSyncExternalStore`
 - **Client-side routing** — Type-safe router that auto-executes route `rpcs` on soft navigation
 - **Production defaults** — Pooled gzip compression (`gapp.Compress`), immutable asset caching (`gapp.StaticAssets`), same-origin default CORS
@@ -51,6 +51,21 @@ myapp/
 | `swift/` (`Gapp` SPM package) | Swift client (`iOS 16+` / `macOS 13+`, `URLSession` + `SwiftProtobuf`) |
 | `@gapp/client` | Client runtime — stores, RPC transport, router, binary preloading (zero runtime deps) |
 | `@gapp/react` | React bindings — `useStore`, `useCurrentRoute`, `useIsNavigating` |
+
+## Preloading & Global RPCs
+
+Route RPCs and app-wide `globalRpcs` support three preload modes:
+
+- `preload: true` *(default)* — executes in parallel via binary `GET /__preload?id=...` without blocking HTML flush; hydrated via `await decodePreloaded()`.
+- `preload: "inline"` — executes through `Dispatcher` during `GET /` (reusing the app's own cookie/auth middleware) and embeds the binary frame base64-encoded as `window.__PRELOAD_INLINE__`; hydrated synchronously before first render via `registry.hydrate(decodePreloadedSync())`. Because inline RPCs block HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads (e.g. `{ id, username }`). Failed inline RPCs (such as `UNAUTHENTICATED` for logged-out visitors) are omitted cleanly.
+- `preload: false` — client-only; skipped on server HTML preload and fetched during client navigation.
+
+```ts
+const router = new Router(routes, {
+  rpc: { "app.Account": accountRpc, "app.Events": eventsRpc },
+  globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
+});
+```
 
 ## CLI Commands
 

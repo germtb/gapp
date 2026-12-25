@@ -80,6 +80,8 @@ export type RouterOptions = {
   windowAPI?: WindowAPI;
   /** Single RPC client or map of `{ [serviceName]: client }` for multi-service apps. */
   rpc?: object | Record<string, object>;
+  /** App-wide RPCs loaded once and preserved across route navigations (e.g. inline `GetMe`). */
+  globalRpcs?: RpcDeclaration[];
   /** Optional StoreRegistry for hydration deduplication (auto-detected from proxied `rpc` clients if omitted). */
   registry?: StoreRegistry;
   /** Keep the previous route rendered until the next route's RPCs settle (default: true when rpc is provided). */
@@ -333,11 +335,13 @@ type InFlightRpc = {
   abort: AbortController;
   promise: Promise<unknown>;
   invalidated: boolean;
+  global: boolean;
 };
 
 export class Router<Metadata> {
   private windowAPI: WindowAPI;
   private rpc?: Record<string, any>;
+  private globalRpcs: RpcDeclaration[];
   private registry?: StoreRegistry;
   private waitForRpcs: boolean;
   private onRpcError?: (error: Error, decl: RpcDeclaration) => void;
@@ -349,6 +353,7 @@ export class Router<Metadata> {
   private currentLocation: LocationSnapshot;
   private currentSnapshot: Metadata | null;
   private activeRoutePattern: string | null;
+  private completedGlobalKeys = new Set<string>();
   private completedRpcKeys = new Set<string>();
   private inFlightRpcs = new Map<string, InFlightRpc>();
   private pending = false;
@@ -364,6 +369,7 @@ export class Router<Metadata> {
 
     this.windowAPI = options?.windowAPI ?? defaultWindowAPI();
     this.rpc = options?.rpc as Record<string, any> | undefined;
+    this.globalRpcs = options?.globalRpcs ?? [];
     this.registry = options?.registry ?? detectRegistry(this.rpc);
     this.waitForRpcs = options?.waitForRpcs ?? Boolean(this.rpc);
     this.onRpcError = options?.onRpcError;
@@ -430,14 +436,12 @@ export class Router<Metadata> {
     void this.transitionTo(pathname + search + hash, false, false, state, key, false);
   };
 
-  private computeRpcKeySet(
-    metadata: Metadata | null,
+  private computeKeys(
+    rpcs: RpcDeclaration[] | undefined,
     routeParams: Record<string, string | undefined>,
     searchParams: URLSearchParams,
   ): Set<string> {
     const keys = new Set<string>();
-    if (!metadata || typeof metadata !== "object") return keys;
-    const rpcs = (metadata as { rpcs?: RpcDeclaration[] }).rpcs;
     if (!Array.isArray(rpcs)) return keys;
     for (const decl of rpcs) {
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
@@ -468,18 +472,45 @@ export class Router<Metadata> {
       match.pattern !== null &&
       match.pattern === this.activeRoutePattern;
 
-    const nextKeys = this.computeRpcKeySet(
-      match.metadata,
+    const routeRpcs =
+      match.metadata && typeof match.metadata === "object"
+        ? (match.metadata as { rpcs?: RpcDeclaration[] }).rpcs
+        : undefined;
+    const nextGlobalKeys = this.computeKeys(
+      this.globalRpcs,
+      match.params,
+      match.searchParams,
+    );
+    const nextRouteKeys = this.computeKeys(
+      routeRpcs,
       match.params,
       match.searchParams,
     );
 
-    // Abort ONLY obsolete in-flight RPCs — unchanged in-flight dependencies survive query-only updates!
+    // Abort obsolete in-flight RPCs; surviving global RPCs persist across route changes!
     for (const [key, entry] of Array.from(this.inFlightRpcs.entries())) {
-      if (forceRevalidate || !sameRoute || !nextKeys.has(key)) {
+      const keep = entry.global
+        ? !forceRevalidate && nextGlobalKeys.has(key)
+        : !forceRevalidate && sameRoute && nextRouteKeys.has(key);
+      if (!keep) {
         entry.invalidated = true;
         entry.abort.abort();
         this.inFlightRpcs.delete(key);
+      }
+    }
+
+    if (forceRevalidate) {
+      this.completedGlobalKeys.clear();
+    } else {
+      for (const k of Array.from(this.completedGlobalKeys)) {
+        if (!nextGlobalKeys.has(k)) this.completedGlobalKeys.delete(k);
+      }
+      // Promote any frame-0 hydrated global RPCs before route change clears hydrated set
+      for (const decl of this.globalRpcs) {
+        const req = substituteRpcParams(decl.params, match.params, match.searchParams);
+        if (req !== null && this.registry?.consumeHydrated(decl.method, req)) {
+          this.completedGlobalKeys.add(canonicalRpcKey(decl.method, req));
+        }
       }
     }
 
@@ -488,19 +519,20 @@ export class Router<Metadata> {
       this.registry?.clearHydrated();
     } else {
       for (const k of Array.from(this.completedRpcKeys)) {
-        if (!nextKeys.has(k)) this.completedRpcKeys.delete(k);
+        if (!nextRouteKeys.has(k)) this.completedRpcKeys.delete(k);
       }
     }
 
-    const promises = match.metadata
-      ? this.startRouteRpcs(
-          match.metadata,
-          match.params,
-          match.searchParams,
-          sameRoute,
-          forceRevalidate,
-        )
-      : [];
+    const promises =
+      match.metadata !== null || this.globalRpcs.length > 0
+        ? this.startRouteRpcs(
+            routeRpcs,
+            match.params,
+            match.searchParams,
+            sameRoute,
+            forceRevalidate,
+          )
+        : [];
 
     const entryKey =
       explicitKey ?? (replace ? this.currentLocation.key : nextHistoryKey());
@@ -569,43 +601,47 @@ export class Router<Metadata> {
     decl: RpcDeclaration,
     req: Record<string, string>,
     key: string,
+    isGlobal: boolean,
   ): boolean {
-    if (this.completedRpcKeys.has(key)) return true;
-    // Consume one-shot hydration and promote into completedRpcKeys for THIS visit only
+    const bucket = isGlobal ? this.completedGlobalKeys : this.completedRpcKeys;
+    if (bucket.has(key)) return true;
     if (this.registry?.consumeHydrated(decl.method, req)) {
-      this.completedRpcKeys.add(key);
+      bucket.add(key);
       return true;
     }
     return false;
   }
 
   private startRouteRpcs(
-    metadata: Metadata,
+    routeRpcs: RpcDeclaration[] | undefined,
     routeParams: Record<string, string | undefined>,
     searchParams: URLSearchParams,
     sameRoute: boolean,
     forceRevalidate: boolean,
   ): Promise<unknown>[] {
-    if (!this.rpc || !metadata || typeof metadata !== "object") return [];
-    const rpcs = (metadata as { rpcs?: RpcDeclaration[] }).rpcs;
-    if (!Array.isArray(rpcs) || rpcs.length === 0) return [];
+    if (!this.rpc) return [];
+    const items: Array<{ decl: RpcDeclaration; global: boolean }> = [];
+    for (const decl of this.globalRpcs) items.push({ decl, global: true });
+    if (Array.isArray(routeRpcs)) {
+      for (const decl of routeRpcs) items.push({ decl, global: false });
+    }
+    if (items.length === 0) return [];
 
     const promises: Promise<unknown>[] = [];
-    for (const decl of rpcs) {
+    for (const { decl, global: isGlobal } of items) {
       const resolved = this.resolveRpcTarget(decl.method);
       if (!resolved) continue;
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
       if (req === null) continue;
       const key = canonicalRpcKey(decl.method, req);
 
-      if (sameRoute && !forceRevalidate) {
-        // Reuse surviving in-flight request for unchanged dependency!
+      if (!forceRevalidate && (isGlobal || sameRoute)) {
         const existing = this.inFlightRpcs.get(key);
         if (existing && !existing.invalidated) {
           promises.push(existing.promise);
           continue;
         }
-        if (this.isDependencySatisfied(decl, req, key)) {
+        if (this.isDependencySatisfied(decl, req, key, isGlobal)) {
           continue;
         }
       }
@@ -615,6 +651,7 @@ export class Router<Metadata> {
         abort,
         promise: Promise.resolve(),
         invalidated: false,
+        global: isGlobal,
       };
       const internalCall = (resolved.target as Record<PropertyKey, any>)[
         GAPP_CALL_INTERNAL
@@ -631,7 +668,7 @@ export class Router<Metadata> {
       const tracked = Promise.resolve(rawPromise)
         .then((val) => {
           if (!entry.invalidated && !abort.signal.aborted) {
-            this.completedRpcKeys.add(key);
+            (isGlobal ? this.completedGlobalKeys : this.completedRpcKeys).add(key);
           }
           return val;
         })
@@ -849,10 +886,11 @@ export class Router<Metadata> {
     );
   }
 
-  /** Invalidates completed, hydrated, AND in-flight dependencies (all or matching `method`). */
+  /** Invalidates completed (route + global), hydrated, AND in-flight dependencies (all or matching `method`). */
   invalidate(method?: string): void {
     if (!method) {
       this.completedRpcKeys.clear();
+      this.completedGlobalKeys.clear();
       this.registry?.clearHydrated();
       for (const entry of this.inFlightRpcs.values()) {
         entry.invalidated = true;
@@ -866,6 +904,11 @@ export class Router<Metadata> {
     for (const k of Array.from(this.completedRpcKeys)) {
       if (matchesRpcMethod(k, method)) {
         this.completedRpcKeys.delete(k);
+      }
+    }
+    for (const k of Array.from(this.completedGlobalKeys)) {
+      if (matchesRpcMethod(k, method)) {
+        this.completedGlobalKeys.delete(k);
       }
     }
     for (const [k, entry] of Array.from(this.inFlightRpcs.entries())) {

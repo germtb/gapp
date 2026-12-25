@@ -8,6 +8,7 @@ import {
   createRpcTransport,
   createRpcWebSocket,
   decodeAllPreloaded,
+  decodeAllPreloadedSync,
 } from "../dist/index.js";
 
 function encodeBinaryBatch(entries) {
@@ -1410,6 +1411,85 @@ test("createRpcWebSocket handles startup failures, generation replacement, hands
     assert.deepEqual(errors, ["TimeoutError", "TimeoutError"]);
     wsAuto.close();
   }
+});
+
+test("decodeAllPreloadedSync + Router globalRpcs: frame-0 sync hydration persists across routes and invalidates cleanly", async () => {
+  const decode = (bytes) => Buffer.from(bytes).toString("utf8");
+  const buf = encodeBinaryBatch([
+    { method: "cards.Account/GetMe", req: "", resp: "alice" },
+  ]);
+  globalThis.window = { __PRELOAD_INLINE__: Buffer.from(buf).toString("base64") };
+
+  const registry = new StoreRegistry();
+  const seen = [];
+  class UserStore extends Store {
+    reduceRpc(state, ev) {
+      if (ev.result.ok) seen.push(`${ev.fullMethod}:${ev.result.value}`);
+      return ev.result.ok ? ev.result.value : state;
+    }
+  }
+  registry.register(new UserStore(null));
+
+  try {
+    const decoded = decodeAllPreloadedSync(
+      { "cards.Account/GetMe": decode },
+      { "cards.Account/GetMe": decode },
+    );
+    assert.deepEqual(decoded, [
+      { method: "cards.Account/GetMe", request: {}, response: "alice" },
+    ]);
+    assert.equal(globalThis.window.__PRELOAD_INLINE__, undefined);
+    registry.hydrate(decoded);
+  } finally {
+    delete globalThis.window;
+  }
+
+  let getMeCalls = 0;
+  let hallCalls = 0;
+  const accountRpc = createRpcProxy(
+    {
+      service: "cards.Account",
+      GetMe: async () => `alice-${++getMeCalls}`,
+    },
+    { registry },
+  );
+  const eventsRpc = createRpcProxy(
+    {
+      service: "cards.Events",
+      HallOfFame: async () => `hall-${++hallCalls}`,
+    },
+    { registry },
+  );
+
+  const router = new Router(
+    [
+      { path: "/", factory: () => ({ screen: "home" }) },
+      { path: "/league", factory: () => ({ screen: "league", rpcs: [{ method: "cards.Events/HallOfFame" }] }) },
+      { path: "/decks", factory: () => ({ screen: "decks" }) },
+    ],
+    {
+      rpc: { "cards.Account": accountRpc, "cards.Events": eventsRpc },
+      globalRpcs: [{ method: "cards.Account/GetMe", preload: "inline" }],
+    },
+  );
+
+  // Initial load & navigations across routes reuse frame-0 hydrated GetMe without re-fetching!
+  await router.loadInitial();
+  await router.navigate("/league");
+  await router.navigate("/decks");
+  assert.equal(getMeCalls, 0);
+  assert.equal(hallCalls, 1);
+
+  // Explicit invalidation re-fetches global GetMe on next navigation
+  router.invalidate("cards.Account/GetMe");
+  await router.navigate("/");
+  assert.equal(getMeCalls, 1);
+  assert.deepEqual(seen, [
+    "cards.Account/GetMe:alice",
+    "cards.Events/HallOfFame:hall-1",
+    "cards.Account/GetMe:alice-1",
+  ]);
+  router.cleanup();
 });
 
 test("decodeAllPreloaded decodes binary batch zero-copy and clears global", async () => {

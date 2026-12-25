@@ -25,10 +25,13 @@ pub struct RouteSpec {
 }
 
 /// Single RPC to preload, with optional param templates (e.g. `:id`, `?q`, `?page?`).
-#[derive(Clone, Debug)]
+/// Setting `inline: true` embeds the response synchronously in HTML `<head>` (intended for tiny RPCs like `GetMe`);
+/// `inline: false` (default) executes in parallel via `/__preload`.
+#[derive(Clone, Debug, Default)]
 pub struct RpcSpec {
     pub method: String,
     pub params: HashMap<String, String>,
+    pub inline: bool,
 }
 
 /// Per-route HTML `<head>` metadata for SEO and social previews.
@@ -50,6 +53,8 @@ pub type ExtendContextFn = Arc<dyn Fn(&HeaderMap, &mut Extensions) + Send + Sync
 
 pub struct PreloadEngineConfig {
     pub routes: Vec<RouteSpec>,
+    /// App-wide RPCs preloaded on every matched route (e.g. inline `GetMe`).
+    pub global_rpcs: Vec<RpcSpec>,
     pub dispatcher: Option<Arc<Dispatcher>>,
     pub build_request: Option<BuildRequestFn>,
     pub head_func: Option<HeadFn>,
@@ -65,6 +70,7 @@ impl Default for PreloadEngineConfig {
     fn default() -> Self {
         Self {
             routes: Vec::new(),
+            global_rpcs: Vec::new(),
             dispatcher: None,
             build_request: None,
             head_func: None,
@@ -89,6 +95,8 @@ struct CompiledSegment {
 struct CompiledRoute {
     spec: RouteSpec,
     segments: Vec<CompiledSegment>,
+    inline_rpcs: Vec<RpcSpec>,
+    parallel_rpcs: Vec<RpcSpec>,
 }
 
 struct PendingPreload {
@@ -105,6 +113,8 @@ struct PreloadedEntry {
 /// Handles route-based binary RPC preloading, early-flushed HTML serving, SEO meta, 404s, and root static files.
 pub struct PreloadEngine {
     routes: Vec<CompiledRoute>,
+    global_inline: Vec<RpcSpec>,
+    global_parallel: Vec<RpcSpec>,
     dispatcher: Option<Arc<Dispatcher>>,
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
@@ -140,12 +150,27 @@ impl PreloadEngine {
         static_html.extend_from_slice(&head_prefix);
         static_html.extend_from_slice(&head_suffix);
 
+        let mut global_inline = Vec::new();
+        let mut global_parallel = Vec::new();
+        for spec in config.global_rpcs {
+            if spec.inline {
+                global_inline.push(spec);
+            } else {
+                global_parallel.push(spec);
+            }
+        }
+
         let mut sorted = config.routes;
         sorted.sort_by(compare_route_spec);
-        let routes = sorted.into_iter().map(compile_route).collect();
+        let routes = sorted
+            .into_iter()
+            .map(|r| compile_route(r, &global_inline, &global_parallel))
+            .collect();
 
         Arc::new(Self {
             routes,
+            global_inline,
+            global_parallel,
             dispatcher: config.dispatcher,
             build_request: config.build_request,
             head_func: config.head_func,
@@ -182,43 +207,81 @@ impl PreloadEngine {
             StatusCode::OK
         };
 
-        let has_preloads = self.dispatcher.is_some()
-            && matched
-                .as_ref()
-                .is_some_and(|(r, _)| !r.spec.rpcs.is_empty());
+        let (inline_specs, parallel_specs): (&[RpcSpec], &[RpcSpec]) = if self.dispatcher.is_some() {
+            if let Some((r, _)) = &matched {
+                (&r.inline_rpcs, &r.parallel_rpcs)
+            } else if self.routes.is_empty() {
+                (&self.global_inline, &self.global_parallel)
+            } else {
+                (&[], &[])
+            }
+        } else {
+            (&[], &[])
+        };
 
-        if !has_preloads && self.head_func.is_none() {
+        if inline_specs.is_empty() && parallel_specs.is_empty() && self.head_func.is_none() {
             return html_response(status, self.static_html.clone());
         }
 
-        let mut buf = Vec::with_capacity(self.head_prefix.len() + self.head_suffix.len() + 256);
+        let empty_params = HashMap::new();
+        let route_params = matched.as_ref().map_or(&empty_params, |(_, p)| p);
+        let raw_query = req.uri().query().unwrap_or("");
+
+        // Start parallel background RPCs BEFORE awaiting inline RPCs so both overlap
+        let preload_id = if !parallel_specs.is_empty() {
+            self.start_background_preload(
+                req.headers().clone(),
+                parallel_specs.to_vec(),
+                route_params.clone(),
+                raw_query.to_string(),
+            )
+        } else {
+            None
+        };
+
+        let inline_b64 = if !inline_specs.is_empty() {
+            let data = tokio::time::timeout(
+                Duration::from_secs(2),
+                self.execute_specs(req.headers(), inline_specs, route_params, raw_query),
+            )
+            .await
+            .unwrap_or_default();
+            if data.is_empty() {
+                None
+            } else {
+                Some(base64_encode(&data))
+            }
+        } else {
+            None
+        };
+
+        if parallel_specs.is_empty() && self.head_func.is_none() && inline_b64.is_none() {
+            return html_response(status, self.static_html.clone());
+        }
+
+        let mut buf = Vec::with_capacity(
+            self.head_prefix.len()
+                + self.head_suffix.len()
+                + inline_b64.as_ref().map_or(0, String::len)
+                + 256,
+        );
         if let Some(head_fn) = &self.head_func {
-            let (pattern, empty_map);
-            let params_ref = match &matched {
-                Some((r, p)) => {
-                    pattern = r.spec.pattern.as_str();
-                    p
-                }
-                None => {
-                    pattern = "";
-                    empty_map = HashMap::new();
-                    &empty_map
-                }
-            };
-            let meta = head_fn(req.headers(), pattern, params_ref);
+            let pattern = matched
+                .as_ref()
+                .map_or("", |(r, _)| r.spec.pattern.as_str());
+            let meta = head_fn(req.headers(), pattern, route_params);
             append_page_meta(&mut buf, &self.head_prefix, &meta);
         } else {
             buf.extend_from_slice(&self.head_prefix);
         }
 
-        if has_preloads && let Some((route, route_params)) = matched {
-            let raw_query = req.uri().query().unwrap_or("");
-            let id = self.start_background_preload(
-                req.headers().clone(),
-                route.clone(),
-                route_params,
-                raw_query.to_string(),
-            );
+        if let Some(b64) = inline_b64 {
+            buf.extend_from_slice(br#"<script>window.__PRELOAD_INLINE__=""#);
+            buf.extend_from_slice(b64.as_bytes());
+            buf.extend_from_slice(br#"";</script>"#);
+        }
+
+        if !parallel_specs.is_empty() {
             let full_path = if raw_query.is_empty() {
                 path.to_string()
             } else {
@@ -226,7 +289,7 @@ impl PreloadEngine {
             };
             let escaped = query_escape(&full_path);
             buf.extend_from_slice(br#"<script>window.__PRELOAD__=fetch("/__preload?"#);
-            if let Some(tok) = id {
+            if let Some(tok) = preload_id {
                 buf.extend_from_slice(b"id=");
                 buf.extend_from_slice(tok.as_bytes());
                 buf.extend_from_slice(b"&path=");
@@ -246,7 +309,7 @@ impl PreloadEngine {
     fn start_background_preload(
         self: &Arc<Self>,
         headers: HeaderMap,
-        route: CompiledRoute,
+        specs: Vec<RpcSpec>,
         route_params: HashMap<String, String>,
         raw_query: String,
     ) -> Option<String> {
@@ -277,7 +340,7 @@ impl PreloadEngine {
         tokio::spawn(async move {
             let data = tokio::time::timeout(
                 Duration::from_secs(2),
-                engine.execute_route(&headers, &route, &route_params, &raw_query),
+                engine.execute_specs(&headers, &specs, &route_params, &raw_query),
             )
             .await
             .unwrap_or_default();
@@ -327,16 +390,20 @@ impl PreloadEngine {
             None => (full_path.as_str(), ""),
         };
 
-        let Some((route, route_params)) = match_compiled_routes(&self.routes, route_path) else {
-            return binary_preload_response(Bytes::new());
+        let matched = match_compiled_routes(&self.routes, route_path);
+        let empty_params = HashMap::new();
+        let (specs, route_params): (&[RpcSpec], &HashMap<String, String>) = match &matched {
+            Some((r, p)) => (&r.parallel_rpcs, p),
+            None if self.routes.is_empty() => (&self.global_parallel, &empty_params),
+            None => return binary_preload_response(Bytes::new()),
         };
-        if route.spec.rpcs.is_empty() {
+        if specs.is_empty() {
             return binary_preload_response(Bytes::new());
         }
 
         let data = tokio::time::timeout(
             Duration::from_secs(2),
-            self.execute_route(req.headers(), &route, &route_params, route_query),
+            self.execute_specs(req.headers(), specs, route_params, route_query),
         )
         .await
         .unwrap_or_default();
@@ -344,10 +411,10 @@ impl PreloadEngine {
         binary_preload_response(data)
     }
 
-    async fn execute_route(
+    async fn execute_specs(
         &self,
         headers: &HeaderMap,
-        route: &CompiledRoute,
+        specs: &[RpcSpec],
         route_params: &HashMap<String, String>,
         route_query: &str,
     ) -> Bytes {
@@ -355,9 +422,9 @@ impl PreloadEngine {
             return Bytes::new();
         };
 
-        if route.spec.rpcs.len() == 1 {
+        if specs.len() == 1 {
             let Some(entry) = self
-                .run_spec(dispatcher, headers, &route.spec.rpcs[0], route_params, route_query)
+                .run_spec(dispatcher, headers, &specs[0], route_params, route_query)
                 .await
             else {
                 return Bytes::new();
@@ -365,7 +432,7 @@ impl PreloadEngine {
             return encode_preloaded_batch(&[entry]);
         }
 
-        let futs = route.spec.rpcs.iter().map(|spec| {
+        let futs = specs.iter().map(|spec| {
             self.run_spec(dispatcher, headers, spec, route_params, route_query)
         });
         let results = futures_util::future::join_all(futs).await;
@@ -608,7 +675,11 @@ fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
     }
 }
 
-fn compile_route(spec: RouteSpec) -> CompiledRoute {
+fn compile_route(
+    spec: RouteSpec,
+    global_inline: &[RpcSpec],
+    global_parallel: &[RpcSpec],
+) -> CompiledRoute {
     let segments = split_pattern(&spec.pattern)
         .into_iter()
         .map(|p| {
@@ -631,7 +702,37 @@ fn compile_route(spec: RouteSpec) -> CompiledRoute {
             }
         })
         .collect();
-    CompiledRoute { spec, segments }
+    let mut inline_rpcs = global_inline.to_vec();
+    let mut parallel_rpcs = global_parallel.to_vec();
+    for r in &spec.rpcs {
+        if r.inline {
+            inline_rpcs.push(r.clone());
+        } else {
+            parallel_rpcs.push(r.clone());
+        }
+    }
+    CompiledRoute {
+        spec,
+        segments,
+        inline_rpcs,
+        parallel_rpcs,
+    }
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = if chunk.len() > 1 { u32::from(chunk[1]) } else { 0 };
+        let b2 = if chunk.len() > 2 { u32::from(chunk[2]) } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 fn split_pattern(pattern: &str) -> Vec<&str> {

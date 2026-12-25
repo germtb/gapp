@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"html"
@@ -56,9 +57,11 @@ type compiledSegment struct {
 }
 
 type compiledRoute struct {
-	spec      RouteSpec
-	segments  []compiledSegment
-	hasParams bool
+	spec         RouteSpec
+	segments     []compiledSegment
+	hasParams    bool
+	inlineRpcs   []RpcSpec
+	parallelRpcs []RpcSpec
 }
 
 // RouteSpec defines preload configuration for a route pattern.
@@ -68,9 +71,12 @@ type RouteSpec struct {
 }
 
 // RpcSpec defines an RPC to preload with optional parameter mappings (e.g. {"id": ":id", "q": "?q"}).
+// Setting Inline=true embeds the response synchronously in HTML <head> (intended for tiny RPCs like GetMe);
+// Inline=false (default) executes in parallel via /__preload.
 type RpcSpec struct {
 	Method string
 	Params map[string]string
+	Inline bool
 }
 
 // PageMeta sets per-route HTML <head> metadata for SEO and social link previews.
@@ -84,6 +90,7 @@ type PageMeta struct {
 // PreloadEngineConfig configures a PreloadEngine.
 type PreloadEngineConfig struct {
 	Routes         []RouteSpec
+	GlobalRpcs     []RpcSpec // app-wide RPCs preloaded on every matched route (e.g. inline GetMe)
 	Dispatcher     *Dispatcher
 	BuildRequest   func(method string, params map[string]string) (proto.Message, error)
 	HeadFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
@@ -96,6 +103,8 @@ type PreloadEngineConfig struct {
 // PreloadEngine handles route-based binary RPC preloading and early-flushed HTML serving.
 type PreloadEngine struct {
 	routes         []compiledRoute
+	globalInline   []RpcSpec
+	globalParallel []RpcSpec
 	dispatcher     *Dispatcher
 	buildRequest   func(method string, params map[string]string) (proto.Message, error)
 	headFunc       func(r *http.Request, pattern string, params map[string]string) PageMeta
@@ -138,15 +147,26 @@ func NewPreloadEngine(config PreloadEngineConfig) *PreloadEngine {
 	copy(staticHTML, prefix)
 	copy(staticHTML[len(prefix):], suffix)
 
+	var globalInline, globalParallel []RpcSpec
+	for _, spec := range config.GlobalRpcs {
+		if spec.Inline {
+			globalInline = append(globalInline, spec)
+		} else {
+			globalParallel = append(globalParallel, spec)
+		}
+	}
+
 	sorted := slices.Clone(config.Routes)
 	slices.SortFunc(sorted, compareRouteSpec)
 	compiled := make([]compiledRoute, len(sorted))
 	for i, spec := range sorted {
-		compiled[i] = compileRoute(spec)
+		compiled[i] = compileRoute(spec, globalInline, globalParallel)
 	}
 
 	return &PreloadEngine{
 		routes:         compiled,
+		globalInline:   globalInline,
+		globalParallel: globalParallel,
 		dispatcher:     config.Dispatcher,
 		buildRequest:   config.BuildRequest,
 		headFunc:       config.HeadFunc,
@@ -187,7 +207,7 @@ func indexRootStaticFiles(publicDir string) map[string]string {
 	return files
 }
 
-func compileRoute(spec RouteSpec) compiledRoute {
+func compileRoute(spec RouteSpec, globalInline, globalParallel []RpcSpec) compiledRoute {
 	parts := splitPattern(spec.Pattern)
 	segs := make([]compiledSegment, len(parts))
 	hasParams := false
@@ -201,7 +221,22 @@ func compileRoute(spec RouteSpec) compiledRoute {
 			segs[i] = compiledSegment{raw: p}
 		}
 	}
-	return compiledRoute{spec: spec, segments: segs, hasParams: hasParams}
+	inlineRpcs := slices.Clone(globalInline)
+	parallelRpcs := slices.Clone(globalParallel)
+	for _, r := range spec.Rpcs {
+		if r.Inline {
+			inlineRpcs = append(inlineRpcs, r)
+		} else {
+			parallelRpcs = append(parallelRpcs, r)
+		}
+	}
+	return compiledRoute{
+		spec:         spec,
+		segments:     segs,
+		hasParams:    hasParams,
+		inlineRpcs:   inlineRpcs,
+		parallelRpcs: parallelRpcs,
+	}
 }
 
 func appendPageMeta(dst []byte, prefix []byte, meta PageMeta) []byte {
@@ -290,8 +325,18 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusNotFound
 	}
 
-	hasPreloads := p.dispatcher != nil && route != nil && len(route.spec.Rpcs) > 0
-	if !hasPreloads && p.headFunc == nil {
+	var inlineSpecs, parallelSpecs []RpcSpec
+	if p.dispatcher != nil {
+		if route != nil {
+			inlineSpecs = route.inlineRpcs
+			parallelSpecs = route.parallelRpcs
+		} else if len(p.routes) == 0 {
+			inlineSpecs = p.globalInline
+			parallelSpecs = p.globalParallel
+		}
+	}
+
+	if len(inlineSpecs) == 0 && len(parallelSpecs) == 0 && p.headFunc == nil {
 		if status != http.StatusOK {
 			w.WriteHeader(status)
 		}
@@ -299,7 +344,33 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + 256)
+	rawQuery := r.URL.RawQuery
+	var preloadID string
+	if len(parallelSpecs) > 0 {
+		// Start parallel background RPCs BEFORE awaiting inline RPCs so both overlap!
+		preloadID = p.startBackgroundPreload(r, parallelSpecs, routeParams, rawQuery)
+	}
+
+	var inlineB64 string
+	if len(inlineSpecs) > 0 {
+		inlineBp := getBuf(0)
+		inlineData := p.executeSpecsBytes(r, inlineSpecs, routeParams, rawQuery, *inlineBp)
+		*inlineBp = inlineData
+		if len(inlineData) > 0 {
+			inlineB64 = base64.StdEncoding.EncodeToString(inlineData)
+		}
+		putBuf(inlineBp)
+	}
+
+	if len(parallelSpecs) == 0 && p.headFunc == nil && inlineB64 == "" {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write(p.staticHTML)
+		return
+	}
+
+	bp := getBuf(len(p.headPrefix) + len(p.headSuffix) + len(inlineB64) + 256)
 	buf := *bp
 	if p.headFunc != nil {
 		pattern := ""
@@ -312,9 +383,13 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		buf = append(buf, p.headPrefix...)
 	}
 
-	if hasPreloads {
-		rawQuery := r.URL.RawQuery
-		id := p.startBackgroundPreload(r, route, routeParams, rawQuery)
+	if inlineB64 != "" {
+		buf = append(buf, `<script>window.__PRELOAD_INLINE__="`...)
+		buf = append(buf, inlineB64...)
+		buf = append(buf, `";</script>`...)
+	}
+
+	if len(parallelSpecs) > 0 {
 		fullPath := r.URL.Path
 		if rawQuery != "" {
 			fullPath = r.URL.Path + "?" + rawQuery
@@ -322,9 +397,9 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 		escapedPath := url.QueryEscape(fullPath)
 
 		buf = append(buf, `<script>window.__PRELOAD__=fetch("/__preload?`...)
-		if id != "" {
+		if preloadID != "" {
 			buf = append(buf, `id=`...)
-			buf = append(buf, id...)
+			buf = append(buf, preloadID...)
 			buf = append(buf, `&path=`...)
 		} else {
 			buf = append(buf, `path=`...)
@@ -342,7 +417,7 @@ func (p *PreloadEngine) ServeHTML(w http.ResponseWriter, r *http.Request) {
 	putBuf(bp)
 }
 
-func (p *PreloadEngine) startBackgroundPreload(r *http.Request, route *compiledRoute, routeParams map[string]string, rawQuery string) string {
+func (p *PreloadEngine) startBackgroundPreload(r *http.Request, specs []RpcSpec, routeParams map[string]string, rawQuery string) string {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return ""
@@ -375,7 +450,7 @@ func (p *PreloadEngine) startBackgroundPreload(r *http.Request, route *compiledR
 	go func() {
 		defer cancel()
 		defer close(entry.done)
-		entry.data = p.executeRouteBytes(bgReq, route, routeParams, rawQuery, nil)
+		entry.data = p.executeSpecsBytes(bgReq, specs, routeParams, rawQuery, nil)
 	}()
 
 	return id
@@ -426,22 +501,27 @@ func (p *PreloadEngine) HandlePreloadEndpoint(w http.ResponseWriter, r *http.Req
 	routePath, routeQuery, _ := strings.Cut(path, "?")
 
 	route, routeParams := matchCompiledRoutes(p.routes, routePath)
-	if route == nil || len(route.spec.Rpcs) == 0 {
+	var specs []RpcSpec
+	if route != nil {
+		specs = route.parallelRpcs
+	} else if len(p.routes) == 0 {
+		specs = p.globalParallel
+	}
+	if len(specs) == 0 {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 
 	bp := getBuf(0)
-	out := p.executeRouteBytes(r, route, routeParams, routeQuery, *bp)
+	out := p.executeSpecsBytes(r, specs, routeParams, routeQuery, *bp)
 	*bp = out
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(out)
 	putBuf(bp)
 }
 
-// executeRouteBytes runs all RPCs for route and appends their binary framing directly into dst.
-func (p *PreloadEngine) executeRouteBytes(r *http.Request, route *compiledRoute, routeParams map[string]string, routeQuery string, dst []byte) []byte {
-	rpcs := route.spec.Rpcs
+// executeSpecsBytes runs specs and appends their binary framing directly into dst.
+func (p *PreloadEngine) executeSpecsBytes(r *http.Request, rpcs []RpcSpec, routeParams map[string]string, routeQuery string, dst []byte) []byte {
 	if len(rpcs) == 1 {
 		return p.appendSpec(r, rpcs[0], routeParams, routeQuery, dst)
 	}
@@ -658,7 +738,7 @@ func matchCompiled(r *compiledRoute, trimmedPath string) (map[string]string, boo
 }
 
 func matchPattern(pattern, path string) (map[string]string, bool) {
-	r := compileRoute(RouteSpec{Pattern: pattern})
+	r := compileRoute(RouteSpec{Pattern: pattern}, nil, nil)
 	if idx := strings.IndexAny(path, "?#"); idx != -1 {
 		path = path[:idx]
 	}

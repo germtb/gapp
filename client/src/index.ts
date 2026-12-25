@@ -35,6 +35,7 @@ export {
 } from "./ws";
 export {
   decodeAllPreloaded,
+  decodeAllPreloadedSync,
   type DecodePreloadOptions,
   type RpcDeclaration,
   type DecoderMap,

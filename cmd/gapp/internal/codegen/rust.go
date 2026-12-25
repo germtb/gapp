@@ -432,12 +432,33 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 	return b.String()
 }
 
+func writeRustRpcSpec(b *strings.Builder, rpc RpcSpec, indent string) {
+	b.WriteString(indent + "RpcSpec {\n")
+	b.WriteString(fmt.Sprintf("%s    method: %q.to_string(),\n", indent, rpc.Method))
+	if len(rpc.Params) == 0 {
+		b.WriteString(indent + "    params: HashMap::new(),\n")
+	} else {
+		var keys []string
+		for k := range rpc.Params {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		b.WriteString(indent + "    params: HashMap::from([\n")
+		for _, k := range keys {
+			b.WriteString(fmt.Sprintf("%s        (%q.to_string(), %q.to_string()),\n", indent, k, rpc.Params[k]))
+		}
+		b.WriteString(indent + "    ]),\n")
+	}
+	b.WriteString(fmt.Sprintf("%s    inline: %t,\n", indent, rpc.Inline))
+	b.WriteString(indent + "},\n")
+}
+
 // GeneratePreloadRust generates server/src/generated/preload_routes.rs with zero unused-import warnings.
-func GeneratePreloadRust(routes []RoutePreload) string {
+func GeneratePreloadRust(routes []RoutePreload, globalRpcs ...RpcSpec) string {
 	sorted := slices.Clone(routes)
 	slices.SortFunc(sorted, compareRoutePreload)
 
-	hasRpcs := false
+	hasRpcs := len(globalRpcs) > 0
 	for _, r := range sorted {
 		if len(r.Rpcs) > 0 {
 			hasRpcs = true
@@ -450,49 +471,39 @@ func GeneratePreloadRust(routes []RoutePreload) string {
 	b.WriteString("#![allow(dead_code)]\n\n")
 	if hasRpcs {
 		b.WriteString("use std::collections::HashMap;\n\n")
-		b.WriteString("use gapp::{RouteSpec, RpcSpec};\n\n")
-	} else {
-		b.WriteString("use gapp::RouteSpec;\n\n")
 	}
+	b.WriteString("use gapp::{RouteSpec, RpcSpec};\n\n")
 	b.WriteString("pub fn route_preloads() -> Vec<RouteSpec> {\n")
 	if len(sorted) == 0 {
 		b.WriteString("    vec![]\n")
-		b.WriteString("}\n")
-		return b.String()
-	}
-
-	b.WriteString("    vec![\n")
-	for _, route := range sorted {
-		b.WriteString("        RouteSpec {\n")
-		b.WriteString(fmt.Sprintf("            pattern: %q.to_string(),\n", route.Path))
-		if len(route.Rpcs) == 0 {
-			b.WriteString("            rpcs: vec![],\n")
-		} else {
-			b.WriteString("            rpcs: vec![\n")
-			for _, rpc := range route.Rpcs {
-				b.WriteString("                RpcSpec {\n")
-				b.WriteString(fmt.Sprintf("                    method: %q.to_string(),\n", rpc.Method))
-				if len(rpc.Params) == 0 {
-					b.WriteString("                    params: HashMap::new(),\n")
-				} else {
-					var keys []string
-					for k := range rpc.Params {
-						keys = append(keys, k)
-					}
-					slices.Sort(keys)
-					b.WriteString("                    params: HashMap::from([\n")
-					for _, k := range keys {
-						b.WriteString(fmt.Sprintf("                        (%q.to_string(), %q.to_string()),\n", k, rpc.Params[k]))
-					}
-					b.WriteString("                    ]),\n")
+	} else {
+		b.WriteString("    vec![\n")
+		for _, route := range sorted {
+			b.WriteString("        RouteSpec {\n")
+			b.WriteString(fmt.Sprintf("            pattern: %q.to_string(),\n", route.Path))
+			if len(route.Rpcs) == 0 {
+				b.WriteString("            rpcs: vec![],\n")
+			} else {
+				b.WriteString("            rpcs: vec![\n")
+				for _, rpc := range route.Rpcs {
+					writeRustRpcSpec(&b, rpc, "                ")
 				}
-				b.WriteString("                },\n")
+				b.WriteString("            ],\n")
 			}
-			b.WriteString("            ],\n")
+			b.WriteString("        },\n")
 		}
-		b.WriteString("        },\n")
+		b.WriteString("    ]\n")
 	}
-	b.WriteString("    ]\n")
+	b.WriteString("}\n\npub fn global_preloads() -> Vec<RpcSpec> {\n")
+	if len(globalRpcs) == 0 {
+		b.WriteString("    vec![]\n")
+	} else {
+		b.WriteString("    vec![\n")
+		for _, rpc := range globalRpcs {
+			writeRustRpcSpec(&b, rpc, "        ")
+		}
+		b.WriteString("    ]\n")
+	}
 	b.WriteString("}\n")
 	return b.String()
 }

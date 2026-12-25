@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Router;
@@ -147,11 +147,11 @@ async fn composable_gapp_app_html_shell_and_preload_allowlist() {
             rpcs: vec![
                 RpcSpec {
                     method: "cards.Catalog/List".to_string(),
-                    params: HashMap::new(),
+                    ..Default::default()
                 },
                 RpcSpec {
                     method: "cards.Shop/OpenPack".to_string(), // blocked by allowed_methods!
-                    params: HashMap::new(),
+                    ..Default::default()
                 },
             ],
         }],
@@ -281,7 +281,7 @@ async fn rpc_observability_emits_bounded_events_and_response_extensions() {
             pattern: "/".into(),
             rpcs: vec![RpcSpec {
                 method: "cards.League/GetActive".into(),
-                params: HashMap::new(),
+                ..Default::default()
             }],
         }],
         ..Default::default()
@@ -435,7 +435,7 @@ async fn preload_html_path_injects_script_before_closing_head() {
                 pattern: "/league".into(),
                 rpcs: vec![RpcSpec {
                     method: "cards.Events/HallOfFame".into(),
-                    params: HashMap::new(),
+                    ..Default::default()
                 }],
             },
         ],
@@ -456,4 +456,85 @@ async fn preload_html_path_injects_script_before_closing_head() {
     assert!(h2.find("__PRELOAD__").unwrap() < h2.find("</head>").unwrap());
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn preload_global_inline_and_parallel_overlap() {
+    let mut d = Dispatcher::new();
+    d.use_middleware(gapp::auth_middleware(|headers| {
+        headers
+            .get("x-user")
+            .and_then(|v| v.to_str().ok())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }));
+    d.handle("cards.Account/GetMe", |ctx, _req: StrMsg| async move {
+        let user = require_auth::<String>(&ctx)?;
+        Ok(StrMsg {
+            value: format!("user:{user}"),
+        })
+    });
+    d.handle("cards.Events/HallOfFame", |_ctx, _req: StrMsg| async move {
+        Ok(StrMsg {
+            value: "hall".into(),
+        })
+    });
+
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        dispatcher: Some(d.into_shared()),
+        global_rpcs: vec![RpcSpec {
+            method: "cards.Account/GetMe".into(),
+            inline: true,
+            ..Default::default()
+        }],
+        routes: vec![
+            RouteSpec { pattern: "/".into(), rpcs: vec![] },
+            RouteSpec {
+                pattern: "/league".into(),
+                rpcs: vec![RpcSpec {
+                    method: "cards.Events/HallOfFame".into(),
+                    ..Default::default()
+                }],
+            },
+        ],
+        ..Default::default()
+    });
+    let app = GappApp::new(Dispatcher::new().into_shared())
+        .preload(preload)
+        .into_router();
+
+    // Logged-out visitor on / gets no __PRELOAD_INLINE__
+    let r_anon = app.clone().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
+    let h_anon = String::from_utf8(axum::body::to_bytes(r_anon.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(!h_anon.contains("__PRELOAD_INLINE__"));
+
+    // Logged-in visitor on /league gets BOTH __PRELOAD_INLINE__ (GetMe) AND parallel __PRELOAD__ (HallOfFame)
+    let r_auth = app
+        .clone()
+        .oneshot(
+            Request::get("/league")
+                .header("x-user", "alice")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let h_auth = String::from_utf8(axum::body::to_bytes(r_auth.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
+    assert!(h_auth.contains("window.__PRELOAD_INLINE__=\""), "{h_auth}");
+    assert!(h_auth.contains("window.__PRELOAD__=fetch("), "{h_auth}");
+
+    // /__preload?path=/league returns ONLY parallel HallOfFame (not inline GetMe)
+    let r_pre = app
+        .oneshot(
+            Request::get("/__preload?path=/league")
+                .header("x-user", "alice")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bin = axum::body::to_bytes(r_pre.into_body(), 16 * 1024).await.unwrap();
+    let bin_str = String::from_utf8_lossy(&bin);
+    assert!(bin_str.contains("cards.Events/HallOfFame"));
+    assert!(!bin_str.contains("cards.Account/GetMe"));
 }

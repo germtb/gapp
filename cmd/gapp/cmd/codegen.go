@@ -271,10 +271,11 @@ func RunCodegen(args []string) error {
 	// Step 4: Always emit a valid preload routes file (even if routesDir does not exist)
 	if preloadOut != "" {
 		var routes []codegen.RoutePreload
+		var globals []codegen.RpcSpec
 		if routesDir != "" {
 			if _, err := os.Stat(routesDir); err == nil {
 				var err error
-				routes, err = codegen.ScanRoutes(routesDir)
+				routes, globals, err = codegen.ScanPreloads(routesDir)
 				if err != nil {
 					printErr("Preload config", err.Error())
 					return fmt.Errorf("preload config generation failed: %w", err)
@@ -284,10 +285,10 @@ func RunCodegen(args []string) error {
 
 		var outCode string
 		if backend == "rust" {
-			outCode = codegen.GeneratePreloadRust(routes)
+			outCode = codegen.GeneratePreloadRust(routes, globals...)
 		} else {
 			pkgName := filepath.Base(filepath.Dir(preloadOut))
-			outCode = codegen.GeneratePreloadGo(routes, pkgName)
+			outCode = codegen.GeneratePreloadGo(routes, pkgName, globals...)
 		}
 
 		changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(outCode))

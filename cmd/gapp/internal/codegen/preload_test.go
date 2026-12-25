@@ -93,6 +93,37 @@ func TestParseRouteFileRespectsPreloadFalse(t *testing.T) {
 	}
 }
 
+func TestParseAndGenerateGlobalAndInlinePreloads(t *testing.T) {
+	dir := t.TempDir()
+	src := `export const createRouter = () => new Router([
+  { path: "/", factory: () => ({ screen: "home" }) },
+  { path: "/league", factory: () => ({ rpcs: [{ method: "cards.Events/HallOfFame" }, { method: "cards.Events/GetLeague", preload: false }] }) },
+], {
+  globalRpcs: [{ method: "cards.Account/GetMe", preload: "inline" }],
+});`
+	file := filepath.Join(dir, "index.ts")
+	if err := os.WriteFile(file, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	routes, globals, err := ScanPreloads(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(globals) != 1 || globals[0].Method != "cards.Account/GetMe" || !globals[0].Inline {
+		t.Fatalf("unexpected globals: %+v", globals)
+	}
+
+	goCode := GeneratePreloadGo(routes, "generated", globals...)
+	if !strings.Contains(goCode, `var GlobalPreloads = []gapp.RpcSpec{`) || !strings.Contains(goCode, `{Method: "cards.Account/GetMe", Params: nil, Inline: true}`) {
+		t.Fatalf("unexpected Go preload output:\n%s", goCode)
+	}
+
+	rustCode := GeneratePreloadRust(routes, globals...)
+	if !strings.Contains(rustCode, "pub fn global_preloads() -> Vec<RpcSpec>") || !strings.Contains(rustCode, "inline: true,") {
+		t.Fatalf("unexpected Rust preload output:\n%s", rustCode)
+	}
+}
+
 func TestParseRouteFileNoRpcs(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "NotARoute.tsx")

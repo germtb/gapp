@@ -154,7 +154,7 @@ async fn main() {
                 pattern: "/".to_string(),
                 rpcs: vec![RpcSpec {
                     method: "ListNotes".to_string(),
-                    params: HashMap::new(),
+                    ..Default::default()
                 }],
             },
             RouteSpec {
@@ -162,13 +162,14 @@ async fn main() {
                 rpcs: vec![RpcSpec {
                     method: "GetItem".to_string(),
                     params: HashMap::from([("name".to_string(), ":id".to_string())]),
+                    inline: false,
                 }],
             },
             RouteSpec {
                 pattern: "/items/about".to_string(),
                 rpcs: vec![RpcSpec {
                     method: "GetAbout".to_string(),
-                    params: HashMap::new(),
+                    ..Default::default()
                 }],
             },
             RouteSpec {
@@ -179,6 +180,7 @@ async fn main() {
                         ("name".to_string(), "?q".to_string()),
                         ("number".to_string(), "?page?".to_string()),
                     ]),
+                    inline: false,
                 }],
             },
             RouteSpec {

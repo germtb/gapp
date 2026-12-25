@@ -2,6 +2,7 @@ import type { DecodedRpc } from "./store";
 
 declare global {
   interface Window {
+    __PRELOAD_INLINE__?: string;
     __PRELOAD__?: Promise<ArrayBuffer | null>;
   }
 }
@@ -9,8 +10,14 @@ declare global {
 export type RpcDeclaration<Method extends string = string> = {
   method: Method;
   params?: Record<string, string>;
-  /** Set `false` for authenticated/client-only route RPCs that must not run during unauthenticated HTML preload (default: true). */
-  preload?: boolean;
+  /**
+   * Controls server-side HTML preloading on initial page load:
+   * - `true` (default): parallel binary fetch (`/__preload?id=...`), non-blocking HTML flush.
+   * - `"inline"`: embedded synchronously in HTML `<head>` (`window.__PRELOAD_INLINE__`) for frame-0 paint;
+   *   blocks HTML TTFB and base64-encodes into HTML, so intended only for tiny RPCs (e.g. `GetMe`).
+   * - `false`: client-only; never executed on server during `GET /`.
+   */
+  preload?: boolean | "inline";
 };
 
 export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
@@ -74,6 +81,44 @@ function decodeBinaryBatch(
   }
 
   return results;
+}
+
+function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+/** Synchronously decodes inline HTML-embedded preloads (`window.__PRELOAD_INLINE__`) before first render. */
+export function decodeAllPreloadedSync(
+  requestDecoders: DecoderMap,
+  responseDecoders: DecoderMap,
+  options?: DecodePreloadOptions,
+): DecodedRpc[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+  const b64 = window.__PRELOAD_INLINE__;
+  if (!b64) {
+    return [];
+  }
+  delete window.__PRELOAD_INLINE__;
+
+  try {
+    return decodeBinaryBatch(
+      decodeBase64ToArrayBuffer(b64),
+      requestDecoders,
+      responseDecoders,
+      options,
+    );
+  } catch (err) {
+    options?.onError?.(err, "__preload_inline");
+    console.warn("[Preload] Failed to decode inline preload data:", err);
+    return [];
+  }
 }
 
 // Awaits the in-flight binary preload fetch and decodes all RPC entries zero-copy.
