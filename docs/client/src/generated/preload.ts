@@ -30,7 +30,7 @@ export type RpcMethod = "docs.Docs/ListDocs" | "docs.Docs/GetDoc" | "docs.Docs/S
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;
 export type AppConfig = Partial<RpcTransportConfig>;
 export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
-  config?: AppConfig | RpcTransport;
+  transport?: AppConfig | RpcTransport;
   registry?: StoreRegistry;
 };
 
@@ -83,9 +83,12 @@ export function createRouter<Metadata>(
   routes: Route<any, Metadata>[],
   options?: AppRouterOptions,
 ): Router<Metadata> {
-  const { config, registry: customRegistry, ...rest } = options ?? {};
+  const { transport, registry: customRegistry, ...rest } = options ?? {};
   const reg = customRegistry ?? registry;
-  const t = resolveTransport(config);
+  if (transport && !customRegistry) {
+    configure(transport);
+  }
+  const t = customRegistry ? resolveTransport(transport) : appTransport;
   const clients = {
     "docs.Docs": createRpcProxy(new DocsClientImpl(t), { registry: reg }),
   };

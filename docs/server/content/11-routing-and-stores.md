@@ -57,12 +57,19 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
 export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
+    transport: {
+      url: "/rpc", // default; set a full URL if your server is on another origin
+      authToken: () => getToken(),
+      timeoutMs: 15_000,
+      onUnauthorized: () => signOut(),
+    },
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
 );
 ```
 
+- **Shared transport config**: Passing `transport` to `createRouter` configures both route loads and all `rpc.<Service>.*` calls in one place (omit `transport` if same-origin `"/rpc"` defaults are enough).
 - **Typed URL builder**: `router.url(taskDetailRoute, { id: "42", tab: "comments" })` → `"/tasks/42/comments"`.
 - **Selective query revalidation**: `router.updateSearchParams({ completed: "true" })` re-runs only RPCs whose inputs changed; surviving in-flight requests and unsaved form state remain intact.
 - **Prefetching & caching**: `@gapp/react`'s `<Link>` calls `router.prefetch(path)` after a 55 ms hover dwell (or immediately on press/focus), buffering responses quietly until navigation commits. Set `staleTimeMs` on `Router` or per RPC for instant revisits and Back/Forward.
@@ -113,7 +120,7 @@ export const taskStore = new TaskStore();
 // await rpc.Tasks.CreateTask({ title: "Ship web" });
 ```
 
-- **App-wide config**: Call `configure({ authToken, headers, timeoutMs, onUnauthorized })` once in `main.tsx` if you need custom RPC settings (defaults to `{ url: "/rpc", credentials: "include", timeoutMs: 30_000 }`).
+- **Non-router apps**: If you call `rpc.<Service>.*` without `createRouter`, call `configure({ url, authToken, timeoutMs, onUnauthorized })` directly.
 - **Cancellation vs timeouts**: Caller cancellation (`AbortController`) is intentionally quiet (does not dispatch errors to stores); `TimeoutError` propagates to stores and `onError` so UI loading states recover cleanly.
 
 > **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).

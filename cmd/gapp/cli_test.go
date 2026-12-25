@@ -336,6 +336,8 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
 		"export function createRouter<Metadata>(",
+		"transport?: AppConfig | RpcTransport;",
+		"if (transport && !customRegistry) {",
 		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(t), { registry: reg }),`,
 		"export function readInline(",
 		"export function hydrate(",
