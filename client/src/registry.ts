@@ -31,9 +31,13 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
 
   register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
-    // Replay still-active initial preloads so late-imported or lazy-chunk stores receive them automatically
+    // Defer replay to a microtask so subclass class fields finish initializing before reduceRpc runs
     if (this.hydratedReplay.length > 0) {
-      store.applyRpcBatch(this.hydratedReplay.map((e) => e.event));
+      queueMicrotask(() => {
+        if (this.stores.has(store) && this.hydratedReplay.length > 0) {
+          store.applyRpcBatch(this.hydratedReplay.map((e) => e.event));
+        }
+      });
     }
     return store;
   }
@@ -43,6 +47,16 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   }
 
   dispatchRpc(event: RpcEvent): void {
+    // Drop superseded initial preload entries so late stores never replay stale data after a live RPC
+    if (this.hydratedReplay.length > 0 && event && typeof event === "object") {
+      const ev = event as { fullMethod?: string; method?: string };
+      const key = ev.fullMethod ?? ev.method;
+      if (key) {
+        this.hydratedReplay = this.hydratedReplay.filter(
+          (e) => !matchesRpcMethod(e.fullMethod, key),
+        );
+      }
+    }
     for (const store of this.stores) {
       store.applyRpc(event);
     }

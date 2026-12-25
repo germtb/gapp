@@ -1,6 +1,11 @@
 import { parseRpcError, type RpcError } from "./rpcError";
 
-export type RpcCallOptions = {
+type FetchInitPassthrough = Omit<
+  RequestInit,
+  "method" | "body" | "headers" | "signal"
+>;
+
+export type RpcCallOptions = FetchInitPassthrough & {
   /** Override transport timeout in milliseconds (`0` disables timeout for this call). */
   timeoutMs?: number;
   /** Caller cancellation signal (distinct from timeout). */
@@ -9,8 +14,6 @@ export type RpcCallOptions = {
   skipAuth?: boolean;
   /** Additional per-call HTTP headers merged on top of transport-level headers. */
   headers?: Record<string, string>;
-  /** Override `fetch` credentials mode for this call. */
-  credentials?: RequestCredentials;
 };
 
 export type RpcHeaders =
@@ -19,9 +22,8 @@ export type RpcHeaders =
       | Record<string, string>
       | Promise<Record<string, string>>);
 
-export type RpcTransportConfig = {
+export type RpcTransportConfig = FetchInitPassthrough & {
   url: string | (() => string);
-  credentials?: RequestCredentials; // default: "include"
   timeoutMs?: number; // default: 30000 (0 disables timeout)
   headers?: RpcHeaders;
   /** Optional dynamic Bearer token provider (skipped when `options.skipAuth` is true). */
@@ -131,23 +133,40 @@ export function raceWithSignal<T>(
 }
 
 export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
-  const getUrl =
-    typeof config.url === "function" ? config.url : () => config.url as string;
-  const defaultCredentials = config.credentials ?? "include";
-  const defaultTimeoutMs = config.timeoutMs ?? 30_000;
+  const {
+    url,
+    timeoutMs: configTimeoutMs,
+    headers: configHeaders,
+    authToken: configAuthToken,
+    fetch: configFetch,
+    onUnauthorized,
+    onError,
+    credentials: configCredentials,
+    ...defaultFetchInit
+  } = config;
+  const getUrl = typeof url === "function" ? url : () => url;
+  const defaultCredentials = configCredentials ?? "include";
+  const defaultTimeoutMs = configTimeoutMs ?? 30_000;
   const fetchImpl =
-    config.fetch ??
+    configFetch ??
     ((input: RequestInfo | URL, init?: RequestInit) =>
       globalThis.fetch(input, init));
 
   const transport: RpcTransport & { [TRANSPORT_DEFAULT_TIMEOUT_MS]?: number } = {
     [TRANSPORT_DEFAULT_TIMEOUT_MS]: defaultTimeoutMs,
     async request(service, method, data, options) {
-      const callOpts = options ?? {};
-      const callerSignal = callOpts.signal;
-      const skipAuth = callOpts.skipAuth === true;
-      const effectiveTimeoutMs = callOpts.timeoutMs ?? defaultTimeoutMs;
-      const effectiveCredentials = callOpts.credentials ?? defaultCredentials;
+      const {
+        timeoutMs: callTimeoutMs,
+        signal: callerSignal,
+        skipAuth: callSkipAuth,
+        headers: callHeaders,
+        credentials: callCredentials,
+        [RPC_SILENT]: silentFlag,
+        ...callFetchInit
+      } = (options ?? {}) as RpcCallOptions & { [RPC_SILENT]?: boolean };
+      const skipAuth = callSkipAuth === true;
+      const effectiveTimeoutMs = callTimeoutMs ?? defaultTimeoutMs;
+      const effectiveCredentials = callCredentials ?? defaultCredentials;
 
       // Start deadline immediately so async headers, authToken, fetch, and body read share one budget
       const { signal: deadlineSignal, cleanup } = createDeadlineSignal(
@@ -167,14 +186,14 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
             : `${base}/${method}`;
 
         const headers: Record<string, string> = {};
-        if (config.headers) {
+        if (configHeaders) {
           const extra =
-            typeof config.headers === "function"
+            typeof configHeaders === "function"
               ? await raceWithSignal(
-                  config.headers({ skipAuth }),
+                  configHeaders({ skipAuth }),
                   deadlineSignal,
                 )
-              : config.headers;
+              : configHeaders;
           if (extra) {
             for (const [k, v] of Object.entries(extra)) {
               if (skipAuth && k.toLowerCase() === "authorization") continue;
@@ -183,15 +202,15 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
           }
         }
 
-        if (!skipAuth && config.authToken) {
-          const token = await raceWithSignal(config.authToken(), deadlineSignal);
+        if (!skipAuth && configAuthToken) {
+          const token = await raceWithSignal(configAuthToken(), deadlineSignal);
           if (token) {
             setHeader(headers, "Authorization", `Bearer ${token}`);
           }
         }
 
-        if (callOpts.headers) {
-          for (const [k, v] of Object.entries(callOpts.headers)) {
+        if (callHeaders) {
+          for (const [k, v] of Object.entries(callHeaders)) {
             setHeader(headers, k, v);
           }
         }
@@ -204,6 +223,8 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
 
         const res = await raceWithSignal(
           fetchImpl(endpoint, {
+            ...defaultFetchInit,
+            ...callFetchInit,
             method: "POST",
             headers,
             credentials: effectiveCredentials,
@@ -215,15 +236,14 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
 
         if (!res.ok) {
           const rpcErr = await raceWithSignal(parseRpcError(res), deadlineSignal);
-          const silent = Boolean((callOpts as Record<PropertyKey, unknown>)[RPC_SILENT]);
-          if (!silent) {
+          if (!silentFlag) {
             if (
               !skipAuth &&
               (rpcErr.httpStatus === 401 || rpcErr.code === "UNAUTHENTICATED")
             ) {
-              await config.onUnauthorized?.(rpcErr);
+              await onUnauthorized?.(rpcErr);
             }
-            config.onError?.(rpcErr, { service, method });
+            onError?.(rpcErr, { service, method });
           }
           throw rpcErr;
         }

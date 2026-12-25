@@ -337,7 +337,18 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	var services []serviceRef
 	importsByModule := make(map[string]map[string]string) // modPath -> origName -> localAlias ("" if unaliased)
 	var moduleOrder []string
-	usedIdents := make(map[string]bool)
+	// Pre-seed all top-level imports & declarations in preload.ts so proto messages like `Store` or `Router` alias cleanly
+	usedIdents := map[string]bool{
+		"Router": true, "BaseStore": true, "StoreRegistry": true,
+		"createRpcProxy": true, "createRpcTransport": true, "hydratePreloaded": true, "readInlinePreloads": true,
+		"DecoderMap": true, "HydratePreloadOptions": true, "Route": true, "RouterOptions": true,
+		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
+		"RpcMethod": true, "AppRpcDeclaration": true, "AppConfig": true, "AppRouterOptions": true,
+		"registry": true, "activeTransport": true, "appTransport": true, "resolveTransport": true,
+		"configure": true, "Store": true, "rpc": true,
+		"requestDecoders": true, "responseDecoders": true,
+		"createRouter": true, "readInline": true, "hydrate": true,
+	}
 
 	addModuleImport := func(fileName, symbol string) string {
 		modPath := "./" + strings.TrimSuffix(fileName, ".proto")
@@ -495,7 +506,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	b.WriteString("  activeTransport = resolveTransport(config);\n")
 	b.WriteString("}\n\n")
 	b.WriteString("/** Base Store that automatically registers itself on the app's RPC event bus. */\n")
-	b.WriteString("export abstract class Store<State, RpcEvent = any, RpcReq = any> extends BaseStore<State, RpcEvent, RpcReq> {\n")
+	b.WriteString("export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {\n")
 	b.WriteString("  constructor(initialState: State, targetRegistry: StoreRegistry = registry) {\n")
 	b.WriteString("    super(initialState);\n")
 	b.WriteString("    targetRegistry.register(this);\n")

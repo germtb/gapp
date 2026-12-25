@@ -56,7 +56,7 @@ export function configure(config: AppConfig | RpcTransport): void {
 }
 
 /** Base Store that automatically registers itself on the app's RPC event bus. */
-export abstract class Store<State, RpcEvent = any, RpcReq = any> extends BaseStore<State, RpcEvent, RpcReq> {
+export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {
   constructor(initialState: State, targetRegistry: StoreRegistry = registry) {
     super(initialState);
     targetRegistry.register(this);

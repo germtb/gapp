@@ -2004,27 +2004,74 @@ test("Router: hydrated entries replay on Back with staleTimeMs > 0, and cached c
   router.cleanup();
 });
 
-test("StoreRegistry replays active hydrated preloads to late-registered or lazy-loaded stores, and stops after navigation clears hydration", async () => {
+test("StoreRegistry defers replay to microtask (safe for class fields), evicts superseded live RPCs, and stops after clearHydrated", async () => {
   const registry = new StoreRegistry();
   registry.hydrate([
     { method: "app.Account/GetMe", request: {}, response: { user: "alice" } },
     { method: "app.Admin/Stats", request: {}, response: { count: 42 } },
   ]);
 
-  // Late-registered store (e.g. from React.lazy route chunk or import after hydrate())
-  class LateStore extends Store {
+  // Simulate generated Store calling registry.register(this) inside super() BEFORE subclass field initializers run
+  class AutoRegisterStore extends Store {
+    constructor(init) {
+      super(init);
+      registry.register(this);
+    }
+  }
+  class LateStoreWithFields extends AutoRegisterStore {
+    seen = new Set(); // initialized AFTER super() returns!
     reduceRpc(state, ev) {
       if (!ev.result.ok) return state;
+      this.seen.add(ev.method);
       if (ev.method === "GetMe") return { ...state, user: ev.result.value.user };
       if (ev.method === "Stats") return { ...state, count: ev.result.value.count };
       return state;
     }
   }
-  const late = registry.register(new LateStore({ user: null, count: 0 }));
-  assert.deepEqual(late.getState(), { user: "alice", count: 42 });
 
-  // After clearHydrated() (e.g. on soft navigation), newly registered stores do not get stale initial preloads
+  const late = new LateStoreWithFields({ user: null, count: 0 });
+  await Promise.resolve(); // flush microtask
+  assert.deepEqual(late.getState(), { user: "alice", count: 42 });
+  assert.deepEqual([...late.seen], ["GetMe", "Stats"]);
+
+  // A live GetMe RPC supersedes the initial hydrated GetMe entry so later stores do NOT replay stale alice!
+  registry.dispatchRpc({
+    service: "app.Account",
+    method: "GetMe",
+    fullMethod: "app.Account/GetMe",
+    request: {},
+    result: { ok: true, value: { user: "bob" } },
+  });
+  const afterLive = new LateStoreWithFields({ user: null, count: 0 });
+  await Promise.resolve();
+  assert.deepEqual(afterLive.getState(), { user: null, count: 42 });
+
+  // After clearHydrated() (e.g. on soft navigation), newly registered stores receive no initial preloads
   registry.clearHydrated();
-  const afterNav = registry.register(new LateStore({ user: null, count: 0 }));
+  const afterNav = new LateStoreWithFields({ user: null, count: 0 });
+  await Promise.resolve();
   assert.deepEqual(afterNav.getState(), { user: null, count: 0 });
+});
+
+test("createRpcTransport forwards RequestInit options (keepalive, cache, mode) without leaking internal symbols", async () => {
+  let seenInit;
+  const transport = createRpcTransport({
+    url: "/rpc",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    fetch: async (_url, init) => {
+      seenInit = init;
+      return new Response(new Uint8Array([1, 2]), { status: 200 });
+    },
+  });
+
+  await transport.request("app.Account", "Logout", new Uint8Array(), {
+    keepalive: true,
+    cache: "reload",
+  });
+  assert.equal(seenInit.keepalive, true);
+  assert.equal(seenInit.cache, "reload");
+  assert.equal(seenInit.referrerPolicy, "no-referrer");
+  assert.equal(seenInit.method, "POST");
+  assert.equal(Object.getOwnPropertySymbols(seenInit).length, 0);
 });

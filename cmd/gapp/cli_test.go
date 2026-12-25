@@ -319,8 +319,8 @@ func TestGeneratePreloadTSExportsDecodersAndReadInline(t *testing.T) {
 	protoContent := `syntax = "proto3";
 package app.greet;
 message HelloReq { string name = 1; }
-message HelloResp { string message = 1; }
-service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
+message Store { string id = 1; }
+service Greeter { rpc SayHello(HelloReq) returns (Store); }
 `
 	_ = os.WriteFile(filepath.Join(dir, "greet.proto"), []byte(protoContent), 0644)
 	req, err := codegen.CompileProtos(dir, []string{"greet.proto"})
@@ -329,8 +329,10 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	}
 	ts := codegen.GeneratePreloadTS(req, "greet.proto")
 	for _, want := range []string{
+		"Store as Store_1,",
+		"Store_1.decode(bytes)",
 		"export function configure(",
-		"export abstract class Store<",
+		"export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest>",
 		"export const rpc = {",
 		"Greeter: createRpcProxy(new GreeterClientImpl(appTransport), { registry }),",
 		"export const requestDecoders: DecoderMap",
