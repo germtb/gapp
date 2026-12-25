@@ -200,8 +200,12 @@ func (s *docsService) SearchDocs(_ context.Context, req *pb.SearchRequest) (*pb.
 			if bIdx := strings.Index(bodyLower, q); bIdx != -1 {
 				start := max(0, bIdx-40)
 				end := min(len(e.page.Markdown), bIdx+len(q)+80)
-				snippet = strings.TrimSpace(strings.ReplaceAll(e.page.Markdown[start:end], "\n", " "))
-				snippet = strings.ReplaceAll(snippet, "`", "")
+				rawSnip := e.page.Markdown[start:end]
+				replacer := strings.NewReplacer("\n", " ", "`", "", "**", "", "## ", "", "### ", "", "# ", "", "> ", "")
+				snippet = strings.TrimSpace(replacer.Replace(rawSnip))
+				for strings.Contains(snippet, "  ") {
+					snippet = strings.ReplaceAll(snippet, "  ", " ")
+				}
 				if start > 0 {
 					snippet = "…" + snippet
 				}
@@ -285,6 +289,17 @@ func main() {
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("/llms.txt", func(w http.ResponseWriter, _ *http.Request) {
+		var b strings.Builder
+		b.WriteString("# gapp Documentation\n\n")
+		b.WriteString("> Full-stack protobuf RPC framework with Go & Rust servers, TypeScript/React web clients, and SwiftPM native clients.\n\n")
+		for _, e := range svc.order {
+			b.WriteString("## " + e.summary.Section + ": " + e.summary.Title + " (/docs/" + e.summary.Slug + ")\n\n")
+			b.WriteString(e.page.Markdown + "\n\n---\n\n")
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(b.String()))
 	})
 	mux.Handle("/assets/", http.StripPrefix("/assets/", gapp.StaticAssets(filepath.Join(publicDir, "assets"))))
 	mux.Handle("/rpc/", d)

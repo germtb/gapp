@@ -1,23 +1,30 @@
 ---
 slug: rust-server
-title: Rust Server & gapp-build
-section: Backends
-description: Composable Axum/Prost GappApp builder, async auth middleware, Set-Cookie, observability, and single-source gapp-build.
+title: Rust Server
+section: Runtimes
+description: Composable Axum/Prost GappApp builder, async auth middleware, RpcEvent observability, and single-source gapp-build.
 ---
 
-# Rust Server & `gapp-build`
+# Rust Server
 
-The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) is wire-identical to Go, and `gapp-build` eliminates duplicate `build.rs` Prost configuration across Cargo workspaces.
-
-## Composable `GappApp` server
+The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) implements the exact same wire protocol as Go, verified by differential fuzzing and cross-language conformance tests.
 
 ```rust
 use std::sync::Arc;
-use gapp::{CachePolicy, Dispatcher, GappApp, PreloadEngine, PreloadEngineConfig, RpcError, async_auth_middleware};
+use gapp::{
+    CachePolicy, Dispatcher, GappApp, PreloadEngine, PreloadEngineConfig,
+    RpcError, async_auth_middleware,
+};
 
 let mut d = Dispatcher::new();
 d.observe(|ev| {
-    tracing::info!(method = %ev.method, status = ev.status, ms = ev.duration.as_millis(), "rpc");
+    tracing::info!(
+        method = %ev.method,
+        source = ev.source.as_str(),
+        status = ev.status,
+        ms = ev.duration.as_millis(),
+        "rpc"
+    );
 });
 d.use_middleware(async_auth_middleware(move |headers| {
     let db = db.clone();
@@ -43,30 +50,28 @@ let router = GappApp::new(dispatcher)
     .mount_assets("/static", "public/static", CachePolicy::Immutable)
     .health_path("/v1/health")
     .ws("/v1/ws", ws_cfg, handle_ws)
-    .merge(custom_axum_router)
+    .merge(extra_axum_routes)
     .into_router();
 ```
 
-## Response headers, cookies & observability
+## Observability in Axum middleware
 
-- **`ctx.set_cookie("session=...; Path=/; HttpOnly; Secure; SameSite=Lax")`** — Appends `Set-Cookie` on RPCs and preloads (including `401` cookie clears).
-- **`ctx.set_response_header` / `ctx.append_response_header`** — Sets arbitrary response headers without ever corrupting `Content-Type`.
-- **`response.extensions().get::<gapp::RpcEvent>()`** — Every HTTP RPC response carries its resolved `RpcEvent`, so outer Axum/Tower middleware can log canonical method names instead of `/rpc/{*method}`.
+Every HTTP RPC response also attaches its resolved `gapp::RpcEvent` into `response.extensions()`. Outer Axum/Tower middleware can read `response.extensions().get::<gapp::RpcEvent>()` to log canonical method names (`cards.Decks/SaveDeck`) instead of Axum's generic `/rpc/{*method}` route template.
 
 ## Single-source `gapp-build`
 
-In multi-crate workspaces where a `protocol` or `engine` crate shares protobuf models without depending on `axum`/`gapp`:
+In multi-crate Cargo workspaces, `gapp-build` lets shared domain/engine crates consume generated Prost structs without depending on `axum`, `tokio`, or the `gapp` server runtime:
 
 ```rust
-// crates/protocol/build.rs (deps: prost only; build-dep: gapp-build)
+// crates/protocol/build.rs  (deps: prost only; build-dep: gapp-build)
 fn main() {
     gapp_build::compile_shared_models().unwrap();
 }
 
-// crates/server/build.rs (build-dep: gapp-build)
+// crates/server/build.rs  (build-dep: gapp-build)
 fn main() {
     gapp_build::compile().unwrap();
 }
 ```
 
-Both crates read the same `codegen.rust` block in `gapp.json` (`sharedModels`, `externPaths`, `btreeMap`, `typeAttributes`, `fieldAttributes`) and emit `cargo:rerun-if-changed` automatically.
+Both build scripts read the same `codegen.rust` configuration from `gapp.json` (`sharedModels`, `externPaths`, `btreeMap`, `typeAttributes`, `fieldAttributes`) and emit `cargo:rerun-if-changed` automatically.

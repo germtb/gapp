@@ -23,12 +23,14 @@ import {
   H3,
   IconButton,
   Li,
+  Notice,
   P,
   Row,
   Table,
   Text,
   cssVar,
 } from "aidos-ui";
+import { Link as GappLink } from "@gapp/react";
 import type { DocPage } from "../generated/docs";
 
 const LANG_ALIAS: Record<string, string> = {
@@ -42,6 +44,25 @@ const LANG_ALIAS: Record<string, string> = {
   rs: "rust",
 };
 
+const LANG_LABEL: Record<string, string> = {
+  ts: "TypeScript",
+  tsx: "TSX",
+  typescript: "TypeScript",
+  go: "Go",
+  rust: "Rust",
+  rs: "Rust",
+  swift: "Swift",
+  protobuf: "Protobuf",
+  proto: "Protobuf",
+  bash: "Shell",
+  sh: "Shell",
+  json: "JSON",
+  http: "HTTP",
+  dockerfile: "Dockerfile",
+  docker: "Dockerfile",
+  text: "Text",
+};
+
 function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -50,10 +71,20 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export function CodeBlock({ code, lang }: { code: string; lang: string }) {
+export function CodeBlock({
+  code,
+  lang,
+  filename,
+}: {
+  code: string;
+  lang: string;
+  filename?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
-  const prismLang = LANG_ALIAS[lang.toLowerCase()] ?? lang.toLowerCase();
+  const key = lang.toLowerCase();
+  const prismLang = LANG_ALIAS[key] ?? key;
+  const label = filename ?? LANG_LABEL[key] ?? (lang || "Code");
   const grammar = prismLang ? Prism.languages[prismLang] : undefined;
   const highlighted = grammar ? Prism.highlight(code, grammar, prismLang) : null;
 
@@ -71,20 +102,45 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
   return (
     <BaseView
       jss={{
-        position: "relative",
-        margin: `${cssVar("--spacing-l")} 0`,
+        margin: `${cssVar("--spacing-m")} 0`,
         borderRadius: cssVar("--border-radius-l"),
         backgroundColor: cssVar("--overlay-background"),
         border: `1px solid ${cssVar("--divider")}`,
         overflow: "hidden",
       }}
     >
+      <Row
+        align="center"
+        justify="space-between"
+        jss={{
+          padding: "6px 10px 6px 14px",
+          borderBottom: `1px solid ${cssVar("--divider")}`,
+          backgroundColor: cssVar("--secondary-background"),
+        }}
+      >
+        <Text
+          size="small"
+          color="secondary"
+          mono
+          jss={{ fontSize: 12, letterSpacing: "0.01em" }}
+        >
+          {label}
+        </Text>
+        <IconButton
+          bare
+          size="small"
+          icon={copied ? "check" : "copy"}
+          color={copied ? "primary" : "secondary"}
+          aria-label={copied ? "Copied" : "Copy code"}
+          onClick={handleCopy}
+        />
+      </Row>
       <pre
         tabIndex={-1}
         className={`gapp-code language-${prismLang || "text"}`}
         style={{
           margin: 0,
-          padding: "14px 44px 14px 18px",
+          padding: "14px 16px",
           overflowX: "auto",
           fontSize: 13,
           lineHeight: 1.65,
@@ -99,21 +155,11 @@ export function CodeBlock({ code, lang }: { code: string; lang: string }) {
           <code>{code}</code>
         )}
       </pre>
-      <BaseView jss={{ position: "absolute", top: 8, insetInlineEnd: 8 }}>
-        <IconButton
-          bare
-          size="small"
-          icon={copied ? "check" : "copy"}
-          color={copied ? "primary" : "secondary"}
-          aria-label={copied ? "Copied" : "Copy code"}
-          onClick={handleCopy}
-        />
-      </BaseView>
     </BaseView>
   );
 }
 
-function renderInline(text: string): React.ReactNode[] {
+function renderInline(text: string, inHeading = false): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
@@ -129,14 +175,22 @@ function renderInline(text: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key++}
-          style={{
-            fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-            fontSize: "0.88em",
-            backgroundColor: cssVar("--secondary-background"),
-            color: cssVar("--primary-text"),
-            borderRadius: cssVar("--border-radius-s"),
-            padding: "2px 6px",
-          }}
+          style={
+            inHeading
+              ? {
+                  fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+                  fontSize: "0.9em",
+                  fontWeight: "inherit",
+                }
+              : {
+                  fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+                  fontSize: "0.86em",
+                  backgroundColor: cssVar("--secondary-background"),
+                  color: cssVar("--primary-text"),
+                  borderRadius: cssVar("--border-radius-s"),
+                  padding: "2px 6px",
+                }
+          }
         >
           {tok.slice(1, -1)}
         </code>,
@@ -144,16 +198,19 @@ function renderInline(text: string): React.ReactNode[] {
     } else if (tok.startsWith("**")) {
       nodes.push(
         <strong key={key++} style={{ fontWeight: 600, color: cssVar("--primary-text") }}>
-          {renderInline(tok.slice(2, -2))}
+          {renderInline(tok.slice(2, -2), inHeading)}
         </strong>,
       );
     } else if (tok.startsWith("*")) {
-      nodes.push(<em key={key++}>{renderInline(tok.slice(1, -1))}</em>);
+      nodes.push(<em key={key++}>{renderInline(tok.slice(1, -1), inHeading)}</em>);
     } else if (tok.startsWith("[")) {
       const mid = tok.indexOf("](");
       const label = tok.slice(1, mid);
       const href = tok.slice(mid + 2, -1);
-      const external = href.startsWith("http://") || href.startsWith("https://");
+      const external =
+        href.startsWith("http://") ||
+        href.startsWith("https://") ||
+        href === "/llms.txt";
       nodes.push(
         <BaseLink
           key={key++}
@@ -179,6 +236,7 @@ function renderInline(text: string): React.ReactNode[] {
 type Block =
   | { type: "h1" | "h2" | "h3"; text: string }
   | { type: "code"; lang: string; code: string }
+  | { type: "quote"; text: string }
   | { type: "ul" | "ol"; items: string[] }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "p"; text: string };
@@ -209,6 +267,16 @@ function parseBlocks(md: string): Block[] {
       continue;
     }
 
+    if (trimmed.startsWith("> ")) {
+      const q: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith("> ")) {
+        q.push(lines[i]!.trim().slice(2));
+        i++;
+      }
+      blocks.push({ type: "quote", text: q.join(" ") });
+      continue;
+    }
+
     if (trimmed.startsWith("# ")) {
       blocks.push({ type: "h1", text: trimmed.slice(2).trim() });
       i++;
@@ -225,7 +293,11 @@ function parseBlocks(md: string): Block[] {
       continue;
     }
 
-    if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[i + 1]!.trim())) {
+    if (
+      trimmed.startsWith("|") &&
+      i + 1 < lines.length &&
+      /^\|[\s:-]+\|/.test(lines[i + 1]!.trim())
+    ) {
       const splitRow = (r: string) =>
         r
           .trim()
@@ -271,6 +343,7 @@ function parseBlocks(md: string): Block[] {
       lines[i]!.trim() !== "" &&
       !lines[i]!.trim().startsWith("#") &&
       !lines[i]!.trim().startsWith("```") &&
+      !lines[i]!.trim().startsWith("> ") &&
       !lines[i]!.trim().startsWith("|") &&
       !/^([-*]|\d+\.) /.test(lines[i]!.trim())
     ) {
@@ -287,18 +360,27 @@ export function DocPageView({ page }: { page: DocPage }) {
   const blocks = parseBlocks(page.markdown);
 
   return (
-    <Row gap="xlarge" align="flex-start" jss={{ width: "100%" }}>
-      <Column gap="medium" jss={{ flex: 1, minWidth: 0, maxWidth: 780 }}>
+    <Row gap="xxlarge" align="flex-start" jss={{ width: "100%", paddingTop: 8 }}>
+      <Column gap="medium" jss={{ flex: 1, minWidth: 0, maxWidth: 740 }}>
         <Row gap="small" align="center">
-          <Badge size="small">{page.section}</Badge>
+          <Badge size="small" tone="neutral">
+            {page.section}
+          </Badge>
         </Row>
 
         {blocks.map((block, idx) => {
           switch (block.type) {
             case "h1":
               return (
-                <H1 key={idx} jss={{ marginTop: 4, marginBottom: 4 }}>
-                  {renderInline(block.text)}
+                <H1
+                  key={idx}
+                  jss={{
+                    marginTop: 4,
+                    marginBottom: 4,
+                    letterSpacing: "-0.025em",
+                  }}
+                >
+                  {renderInline(block.text, true)}
                 </H1>
               );
             case "h2":
@@ -306,9 +388,13 @@ export function DocPageView({ page }: { page: DocPage }) {
                 <H2
                   key={idx}
                   id={slugify(block.text)}
-                  jss={{ marginTop: 28, marginBottom: 6 }}
+                  jss={{
+                    marginTop: 32,
+                    marginBottom: 4,
+                    letterSpacing: "-0.015em",
+                  }}
                 >
-                  {renderInline(block.text)}
+                  {renderInline(block.text, true)}
                 </H2>
               );
             case "h3":
@@ -316,27 +402,38 @@ export function DocPageView({ page }: { page: DocPage }) {
                 <H3
                   key={idx}
                   id={slugify(block.text)}
-                  jss={{ marginTop: 20, marginBottom: 4 }}
+                  jss={{ marginTop: 22, marginBottom: 4 }}
                 >
-                  {renderInline(block.text)}
+                  {renderInline(block.text, true)}
                 </H3>
               );
             case "code":
               return <CodeBlock key={idx} code={block.code} lang={block.lang} />;
+            case "quote":
+              return (
+                <Notice key={idx} tone="info">
+                  <Text size="small" ellipsis={false} jss={{ lineHeight: 1.6 }}>
+                    {renderInline(block.text)}
+                  </Text>
+                </Notice>
+              );
             case "ul":
               return (
                 <ul
                   key={idx}
                   style={{
-                    margin: "8px 0 12px",
-                    paddingLeft: 22,
+                    margin: "6px 0 12px",
+                    paddingLeft: 20,
                     display: "flex",
                     flexDirection: "column",
-                    gap: 6,
+                    gap: 10,
+                    color: cssVar("--secondary-text"),
                   }}
                 >
                   {block.items.map((item, j) => (
-                    <Li key={j}>{renderInline(item)}</Li>
+                    <Li key={j} jss={{ lineHeight: 1.65 }}>
+                      {renderInline(item)}
+                    </Li>
                   ))}
                 </ul>
               );
@@ -345,15 +442,18 @@ export function DocPageView({ page }: { page: DocPage }) {
                 <ol
                   key={idx}
                   style={{
-                    margin: "8px 0 12px",
-                    paddingLeft: 22,
+                    margin: "6px 0 12px",
+                    paddingLeft: 20,
                     display: "flex",
                     flexDirection: "column",
-                    gap: 6,
+                    gap: 10,
+                    color: cssVar("--secondary-text"),
                   }}
                 >
                   {block.items.map((item, j) => (
-                    <Li key={j}>{renderInline(item)}</Li>
+                    <Li key={j} jss={{ lineHeight: 1.65 }}>
+                      {renderInline(item)}
+                    </Li>
                   ))}
                 </ol>
               );
@@ -380,43 +480,54 @@ export function DocPageView({ page }: { page: DocPage }) {
               );
             case "p":
               return (
-                <P key={idx} jss={{ color: cssVar("--secondary-text"), lineHeight: 1.7 }}>
+                <P key={idx} jss={{ color: cssVar("--secondary-text"), lineHeight: 1.72, margin: 0 }}>
                   {renderInline(block.text)}
                 </P>
               );
           }
         })}
 
-        <Divider jss={{ marginTop: 28, marginBottom: 12 }} />
+        <Divider jss={{ marginTop: 32, marginBottom: 12 }} />
 
-        <Row justify="space-between" gap="medium" jss={{ width: "100%", flexWrap: "wrap" }}>
+        <BaseView
+          jss={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 12,
+            width: "100%",
+          }}
+        >
           {page.prev ? (
-            <BaseLink bare color="secondary" href={`/docs/${page.prev.slug}`} jss={{ padding: 0 }}>
-              <Card padding="medium" jss={{ minWidth: 200 }}>
+            <GappLink to={`/docs/${page.prev.slug}`} className="gapp-card-link">
+              <Card padding="medium" jss={{ height: "100%" }}>
                 <Column gap="xsmall">
-                  <Text size="small" color="secondary">
+                  <Text size="small" color="secondary" ellipsis={false}>
                     ← Previous
                   </Text>
-                  <Text bold>{page.prev.title}</Text>
+                  <Text bold ellipsis={false}>
+                    {page.prev.title}
+                  </Text>
                 </Column>
               </Card>
-            </BaseLink>
+            </GappLink>
           ) : (
-            <span />
+            <div />
           )}
           {page.next && (
-            <BaseLink bare color="secondary" href={`/docs/${page.next.slug}`} jss={{ padding: 0 }}>
-              <Card padding="medium" jss={{ minWidth: 200, textAlign: "right" }}>
+            <GappLink to={`/docs/${page.next.slug}`} className="gapp-card-link">
+              <Card padding="medium" jss={{ height: "100%", textAlign: "right" }}>
                 <Column gap="xsmall" align="flex-end">
-                  <Text size="small" color="secondary">
+                  <Text size="small" color="secondary" ellipsis={false}>
                     Next →
                   </Text>
-                  <Text bold>{page.next.title}</Text>
+                  <Text bold ellipsis={false}>
+                    {page.next.title}
+                  </Text>
                 </Column>
               </Card>
-            </BaseLink>
+            </GappLink>
           )}
-        </Row>
+        </BaseView>
       </Column>
 
       {page.headings.length > 0 && (
@@ -427,7 +538,9 @@ export function DocPageView({ page }: { page: DocPage }) {
             width: 210,
             flexShrink: 0,
             position: "sticky",
-            top: 72,
+            top: 84,
+            borderLeft: `1px solid ${cssVar("--divider")}`,
+            paddingLeft: 16,
             display: "none",
             "@media (min-width: 1080px)": {
               display: "block",
@@ -435,25 +548,23 @@ export function DocPageView({ page }: { page: DocPage }) {
           }}
         >
           <Column gap="small">
-            <Text size="small" bold color="secondary">
+            <Text size="small" bold color="primary" ellipsis={false}>
               On this page
             </Text>
             {page.headings.map((h) => (
-              <BaseLink
+              <a
                 key={h.id}
-                bare
-                color="secondary"
                 href={`#${h.id}`}
-                jss={{
-                  padding: "3px 0",
+                style={{
+                  color: cssVar("--secondary-text"),
                   paddingLeft: h.level === 3 ? 12 : 0,
                   fontSize: 13,
-                  lineHeight: 1.4,
+                  lineHeight: 1.45,
                   textDecoration: "none",
                 }}
               >
                 {h.text}
-              </BaseLink>
+              </a>
             ))}
           </Column>
         </BaseView>

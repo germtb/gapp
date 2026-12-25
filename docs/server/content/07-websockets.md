@@ -1,25 +1,25 @@
 ---
 slug: websockets
 title: Typed WebSockets
-section: Core Concepts
-description: Full-duplex binary-protobuf WebSockets across Go, Rust, TypeScript, and Swift with zero URL token leakage.
+section: Core Guides
+description: Full-duplex binary protobuf WebSockets with header/subprotocol auth, handshake & heartbeat deadlines, and jittered reconnect.
 ---
 
 # Typed WebSockets
 
-gapp includes a minimal, full-duplex binary-protobuf WebSocket primitive across Go, Rust, TypeScript, and Swift.
+For real-time features (collaborative state, chat, live matches), gapp provides typed binary-protobuf WebSocket primitives across Go, Rust, TypeScript, and Swift.
 
-## Wire protocol
+## Design principles
 
-- **Binary frames only**: One serialized protobuf message per WebSocket frame (typically a `oneof` envelope for `ClientMessage` / `ServerMessage`).
-- **No `?token=` in URLs**:
-  - Native clients (Swift) send `Authorization: Bearer <token>` on the HTTP upgrade request.
-  - Browsers send `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]` (or automatic `HttpOnly` cookies).
-- **Server hardening**: Async auth runs *before* upgrading (`401`/`403`), same-origin CSWSH origin validation, `max_message_bytes` (default 128 KiB), and periodic RFC 6455 Ping keepalives.
+- **Binary frames only**: Each WebSocket frame carries one serialized protobuf message (commonly a `oneof` union for `ClientEvent` and `ServerEvent`).
+- **No tokens in URLs**: Putting `?token=...` in WebSocket URLs leaks credentials into server access logs and proxies. Instead, native clients send `Authorization: Bearer <token>`, browsers send `HttpOnly` cookies or `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]`, and server helpers (`ws_bearer_token` / `WsBearerToken`) read both.
+- **Pre-upgrade auth & CSWSH protection**: Auth runs asynchronously *before* HTTP 101 upgrade (`401`/`403`), paired with same-origin `Origin` validation and configurable frame size limits.
+- **Framework owns transport; app owns recovery**: Clients manage handshake deadlines, heartbeat deadlines, jittered exponential backoff, terminal close codes (`1000`, `1008`, `4000..4099`, `4401`, `4403`), and generation isolation — and never blindly replay mutations after reconnect.
 
-## Rust server
+## Server examples
 
 ```rust
+// Rust (Axum via GappApp::ws)
 let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
     let db = db.clone();
     async move {
@@ -28,64 +28,63 @@ let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
     }
 });
 
-let app = gapp::GappApp::new(dispatcher)
-    .ws("/v1/ws", ws_cfg, |mut conn: gapp::WsConn<ClientMsg, ServerMsg>| async move {
+let router = gapp::GappApp::new(dispatcher)
+    .ws("/v1/ws", ws_cfg, |conn: gapp::WsConn<ClientEvent, ServerEvent>| async move {
         let user = conn.auth::<User>().cloned().unwrap();
-        let (tx, mut rx) = conn.split(); // Clone + Send sender for room broadcasts
+        let (tx, mut rx) = conn.split(); // Clone + Send for room broadcasts
         while let Some(Ok(msg)) = rx.recv().await {
-            let _ = tx.send(&reply).await;
+            let _ = tx.send(&handle(user.id, msg)).await;
         }
     })
     .into_router();
 ```
 
-## Go server
-
 ```go
-mux.Handle("/v1/ws", gapp.HandleWs[pb.ClientMsg, *pb.ServerMsg](
-    gapp.WsConfig{
-        Auth: func(r *http.Request) (context.Context, error) {
-            tok := gapp.WsBearerToken(r)
-            if tok == "" {
-                return nil, gapp.ErrUnauthenticated("missing token")
-            }
-            return gapp.WithAuthToken(r.Context(), tok), nil
-        },
-    },
-    func(ctx context.Context, conn *gapp.WsConn[pb.ClientMsg, *pb.ServerMsg, *pb.ClientMsg]) {
-        for {
-            msg, err := conn.Recv(ctx)
-            if err != nil {
-                return
-            }
-            _ = conn.Send(ctx, &pb.ServerMsg{...})
-        }
-    },
+// Go (HandleWs)
+mux.Handle("/v1/ws", gapp.HandleWs[pb.ClientEvent, *pb.ServerEvent](
+	gapp.WsConfig{
+		Auth: func(r *http.Request) (context.Context, error) {
+			tok := gapp.WsBearerToken(r)
+			if tok == "" {
+				return nil, gapp.ErrUnauthenticated("missing token")
+			}
+			return gapp.WithAuthToken(r.Context(), tok), nil
+		},
+	},
+	func(ctx context.Context, conn *gapp.WsConn[pb.ClientEvent, *pb.ServerEvent, *pb.ClientEvent]) {
+		for {
+			msg, err := conn.Recv(ctx)
+			if err != nil {
+				return
+			}
+			_ = conn.Send(ctx, handle(msg))
+		}
+	},
 ))
 ```
 
-## TypeScript & Swift clients
+## Client examples
 
 ```ts
 // TypeScript (@gapp/client)
-const ws = createRpcWebSocket<ServerMsg, ClientMsg>({
+const ws = createRpcWebSocket<ServerEvent, ClientEvent>({
   url: "wss://example.com/v1/ws",
-  encode: (m) => ClientMsg.encode(m).finish(),
-  decode: (b) => ServerMsg.decode(b),
+  encode: (m) => ClientEvent.encode(m).finish(),
+  decode: (b) => ServerEvent.decode(b),
   authToken: getToken,
   handshakeTimeoutMs: 10_000,
   maxReconnectAttempts: 10,
   onOpen: ({ reconnected }) => {
-    if (reconnected) ws.send({ reconnectMatch: { id: matchId } });
+    if (reconnected) ws.send({ resync: {} });
   },
-  onMessage: (msg) => handleServerEvent(msg),
+  onMessage: (event) => applyEvent(event),
 });
 ws.connect();
 ```
 
 ```swift
 // Swift (Gapp — iOS 16+ / macOS 13+)
-let ws = GappWebSocket<App_ServerMsg, App_ClientMsg>(
+let ws = GappWebSocket<App_ServerEvent, App_ClientEvent>(
     url: URL(string: "wss://example.com/v1/ws")!,
     tokenProvider: { KeychainStore.loadToken() },
     handshakeTimeout: 10,
@@ -93,13 +92,11 @@ let ws = GappWebSocket<App_ServerMsg, App_ClientMsg>(
     pingTimeout: 4
 )
 ws.connect(
-    onMessage: { msg in handle(msg) },
+    onMessage: { event in applyEvent(event) },
     onOpen: { reconnected in
-        if reconnected { Task { try? await ws.send(...) } }
+        if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
     }
 )
-// On foreground resume or NWPathMonitor network switch:
+// Probe immediately on app foreground resume or Wi-Fi <-> 5G switch:
 ws.probe()
 ```
-
-gapp owns connection management (handshake deadlines, heartbeat deadlines, jittered backoff, terminal close codes `1000`/`1008`/`4000..4099`/`4401`/`4403`, and generation isolation) and **never** silently replays application mutations after reconnect.

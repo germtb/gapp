@@ -213,13 +213,13 @@ export function DocsLayout({ children }: { children: ReactNode }) {
                 tag="article"
                 jss={{
                   width: "100%",
-                  maxWidth: 1120,
+                  maxWidth: 1060,
                   minWidth: 0,
                   flexShrink: 0,
                   marginInline: "auto",
-                  padding: "0 clamp(20px, 4vw, 48px) 64px",
+                  padding: "0 clamp(20px, 4vw, 48px) 72px",
                   overflowX: "clip",
-                  " [id]": { scrollMarginTop: "72px" },
+                  " [id]": { scrollMarginTop: "76px" },
                 }}
               >
                 {children}

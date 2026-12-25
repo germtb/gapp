@@ -2,42 +2,45 @@
 slug: quick-start
 title: Quick Start
 section: Getting Started
-description: Install the gapp CLI, scaffold a Go or Rust full-stack project, and start local development in under a minute.
+description: Install the gapp CLI, scaffold a Go or Rust full-stack project, and run local development with live codegen.
 ---
 
 # Quick Start
 
-## Install the CLI
+## Prerequisites
 
-Requires Go 1.24+ and Node 20+ (plus Rust 1.88+ for the Rust backend). No `protoc` installation is required.
+- **Go 1.24+** (for the CLI and Go backend)
+- **Node 20+** (for Vite and TypeScript)
+- **Rust 1.88+** (only if using the Rust backend)
+- No `protoc` installation is required — `gapp` embeds `protocompile`.
+
+## Install the CLI
 
 ```bash
 go install github.com/germtb/gapp/cmd/gapp@v0.6.1
 ```
 
-## Create a project
-
-Scaffold a React or Vanilla TypeScript app with either Go or Rust on the server:
+## Scaffold a project
 
 ```bash
-# Go backend + React
+# Go server + React client
 gapp init myapp --framework react -y
 
-# Rust backend + React
+# Rust server + React client
 gapp init myapp --backend rust --framework react -y
 ```
 
-## Run in development
+## Start development
 
 ```bash
 cd myapp
 gapp run --port 8080
 ```
 
-`gapp run` starts:
-- Proto and route file watchers (auto-running `gapp codegen` on changes)
-- Your Go or Rust API server with automatic rebuild/restart
-- Vite dev server with HMR proxying `/rpc` and `/__preload`
+`gapp run` launches three coordinated loops:
+1. File watchers on `proto/` and `client/src/routes/` that automatically run `gapp codegen`.
+2. Your Go or Rust backend server with automatic rebuilds on server changes.
+3. Vite dev server with HMR, proxying `/rpc` and `/__preload` to your backend.
 
 ## Build for production
 
@@ -45,4 +48,4 @@ gapp run --port 8080
 gapp build -o dist
 ```
 
-Produces a self-contained binary and built client assets in `dist/` (plus a multi-stage `Dockerfile` ready for Hetzner or Fly.io).
+This compiles your backend binary and builds your Vite client bundle into `dist/`, ready to run directly or package via the generated multi-stage `Dockerfile`.

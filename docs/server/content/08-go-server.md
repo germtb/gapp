@@ -1,15 +1,13 @@
 ---
 slug: go-server
-title: Go Server Runtime
-section: Backends
-description: Zero-allocation Go Dispatcher, PreloadEngine, AuthMiddleware, SetCookie, Observe, Compress, and StaticAssets.
+title: Go Server
+section: Runtimes
+description: Go Dispatcher, PreloadEngine, Observability, AuthMiddleware, SetCookie, Compress, and StaticAssets.
 ---
 
-# Go Server Runtime
+# Go Server
 
-Import `github.com/germtb/gapp`. All hot paths use pooled buffers and pre-compiled routes.
-
-## Minimal server
+Import `github.com/germtb/gapp`. All HTTP hot paths use pooled byte buffers and pre-compiled route tables.
 
 ```go
 package main
@@ -26,14 +24,15 @@ import (
 func main() {
 	d := gapp.NewDispatcher()
 	d.Observe(func(ctx context.Context, ev gapp.RpcEvent) {
-		slog.Info("rpc", "method", ev.Method, "status", ev.Status, "ms", ev.Duration.Milliseconds())
+		slog.Info("rpc",
+			"method", ev.Method,
+			"source", ev.Source.String(),
+			"status", ev.Status,
+			"ms", ev.Duration.Milliseconds(),
+		)
 	})
 	d.Use(gapp.AuthMiddleware(func(r *http.Request) any {
-		c, err := r.Cookie("session")
-		if err != nil {
-			return nil
-		}
-		return validateSession(c.Value)
+		return authenticate(r)
 	}))
 
 	pb.RegisterApp(d, &App{})
@@ -56,12 +55,11 @@ func main() {
 }
 ```
 
-## Key primitives
+## Primitives
 
-- **`gapp.Handle(d, "pkg.Svc/Method", fn)`** — Registers a typed protobuf handler (generated `Register<Svc>` calls this for you).
-- **`gapp.AuthMiddleware` / `gapp.RequireAuth` / `gapp.AuthToken[T](ctx)`** — Generic auth middleware shared across `/rpc/*` and `/__preload`.
-- **`gapp.SetCookie(ctx, &http.Cookie{...})` / `gapp.SetResponseHeader` / `gapp.AddResponseHeader`** — Set HTTP response headers from typed handlers (forwarded on RPCs and preloads; preserves multiple `Set-Cookie` headers).
-- **`d.Observe(fn)` / `gapp.WithObserver(fn)`** — Cardinality-safe observability (`ev.Method` is always a registered method or `"<unknown>"`).
-- **`gapp.Compress(h)`** — Pooled gzip compression for responses >= 1 KB.
-- **`gapp.StaticAssets(dir)`** — Immutable `Cache-Control: public, max-age=31536000, immutable` for Vite hashed assets.
-- **`gapp.ListenAndServe(addr, h)`** — Graceful shutdown on `SIGINT`/`SIGTERM` with safe HTTP timeouts.
+- **`gapp.Handle` / `gapp.HandleRaw`**: Registers typed protobuf or low-level handlers.
+- **`gapp.AuthMiddleware` / `gapp.RequireAuth` / `gapp.AuthToken[T]`**: Generic typed auth context across RPCs and preloads.
+- **`gapp.SetCookie` / `gapp.SetResponseHeader` / `gapp.AddResponseHeader`**: Sets outgoing headers from typed handlers without exposing `http.ResponseWriter`.
+- **`d.Observe` / `gapp.WithObserver`**: Cardinality-safe RPC metrics (`ev.Method` is always a registered method or `"<unknown>"`).
+- **`gapp.Compress` & `gapp.StaticAssets`**: Pooled gzip compression and `Cache-Control: immutable` asset serving.
+- **`gapp.ListenAndServe`**: Graceful `SIGINT`/`SIGTERM` shutdown with safe server timeouts.
