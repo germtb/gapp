@@ -1,7 +1,7 @@
 ---
 slug: routing-and-stores
 title: Routing & Stores
-section: Core Guides
+section: Web
 description: Flat typed routing, query parameter reactivity, reactive stores, stale-response suppression, and cache invalidation.
 ---
 

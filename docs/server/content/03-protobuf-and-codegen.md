@@ -1,7 +1,7 @@
 ---
 slug: protobuf-and-codegen
 title: Protobuf & Codegen
-section: Core Guides
+section: Core
 description: Schema authoring, canonical service-qualified RPC paths, proto2/proto3/oneof support, and structured RpcError handling.
 ---
 

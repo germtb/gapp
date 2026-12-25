@@ -1,7 +1,7 @@
 ---
 slug: websockets
 title: Typed WebSockets
-section: Core Guides
+section: Core
 description: Full-duplex binary protobuf WebSockets with header/subprotocol auth, handshake & heartbeat deadlines, and jittered reconnect.
 ---
 

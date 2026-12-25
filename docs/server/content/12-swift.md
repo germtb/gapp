@@ -1,7 +1,7 @@
 ---
 slug: swift
 title: Swift
-section: Clients
+section: Native
 description: Native SwiftPM Gapp client for iOS 16+ and macOS 13+ with GappCallOptions, GappWebSocket, and SwiftUI Identifiable models.
 ---
 

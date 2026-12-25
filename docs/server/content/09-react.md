@@ -1,7 +1,7 @@
 ---
 slug: react
 title: React
-section: Clients
+section: Web
 description: Lightweight @gapp/react bindings built on useSyncExternalStore for React 18 and 19.
 ---
 

@@ -1,7 +1,7 @@
 ---
 slug: preloading
 title: Preloading & Hydrate
-section: Core Guides
+section: Web
 description: Overlap route data fetching with JS download using binary /__preload, synchronous inline preloads, and hydrate().
 ---
 

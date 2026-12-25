@@ -1,7 +1,7 @@
 ---
 slug: vanilla-js
 title: Vanilla JS
-section: Clients
+section: Web
 description: Zero-dependency @gapp/client for Vanilla TypeScript/JavaScript apps — transport, RpcCallOptions, stores, router, and hydrate().
 ---
 
