@@ -1,10 +1,11 @@
 plugins {
     kotlin("jvm") version "2.1.0"
     id("com.google.protobuf") version "0.9.4"
+    `maven-publish`
 }
 
-group = "dev.gapp"
-version = "0.7.0"
+group = System.getenv("GROUP") ?: "com.github.germtb"
+version = System.getenv("VERSION") ?: "v0.8.0"
 
 repositories {
     mavenCentral()
@@ -21,6 +22,19 @@ dependencies {
 
 kotlin {
     jvmToolchain(17)
+}
+
+java {
+    withSourcesJar()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+            artifactId = "gapp"
+        }
+    }
 }
 
 protobuf {

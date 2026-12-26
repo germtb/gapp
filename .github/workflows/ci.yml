@@ -111,5 +111,9 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Verify JitPack maven-publish task
+        working-directory: kotlin
+        run: gradle publishToMavenLocal -x test --no-daemon
+
       - name: Run Kotlin unit tests + live Go server E2E (generated GappService.kt, unary, bidi & server-streaming WS)
         run: go test -tags parity -v -run TestKotlinLiveServerE2E .

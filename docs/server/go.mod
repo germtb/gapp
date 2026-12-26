@@ -3,7 +3,7 @@ module github.com/germtb/gapp/docs/server
 go 1.24
 
 require (
-	github.com/germtb/gapp v0.7.0
+	github.com/germtb/gapp v0.8.0
 	google.golang.org/protobuf v1.36.5
 )
 

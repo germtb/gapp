@@ -5,10 +5,11 @@ plugins {
 
 repositories {
     mavenCentral()
+    maven("https://jitpack.io")
 }
 
 dependencies {
-    implementation("dev.gapp:gapp:0.7.0")
+    implementation("com.github.germtb:gapp:v0.8.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("com.google.protobuf:protobuf-javalite:4.29.3")

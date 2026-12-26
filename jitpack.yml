@@ -1,0 +1,7 @@
+jdk:
+  - openjdk17
+before_install:
+  - sdk install gradle 8.11.1 || true
+  - sdk use gradle 8.11.1
+install:
+  - cd kotlin && gradle clean publishToMavenLocal -x test --no-daemon

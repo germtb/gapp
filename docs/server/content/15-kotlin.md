@@ -7,11 +7,24 @@ description: Minimal Kotlin client (OkHttp + Coroutines + Protobuf Lite) for And
 
 # Kotlin Client
 
-The `kotlin/` Gradle library (`dev.gapp:gapp`) targets **Android (API 26+)**, **Compose Desktop**, and **JVM 17+** using standard OkHttp 4, Kotlin Coroutines, and Google `protobuf-javalite` — with zero extra JSON or reflection dependencies.
+The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **Android (API 26+)**, **Compose Desktop**, and **JVM 17+** using standard OkHttp 4, Kotlin Coroutines, and Google `protobuf-javalite` — with zero extra JSON or reflection dependencies.
 
-## Scaffolding & codegen
+## Installation
 
-Scaffold a Kotlin client alongside your server and other clients, or add it later:
+Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.8.0`:
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://jitpack.io")
+}
+
+dependencies {
+    implementation("com.github.germtb:gapp:v0.8.0")
+}
+```
+
+Or scaffold it automatically alongside your server and other clients:
 
 ```bash
 gapp init myapp --server go --clients react,ios,kotlin
