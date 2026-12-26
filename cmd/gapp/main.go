@@ -63,7 +63,7 @@ Usage:
 
 Commands:
   init <name>              Create a new gapp project
-  add client <kind>        Add a new client (react, vanilla, ios, android) to an existing project
+  add client <kind>        Add a new client (react, vanilla, ios, kotlin) to an existing project
   codegen                  Run proto codegen for server and all configured clients
   run [path]               Start gapp server and web client dev server
   build [path]             Build for production
@@ -72,12 +72,12 @@ Commands:
 
 Init Options:
   --server go|rust         Server language (default: go)
-  --clients <list>         Comma-separated clients: react, vanilla, ios, android (default: react with -y)
+  --clients <list>         Comma-separated clients: react, vanilla, ios, kotlin (default: react with -y)
   --module <path>          Go module path (default: project name)
   -y                       Skip confirmation, use defaults
 
 Add Client Options:
-  --name <name>            Client key in gapp.json (default: web, ios, or android)
+  --name <name>            Client key in gapp.json (default: web, ios, or kotlin)
   --dir <dir>              Target directory relative to project root
   --project <dir>          Project root directory (default: .)
 

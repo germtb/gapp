@@ -6,3 +6,11 @@ option java_multiple_files = true;
 message EchoMsg {
   string text = 1;
 }
+
+service Echo {
+  rpc Say(EchoMsg) returns (EchoMsg);
+  rpc Bad(EchoMsg) returns (EchoMsg);
+  rpc Secret(EchoMsg) returns (EchoMsg);
+  rpc Connect(stream EchoMsg) returns (stream EchoMsg);
+  rpc Watch(EchoMsg) returns (stream EchoMsg);
+}

@@ -1,10 +1,13 @@
 package dev.gapp
 
 import com.sun.net.httpserver.HttpServer
+import dev.gapp.testproto.EchoClient
 import dev.gapp.testproto.EchoMsg
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,7 +45,7 @@ class GappClientTest {
             gotAuth = ex.requestHeaders.getFirst("Authorization") ?: ""
             val body = ex.requestBody.readBytes()
             when {
-                gotPath.endsWith("/Echo") -> {
+                gotPath.endsWith("/Say") -> {
                     val req = EchoMsg.parseFrom(body)
                     val resp = EchoMsg.newBuilder().setText("echo:${req.text}").build().toByteArray()
                     ex.responseHeaders.add("Content-Type", "application/x-protobuf")
@@ -71,38 +74,30 @@ class GappClientTest {
                 tokenProvider = { "tok-abc" },
                 onUnauthorized = { unauthorizedCalls++ },
             )
+            val api = EchoClient(client)
 
-            // 1. Binary protobuf roundtrip
-            val out = client.call(
-                "test.echo.Echo/Echo",
-                EchoMsg.newBuilder().setText("hi").build(),
-                EchoMsg.parser(),
-            )
+            // 1. Binary protobuf roundtrip through generated EchoClient
+            val out = api.say(EchoMsg.newBuilder().setText("hi").build())
             assertEquals("echo:hi", out.text)
-            assertEquals("/rpc/test.echo.Echo/Echo", gotPath)
+            assertEquals("/rpc/test.echo.Echo/Say", gotPath)
             assertEquals("application/x-protobuf", gotContentType)
             assertEquals("Bearer tok-abc", gotAuth)
 
             // 2. Validation error with details
             val valErr = assertFailsWith<GappRpcException> {
-                client.call("test.echo.Echo/Bad", EchoMsg.getDefaultInstance(), EchoMsg.parser())
+                api.bad()
             }
             assertEquals(GappErrorCode.VALIDATION_ERROR, valErr.code)
             assertEquals("empty", valErr.details["text"])
 
             // 3. 401 triggers onUnauthorized unless skipAuth=true
             assertFailsWith<GappRpcException> {
-                client.call("test.echo.Echo/Secret", EchoMsg.getDefaultInstance(), EchoMsg.parser())
+                api.secret()
             }
             assertEquals(1, unauthorizedCalls)
 
             assertFailsWith<GappRpcException> {
-                client.call(
-                    "test.echo.Echo/Secret",
-                    EchoMsg.getDefaultInstance(),
-                    EchoMsg.parser(),
-                    GappCallOptions(skipAuth = true),
-                )
+                api.secret(options = GappCallOptions(skipAuth = true))
             }
             assertEquals(1, unauthorizedCalls)
             assertEquals("", gotAuth)
@@ -116,20 +111,84 @@ class GappClientTest {
                 },
             )
             assertFailsWith<TimeoutCancellationException> {
-                slowClient.call(
-                    "test.echo.Echo/Echo",
-                    EchoMsg.getDefaultInstance(),
-                    EchoMsg.parser(),
-                    GappCallOptions(timeoutMs = 30),
-                )
+                EchoClient(slowClient).say(options = GappCallOptions(timeoutMs = 30))
             }
 
-            // 5. Terminal WebSocket close codes
+            // 5. Terminal WebSocket close codes & shared default OkHttpClient
             assertFalse(GappWebSocket.isDefaultRetryable(1000))
             assertFalse(GappWebSocket.isDefaultRetryable(4401))
             assertTrue(GappWebSocket.isDefaultRetryable(1006))
+            assertTrue(client.httpClient === slowClient.httpClient)
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun liveGoServerUnaryAndWebSocketE2E() = runBlocking {
+        val baseUrl = System.getenv("GAPP_TEST_SERVER_URL")
+        if (baseUrl.isNullOrBlank()) return@runBlocking
+
+        val client = GappClient(
+            baseUrl = baseUrl,
+            tokenProvider = { "valid-tok" },
+        )
+        val api = EchoClient(client)
+
+        // 1. Live Go unary RPC + auth + validation details
+        val say = api.say(EchoMsg.newBuilder().setText("kotlin").build())
+        assertEquals("go:kotlin:valid-tok", say.text)
+
+        val valErr = assertFailsWith<GappRpcException> { api.bad() }
+        assertEquals(GappErrorCode.VALIDATION_ERROR, valErr.code)
+        assertEquals("required", valErr.details["text"])
+
+        // 2. Live Go bidirectional WebSocket: server-first frame + echo + terminal 4401 close
+        val gotWelcome = CompletableDeferred<String>()
+        val gotEcho = CompletableDeferred<String>()
+        val gotClosed = CompletableDeferred<Int>()
+
+        val ws = api.connect(pingIntervalMs = 5_000L, maxReconnectAttempts = 1)
+        ws.connect(
+            onOpen = {
+                ws.send(EchoMsg.newBuilder().setText("ping-kt").build())
+            },
+            onMessage = { msg ->
+                when {
+                    msg.text.startsWith("welcome:") -> gotWelcome.complete(msg.text)
+                    msg.text.startsWith("echo:") -> {
+                        gotEcho.complete(msg.text)
+                        ws.send(EchoMsg.newBuilder().setText("kick").build())
+                    }
+                }
+            },
+            onClose = { code, _ -> gotClosed.complete(code) },
+        )
+
+        assertEquals("welcome:valid-tok", withTimeout(5_000) { gotWelcome.await() })
+        assertEquals("echo:ping-kt", withTimeout(5_000) { gotEcho.await() })
+        assertEquals(4401, withTimeout(5_000) { gotClosed.await() })
+        delay(50)
+        assertEquals(GappWebSocketState.CLOSED, ws.state)
+        ws.close()
+
+        // 3. Live Go server-streaming WebSocket: sends initialMessage automatically on open
+        val watchReceived = mutableListOf<String>()
+        val watchDone = CompletableDeferred<Unit>()
+        val sub = api.watch(
+            request = EchoMsg.newBuilder().setText("room-7").build(),
+            reconnect = false,
+        )
+        sub.connect(
+            onMessage = { msg ->
+                synchronized(watchReceived) {
+                    watchReceived.add(msg.text)
+                    if (watchReceived.size == 2) watchDone.complete(Unit)
+                }
+            },
+        )
+        withTimeout(5_000) { watchDone.await() }
+        assertEquals(listOf("room-7:1", "room-7:2"), watchReceived)
+        sub.close()
     }
 }

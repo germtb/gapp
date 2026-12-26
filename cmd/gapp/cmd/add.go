@@ -13,10 +13,10 @@ import (
 	"github.com/germtb/gapp/cmd/gapp/scaffold"
 )
 
-// RunAdd adds a component (currently `gapp add client <react|vanilla|ios>`) to an existing gapp project.
+// RunAdd adds a component (currently `gapp add client <react|vanilla|ios|kotlin>`) to an existing gapp project.
 func RunAdd(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|android> [--name name] [--dir dir] [--project .]")
+		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|kotlin> [--name name] [--dir dir] [--project .]")
 	}
 	switch args[0] {
 	case "client":
@@ -39,7 +39,7 @@ func runAddClient(args []string) error {
 	}
 	pos := fs.Args()
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|android> [--name name] [--dir dir] [--project .]")
+		return fmt.Errorf("usage: gapp add client <react|vanilla|ios|kotlin> [--name name] [--dir dir] [--project .]")
 	}
 
 	spec, err := scaffold.NormalizeClientSpec(scaffold.ClientSpec{

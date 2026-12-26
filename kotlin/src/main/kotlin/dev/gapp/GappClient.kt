@@ -24,7 +24,7 @@ data class GappCallOptions(
 
 /**
  * Unary protobuf RPC client for gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
- * Works on Android (API 26+) and JVM with end-to-end coroutine deadlines and cancellation.
+ * Works on Android (API 26+), Compose Desktop, and JVM 17+ with end-to-end coroutine deadlines and cancellation.
  */
 class GappClient(
     val baseUrl: String,
@@ -33,7 +33,7 @@ class GappClient(
     private val tokenProvider: (suspend () -> String?)? = null,
     private val defaultHeaders: (suspend () -> Map<String, String>)? = null,
     private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
-    val httpClient: OkHttpClient = OkHttpClient(),
+    val httpClient: OkHttpClient = defaultHttpClient,
 ) {
     private val protobufMediaType = "application/x-protobuf".toMediaType()
 
@@ -55,6 +55,7 @@ class GappClient(
         parser: Parser<In>,
         initialMessage: Out? = null,
         handshakeTimeoutMs: Long = 10_000L,
+        pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
     ): GappWebSocket<In, Out> {
@@ -72,6 +73,7 @@ class GappClient(
             headersProvider = defaultHeaders,
             initialMessage = initialMessage,
             handshakeTimeoutMs = handshakeTimeoutMs,
+            pingIntervalMs = pingIntervalMs,
             reconnect = reconnect,
             maxReconnectAttempts = maxReconnectAttempts,
             httpClient = httpClient,
@@ -143,4 +145,9 @@ class GappClient(
                 }
             })
         }
+
+    companion object {
+        /** Shared default OkHttpClient so creating multiple [GappClient] instances never leaks thread pools. */
+        val defaultHttpClient: OkHttpClient = OkHttpClient()
+    }
 }

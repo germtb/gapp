@@ -110,12 +110,12 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 				))
 			} else if m.bidi {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n    )\n\n",
+					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n    )\n\n",
 					m.kotlinName, m.outType, m.inType, qualified, m.outType,
 				))
 			} else {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n    )\n\n",
+					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n    )\n\n",
 					m.kotlinName, m.inType, m.inType, m.outType, m.inType, qualified, m.outType,
 				))
 			}

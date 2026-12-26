@@ -19,7 +19,7 @@ const (
 	ClientReact   ClientKind = "react"
 	ClientVanilla ClientKind = "vanilla"
 	ClientIOS     ClientKind = "ios"
-	ClientAndroid ClientKind = "android"
+	ClientKotlin  ClientKind = "kotlin"
 )
 
 type ServerLang string
@@ -81,15 +81,15 @@ func NormalizeClientSpec(spec ClientSpec) (ClientSpec, error) {
 		if spec.Dir == "" {
 			spec.Dir = spec.Name
 		}
-	case ClientAndroid:
+	case ClientKotlin:
 		if spec.Name == "" {
-			spec.Name = "android"
+			spec.Name = "kotlin"
 		}
 		if spec.Dir == "" {
 			spec.Dir = spec.Name
 		}
 	default:
-		return ClientSpec{}, fmt.Errorf("unknown client kind %q (supported: react, vanilla, ios, android)", spec.Kind)
+		return ClientSpec{}, fmt.Errorf("unknown client kind %q (supported: react, vanilla, ios, kotlin)", spec.Kind)
 	}
 	return spec, nil
 }
@@ -166,7 +166,7 @@ var iosClientFiles = []templateFile{
 	{"Sources/App/ContentView.swift.tmpl", "Sources/App/ContentView.swift"},
 }
 
-var androidClientFiles = []templateFile{
+var kotlinClientFiles = []templateFile{
 	{"settings.gradle.kts.tmpl", "settings.gradle.kts"},
 	{"build.gradle.kts.tmpl", "build.gradle.kts"},
 	{"src/main/kotlin/App.kt.tmpl", "src/main/kotlin/App.kt"},
@@ -275,13 +275,13 @@ func AddClient(config ProjectConfig, spec ClientSpec, projectDir string) ([]stri
 			NeedsSwift: true,
 		}, nil
 
-	case ClientAndroid:
+	case ClientKotlin:
 		genRel := filepath.ToSlash(filepath.Join(spec.Dir, "src", "main", "kotlin", "generated"))
 		if err := os.MkdirAll(filepath.Join(projectDir, filepath.FromSlash(genRel)), 0755); err != nil {
 			return nil, ClientMeta{}, fmt.Errorf("creating directory %s: %w", genRel, err)
 		}
-		for _, tf := range androidClientFiles {
-			f, err := writeTemplate(projectDir, "android", tf.src, filepath.ToSlash(filepath.Join(spec.Dir, tf.dst)), config)
+		for _, tf := range kotlinClientFiles {
+			f, err := writeTemplate(projectDir, "kotlin", tf.src, filepath.ToSlash(filepath.Join(spec.Dir, tf.dst)), config)
 			if err != nil {
 				return nil, ClientMeta{}, err
 			}

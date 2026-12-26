@@ -11,8 +11,8 @@ description: CLI command reference and deploying a gapp server to Hetzner, Caddy
 
 | Command | Description |
 |---|---|
-| `gapp init <name>` | Create a new project (`--server go\|rust`, `--clients react\|vanilla\|ios\|android[,...]`, `--module`, `-y`) |
-| `gapp add client <kind>` | Add a `react`, `vanilla`, `ios`, or `android` client to an existing project (`--name`, `--dir`, `--project`) |
+| `gapp init <name>` | Create a new project (`--server go\|rust`, `--clients react\|vanilla\|ios\|kotlin[,...]`, `--module`, `-y`) |
+| `gapp add client <kind>` | Add a `react`, `vanilla`, `ios`, or `kotlin` client to an existing project (`--name`, `--dir`, `--project`) |
 | `gapp codegen` | Compile `proto/` for server and all configured clients (`--project`, `--client`, `--proto`, `--preload-only`) |
 | `gapp run [path]` | Run server + web client dev server + watchers (`-p`/`--port`, `--client`) |
 | `gapp build [path]` | Build production server + web assets (`-o`, `--client`) |

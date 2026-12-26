@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +19,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.random.Random
@@ -31,8 +33,9 @@ enum class GappWebSocketState {
 }
 
 /**
- * Typed full-duplex binary-protobuf WebSocket client for Android and JVM.
- * Authenticates via `Authorization: Bearer <token>` (never in the URL) with jittered reconnects and generation isolation.
+ * Typed full-duplex binary-protobuf WebSocket client for Android, Desktop, and JVM.
+ * Authenticates via `Authorization: Bearer <token>` (never in the URL) with a single end-to-end
+ * handshake deadline, RFC 6455 keepalive pings, jittered reconnects, and generation isolation.
  */
 class GappWebSocket<In : MessageLite, Out : MessageLite>(
     val url: String,
@@ -41,18 +44,27 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private val headersProvider: (suspend () -> Map<String, String>)? = null,
     private val initialMessage: Out? = null,
     val handshakeTimeoutMs: Long = 10_000L,
+    val pingIntervalMs: Long = 15_000L,
     val reconnect: Boolean = true,
     val maxReconnectAttempts: Int? = null,
     val initialReconnectDelayMs: Long = 500L,
     val maxReconnectDelayMs: Long = 15_000L,
     private val shouldReconnect: ((Int) -> Boolean)? = null,
-    private val httpClient: OkHttpClient = OkHttpClient(),
+    httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+    // Shares the caller's connection/dispatcher pool while applying WebSocket ping keepalive
+    private val wsClient: OkHttpClient = if (pingIntervalMs > 0L) {
+        httpClient.newBuilder().pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS).build()
+    } else {
+        httpClient
+    }
+
     private val lock = Any()
     private var generation = 0L
     private var socket: WebSocket? = null
     private var loopJob: Job? = null
+    private var backoffWake: CompletableDeferred<Unit>? = null
 
     @Volatile
     var state: GappWebSocketState = GappWebSocketState.CLOSED
@@ -75,6 +87,8 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
             prevJob = loopJob
             socket = null
             loopJob = null
+            backoffWake?.complete(Unit)
+            backoffWake = null
         }
         prevJob?.cancel()
         prevSocket?.close(1000, null)
@@ -95,50 +109,52 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                 var retryable = true
 
                 try {
-                    val req = withTimeoutOrRun(handshakeTimeoutMs) { buildUpgradeRequest() }
-                    if (!isCurrent(gen)) break
+                    // Single end-to-end handshake budget covering token/headers + HTTP 101 upgrade
+                    val ws = withTimeoutOrRun(handshakeTimeoutMs) {
+                        val req = buildUpgradeRequest()
+                        if (!isCurrent(gen)) throw CancellationException()
 
-                    val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
-                        override fun onOpen(webSocket: WebSocket, response: Response) {
-                            openSignal.complete(webSocket)
-                        }
-
-                        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                            if (!isCurrent(gen)) return
-                            try {
-                                onMessage(parser.parseFrom(bytes.toByteArray()))
-                            } catch (e: Throwable) {
-                                if (isCurrent(gen)) onError?.invoke(e)
+                        val created = wsClient.newWebSocket(req, object : WebSocketListener() {
+                            override fun onOpen(webSocket: WebSocket, response: Response) {
+                                openSignal.complete(webSocket)
                             }
-                        }
 
-                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                            webSocket.close(code, reason)
-                        }
-
-                        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                            if (isCurrent(gen)) onClose?.invoke(code, reason)
-                            closedSignal.complete(code to true)
-                        }
-
-                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                            val httpCode = response?.code
-                            if (httpCode == 401 || httpCode == 403) {
-                                retryable = false
+                            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                                if (!isCurrent(gen)) return
+                                try {
+                                    onMessage(parser.parseFrom(bytes.toByteArray()))
+                                } catch (e: Throwable) {
+                                    if (isCurrent(gen)) onError?.invoke(e)
+                                }
                             }
-                            if (!openSignal.isCompleted) {
-                                openSignal.completeExceptionally(t)
-                            } else {
-                                if (isCurrent(gen)) onError?.invoke(t)
-                                closedSignal.complete(null to false)
+
+                            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                                webSocket.close(code, reason)
                             }
+
+                            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                if (isCurrent(gen)) onClose?.invoke(code, reason)
+                                closedSignal.complete(code to true)
+                            }
+
+                            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                val httpCode = response?.code
+                                if (httpCode == 401 || httpCode == 403) {
+                                    retryable = false
+                                }
+                                if (!openSignal.isCompleted) {
+                                    openSignal.completeExceptionally(t)
+                                } else {
+                                    if (isCurrent(gen)) onError?.invoke(t)
+                                    closedSignal.complete(null to false)
+                                }
+                            }
+                        })
+                        synchronized(lock) {
+                            if (generation == gen) socket = created else created.cancel()
                         }
-                    })
-                    synchronized(lock) {
-                        if (generation == gen) socket = ws else ws.cancel()
+                        openSignal.await()
                     }
-
-                    withTimeoutOrRun(handshakeTimeoutMs) { openSignal.await() }
                     if (!isCurrent(gen)) {
                         ws.close(1000, null)
                         break
@@ -175,7 +191,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                 }
 
                 transition(GappWebSocketState.RECONNECTING, gen, onStateChange)
-                delay(backoffMs(attempt))
+                sleepBackoff(attempt, gen)
                 attempt++
             }
 
@@ -193,6 +209,19 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
         return ws.send(message.toByteArray().toByteString())
     }
 
+    /**
+     * Nudges connectivity on foreground resume or network switch: immediately wakes pending
+     * reconnect backoff (or cancels a half-open socket when `forceReconnect` is true).
+     */
+    fun probe(forceReconnect: Boolean = false) {
+        val wsToCancel: WebSocket?
+        synchronized(lock) {
+            backoffWake?.complete(Unit)
+            wsToCancel = if (forceReconnect) socket else null
+        }
+        wsToCancel?.cancel()
+    }
+
     fun close(code: Int = 1000, reason: String? = null) {
         val prevSocket: WebSocket?
         val prevJob: Job?
@@ -202,6 +231,8 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
             prevJob = loopJob
             socket = null
             loopJob = null
+            backoffWake?.complete(Unit)
+            backoffWake = null
             state = GappWebSocketState.CLOSED
         }
         prevJob?.cancel()
@@ -236,6 +267,27 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private fun canRetry(attempt: Int): Boolean {
         if (!reconnect) return false
         return maxReconnectAttempts == null || attempt < maxReconnectAttempts
+    }
+
+    private suspend fun sleepBackoff(attempt: Int, gen: Long) {
+        val wake = CompletableDeferred<Unit>()
+        synchronized(lock) {
+            if (generation == gen) backoffWake = wake else wake.complete(Unit)
+        }
+        val sleepMs = backoffMs(attempt)
+        try {
+            val timer = scope.launch { delay(sleepMs) }
+            try {
+                select<Unit> {
+                    wake.onAwait {}
+                    timer.onJoin {}
+                }
+            } finally {
+                timer.cancel()
+            }
+        } finally {
+            synchronized(lock) { if (backoffWake === wake) backoffWake = null }
+        }
     }
 
     private fun backoffMs(attempt: Int): Long {

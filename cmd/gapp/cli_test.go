@@ -662,13 +662,13 @@ message GetItemsRequest {}
 message GetItemsResponse { repeated Item items = 1; }
 service AppService { rpc GetItems(GetItemsRequest) returns (GetItemsResponse); }
 `), 0644)
-	if err := cmd.RunAdd([]string{"client", "android", "--project", androidProj, "--no-install"}); err != nil {
-		t.Fatalf("gapp add client android failed: %v", err)
+	if err := cmd.RunAdd([]string{"client", "kotlin", "--project", androidProj, "--no-install"}); err != nil {
+		t.Fatalf("gapp add client kotlin failed: %v", err)
 	}
-	if err := cmd.RunCodegen([]string{"--project", androidProj, "--client", "android"}); err != nil {
-		t.Fatalf("gapp codegen --client android failed: %v", err)
+	if err := cmd.RunCodegen([]string{"--project", androidProj, "--client", "kotlin"}); err != nil {
+		t.Fatalf("gapp codegen --client kotlin failed: %v", err)
 	}
-	ktSvcRaw, err := os.ReadFile(filepath.Join(androidProj, "android", "src", "main", "kotlin", "generated", "GappService.kt"))
+	ktSvcRaw, err := os.ReadFile(filepath.Join(androidProj, "kotlin", "src", "main", "kotlin", "generated", "GappService.kt"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,7 +113,7 @@ func RunCodegen(args []string) error {
 			}
 		}
 		if !updated {
-			clients = append(clients, resolvedClient{Name: "android", Lang: "kotlin", Out: *kotlinOutFlag})
+			clients = append(clients, resolvedClient{Name: "kotlin", Lang: "kotlin", Out: *kotlinOutFlag})
 		}
 	}
 	if *clientFlag != "" {

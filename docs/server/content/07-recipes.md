@@ -44,7 +44,7 @@ Return field-keyed error messages from your server handler:
 
 ```go
 if strings.TrimSpace(req.Title) == "" {
-	return nil, gapp.ErrValidation("invalid task", map[string]string{
+	return nil, gapp.ErrValidation("invalid task").WithDetails(map[string]string{
 		"title": "Title is required",
 	})
 }
