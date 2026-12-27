@@ -2,17 +2,17 @@
 slug: tutorial
 title: Tutorial
 section: Getting Started
-description: End-to-end 10-minute walkthrough — add an RPC in .proto, implement it on your server, wire Web (React) and iOS (SwiftUI), and add auth.
+description: End-to-end 10-minute walkthrough — add an RPC in .proto, implement it on your server, wire Web (React), Swift, and Kotlin clients, and add auth.
 ---
 
 # Build a Multi-Client Feature in 10 Minutes
 
-This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **React web**, and **iOS SwiftUI** — ending with auth and deployment.
+This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **React**, **Swift**, and **Kotlin** — ending with auth and deployment.
 
 ## 1. Scaffold the project
 
 ```bash
-gapp init tasks --server go --clients react,ios
+gapp init tasks --server go --clients react,ios,kotlin
 cd tasks
 gapp run --port 8080
 ```
@@ -45,6 +45,7 @@ Save the file. `gapp run` compiles `service.proto` and updates:
 - `server/generated/` — Go `AppServiceServer` interface (or `server/src/generated/` Rust trait)
 - `client/src/generated/` — `rpc.AppService.ToggleItem(...)` + typed `Store` events
 - `ios/Sources/App/Generated/` — `AppServiceClient.toggleItem(...)` + SwiftProtobuf messages
+- `kotlin/src/main/kotlin/generated/` — `AppServiceClient.toggleItem(...)` (messages compiled by Gradle's protobuf plugin)
 
 ## 3. Implement the handler on the server
 
@@ -99,7 +100,9 @@ Call `rpc.AppService.ToggleItem` from `client/src/routes/HomeRoute.tsx`:
 
 Because `ItemStore` listens to all RPC responses automatically, clicking an item updates the list with zero extra state plumbing.
 
-## 5. Wire the iOS SwiftUI client
+## 5. Wire the Swift & Kotlin clients
+
+### Swift (iOS / macOS)
 
 Open `ios/Package.swift` in Xcode and add `toggleItem` to `ios/Sources/App/AppModel.swift`:
 
@@ -128,7 +131,20 @@ ForEach(model.items) { item in
 }
 ```
 
-Both clients now call the exact same binary protobuf `tasks.AppService/ToggleItem` endpoint with native UI on each platform.
+### Kotlin (Android / Compose Desktop / JVM)
+
+Call the exact same generated `toggleItem` suspend method from your ViewModel or coroutine scope:
+
+```kotlin
+suspend fun toggleItem(id: String) {
+    val res = api.toggleItem(ToggleItemRequest.newBuilder().setId(id).build())
+    if (res.hasItem()) {
+        items = items.map { if (it.id == res.item.id) res.item else it }
+    }
+}
+```
+
+All three clients now call the exact same binary protobuf `tasks.AppService/ToggleItem` endpoint with native UI on each platform.
 
 ## 6. Add auth & ship
 

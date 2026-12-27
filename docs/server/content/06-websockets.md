@@ -24,6 +24,7 @@ service Chat {
 - **Rust**: Implement `service::ChatStreamServer` and call `service::register_chat_streams(app, ws_cfg, srv)`.
 - **TypeScript**: Call `streams.Chat.Connect({ onMessage })` or `streams.Chat.Watch({ roomId }, { onMessage })` from `./generated/preload` — URL, binary `encode`/`decode`, and reconnect re-subscription are wired automatically.
 - **Swift**: Call `chat.connect()` or `chat.watch(.with { $0.roomId = "lobby" })` on the generated `ChatClient` — inherits `GappClient`'s `baseURL`, auth token, and headers automatically.
+- **Kotlin**: Call `chat.connect()` or `chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())` on the generated `ChatClient` — inherits `GappClient`'s `baseUrl`, `tokenProvider`, and headers automatically.
 
 ## Design principles
 
@@ -114,5 +115,16 @@ ws.connect(
     }
 )
 // Probe immediately on app foreground resume or Wi-Fi <-> 5G switch:
+ws.probe()
+```
+
+```kotlin
+// Kotlin (Android / Compose Desktop / JVM)
+val ws = chat.connect(pingIntervalMs = 15_000L)
+ws.connect(
+    onMessage = { event -> applyEvent(event) },
+    onOpen = { reconnected -> if (reconnected) ws.send(resyncEvent) },
+)
+// Wake reconnect immediately on foreground resume or network switch:
 ws.probe()
 ```

@@ -59,7 +59,8 @@ Run `gapp codegen` (or let `gapp run` trigger it automatically on save). For eve
 
 - **Server**: Typed service interfaces/traits, registration helpers, and (when web clients exist) server preload route tables.
 - **TypeScript clients**: Binary-only `ts-proto` service clients with per-call `RpcCallOptions`, plus typed `hydrate()` and `readInline()` helpers.
-- **Swift clients**: SwiftProtobuf message types, typed async `*Client` structs, and automatic SwiftUI `Identifiable` conformance for messages with scalar `id` fields.
+- **Swift clients**: SwiftProtobuf message types, typed async `*Client` structs, streaming helpers, and automatic SwiftUI `Identifiable` conformance for messages with scalar `id` fields.
+- **Kotlin clients**: Typed `suspend` `*Client` classes and `GappWebSocket` stream methods backed by `protobuf-javalite`.
 
 Files are only written when output bytes change, so compilers and dev servers never rebuild unnecessarily.
 

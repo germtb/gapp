@@ -5,6 +5,7 @@ import "prismjs/components/prism-go";
 import "prismjs/components/prism-http";
 import "prismjs/components/prism-json";
 import "prismjs/components/prism-jsx";
+import "prismjs/components/prism-kotlin";
 import "prismjs/components/prism-protobuf";
 import "prismjs/components/prism-rust";
 import "prismjs/components/prism-swift";
@@ -205,6 +206,7 @@ const LANG_ALIAS: Record<string, string> = {
   proto: "protobuf",
   dockerfile: "docker",
   rs: "rust",
+  kt: "kotlin",
 };
 
 const LANG_LABEL: Record<string, string> = {
@@ -215,6 +217,8 @@ const LANG_LABEL: Record<string, string> = {
   rust: "Rust",
   rs: "Rust",
   swift: "Swift",
+  kotlin: "Kotlin",
+  kt: "Kotlin",
   protobuf: "Protobuf",
   proto: "Protobuf",
   bash: "Shell",

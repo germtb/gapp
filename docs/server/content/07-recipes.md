@@ -15,7 +15,7 @@ Unary protobuf RPCs are intentionally bounded (default 4 MiB in memory) for fast
 
 ### Presigned object-storage URLs *(recommended)*
 
-Return a short-lived S3 / R2 / GCS presigned upload URL from a typed RPC, then upload directly from Web or Swift:
+Return a short-lived S3 / R2 / GCS presigned upload URL from a typed RPC, then upload directly from Web, Swift, or Kotlin:
 
 ```protobuf
 rpc CreateUploadUrl(CreateUploadRequest) returns (CreateUploadResponse);
@@ -50,7 +50,7 @@ if strings.TrimSpace(req.Title) == "" {
 }
 ```
 
-Render field errors directly on Web (`RpcError.details`) and Swift (`GappError.details`):
+Render field errors directly on Web (`RpcError.details`), Swift (`GappRpcError.details`), and Kotlin (`GappRpcException.details`):
 
 ```ts
 try {
@@ -65,8 +65,18 @@ try {
 ```swift
 do {
     _ = try await tasks.createTask(.with { $0.title = title })
-} catch let err as GappError where err.code == "VALIDATION_ERROR" {
+} catch let err as GappRpcError where err.code == .validationError {
     titleError = err.details["title"] ?? err.message
+}
+```
+
+```kotlin
+try {
+    tasks.createTask(CreateTaskRequest.newBuilder().setTitle(title).build())
+} catch (err: GappRpcException) {
+    if (err.code == GappErrorCode.VALIDATION_ERROR) {
+        titleError = err.details["title"] ?: err.message
+    }
 }
 ```
 
@@ -75,7 +85,7 @@ do {
 For instant feel on toggles or likes, apply the change locally and reconcile or roll back when the RPC settles:
 
 - **Web (`Store`)**: Dispatch a local action (`taskStore.dispatch({ type: "toggleOptimistic", id })`) before calling `rpc.Tasks.ToggleItem({ id })`; in `reduceRpc`, replace with the server's item on `ok` or revert on `!ok`.
-- **SwiftUI (`@Observable`)**: Flip `items[idx].completed.toggle()` on `@MainActor`, await `api.toggleItem(...)`, and revert in `catch` if the RPC throws.
+- **SwiftUI (`@Observable`) & Kotlin (`StateFlow` / Compose)**: Flip `completed` locally on the UI thread, await `toggleItem(...)`, and revert in `catch` if the RPC throws.
 
 ## CORS for split origins
 

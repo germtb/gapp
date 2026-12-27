@@ -46,6 +46,12 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
         "app.MatchSummary": "match_id",
         "app.LeaderboardEntry": "username"
       }
+    },
+    "kotlin": {
+      "lang": "kotlin",
+      "dir": "kotlin",
+      "out": "kotlin/src/main/kotlin/generated",
+      "package": "com.example.app"
     }
   }
 }

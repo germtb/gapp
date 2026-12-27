@@ -12,7 +12,8 @@ description: Install the gapp CLI, scaffold a server with web and iOS clients, a
 - **Go 1.24+** (for the CLI and Go servers)
 - **Node 20+** (only if using TypeScript web clients)
 - **Rust 1.88+** (only if using a Rust server)
-- **SwiftProtobuf** (`brew install swift-protobuf`, only if using a Swift/iOS client)
+- **SwiftProtobuf** (`brew install swift-protobuf`, only if using a Swift client)
+- **JDK 17+ & Gradle** (only if using a Kotlin client)
 - No `protoc` installation is required — `gapp` embeds `protocompile`.
 
 ## Install the CLI
@@ -56,7 +57,7 @@ gapp run --port 8080
 2. Your gapp server with automatic rebuilds on server changes.
 3. Vite dev server with HMR (when a web client is present), proxying `/rpc` and `/__preload` to your gapp server.
 
-If you scaffolded an iOS client, open `ios/Package.swift` in Xcode (or run `swift build` in `ios/`) — it connects straight to `http://localhost:8080`.
+If you scaffolded native clients, open `ios/Package.swift` in Xcode (or `swift build` in `ios/`) or open `kotlin/` in IntelliJ / Android Studio — both connect straight to `http://localhost:8080`.
 
 ## Build for production
 

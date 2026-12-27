@@ -105,13 +105,30 @@ let res = try await tasks.createTask(
     options: .init(timeout: 4)
 )`,
   },
+  {
+    id: "kotlin",
+    label: "Kotlin",
+    lang: "kotlin",
+    filename: "kotlin/src/main/kotlin/ApiClient.kt",
+    code: `val rpc = GappClient(
+    baseUrl = "https://api.example.com",
+    tokenProvider = { tokenStore.loadToken() },
+)
+val tasks = TasksClient(rpc)
+
+// End-to-end coroutine deadline covering auth, headers, and HTTP I/O
+val res = tasks.createTask(
+    CreateTaskRequest.newBuilder().setTitle("Ship Kotlin client").build(),
+    options = GappCallOptions(timeoutMs = 4_000L),
+)`,
+  },
 ] as const;
 
 const PILLARS = [
   {
     badge: "Unified Core",
     title: "One .proto across every client",
-    body: "Define services and messages once. Generate typed bindings for your server and every client — web, iOS, macOS, or any language speaking the plain HTTP + Protobuf wire spec.",
+    body: "Define services and messages once. Generate typed bindings for your server and every client — Web, Swift, Kotlin, or any language speaking the plain HTTP + Protobuf wire spec.",
     href: "/docs/protobuf-and-codegen",
   },
   {
@@ -182,8 +199,8 @@ export function LandingPage() {
             Native UI on every platform. One protobuf core underneath.
           </H1>
           <Text color="secondary" ellipsis={false} jss={{ lineHeight: 1.6 }}>
-            Keep real native UI everywhere — React or Vanilla on web, SwiftUI on iOS &amp; macOS,
-            native Android or desktop — unified around one{" "}
+            Keep real native UI everywhere — React or Vanilla on web, SwiftUI on Apple platforms,
+            Kotlin on Android &amp; desktop — unified around one{" "}
             <code
               style={{
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
