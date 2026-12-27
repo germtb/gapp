@@ -43,7 +43,7 @@ message ToggleItemResponse {
 
 Save the file. `gapp run` compiles `service.proto` and updates:
 - `server/generated/` — Go `AppServiceServer` interface (or `server/src/generated/` Rust trait)
-- `client/src/generated/` — `rpc.AppService.ToggleItem(...)` + typed `Store` events
+- `client/src/generated/` — `createClient()` with `client.rpc.AppService.ToggleItem(...)` + typed `Store` events
 - `ios/Sources/App/Generated/` — `AppServiceClient.toggleItem(...)` + SwiftProtobuf messages
 - `kotlin/src/main/kotlin/generated/` — `AppServiceClient.toggleItem(...)` (messages compiled by Gradle's protobuf plugin)
 
@@ -86,12 +86,12 @@ if (event.method === "ToggleItem" && event.result.ok && event.result.value.item)
 }
 ```
 
-Call `rpc.AppService.ToggleItem` from `client/src/routes/HomeRoute.tsx`:
+Call `client.rpc.AppService.ToggleItem` from `client/src/routes/HomeRoute.tsx`:
 
 ```tsx
 <li
   key={item.id}
-  onClick={() => void rpc.AppService.ToggleItem({ id: item.id })}
+  onClick={() => void client.rpc.AppService.ToggleItem({ id: item.id })}
   style={{ textDecoration: item.completed ? "line-through" : "none", cursor: "pointer" }}
 >
   {item.title}

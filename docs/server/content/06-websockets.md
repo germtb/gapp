@@ -22,7 +22,7 @@ service Chat {
 
 - **Go**: Implement `pb.ChatStreamServer` and call `pb.RegisterChatStreams(mux, wsCfg, srv)`.
 - **Rust**: Implement `service::ChatStreamServer` and call `service::register_chat_streams(app, ws_cfg, srv)`.
-- **TypeScript**: Call `streams.Chat.Connect({ onMessage })` or `streams.Chat.Watch({ roomId }, { onMessage })` from `./generated/preload` — URL, binary `encode`/`decode`, and reconnect re-subscription are wired automatically.
+- **TypeScript**: Call `client.streams.Chat.Connect({ onMessage })` or `client.streams.Chat.Watch({ roomId }, { onMessage })` on your `createClient()` instance — URL, binary `encode`/`decode`, and reconnect re-subscription are wired automatically.
 - **Swift**: Call `chat.connect()` or `chat.watch(.with { $0.roomId = "lobby" })` on the generated `ChatClient` — inherits `GappClient`'s `baseURL`, auth token, and headers automatically.
 - **Kotlin**: Call `chat.connect()` or `chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())` on the generated `ChatClient` — inherits `GappClient`'s `baseUrl`, `tokenProvider`, and headers automatically.
 

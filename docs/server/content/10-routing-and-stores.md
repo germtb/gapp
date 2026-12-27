@@ -7,7 +7,27 @@ description: Zero-dependency @gapp/client — flat typed routing, reactive store
 
 # Routing & Stores
 
-`@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) is gapp's web runtime: a flat URL router, reactive stores wired directly to protobuf RPC events, and per-call request deadlines. It works directly in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
+`@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) is gapp's web runtime built around two clear entities:
+
+- **Client (`createClient`)** — your connection to a gapp server (URL, timeouts, auth hooks, typed `client.rpc`, `client.streams`, and `client.Store`). No hidden globals.
+- **Router (`client.createRouter`)** — URL matching, history Back/Forward, hover prefetching, and declaring which RPCs load for each URL (bound to its `client` once at construction).
+
+It works directly in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
+
+## Creating a client
+
+Create your client once in a leaf module (`client/src/client.ts`):
+
+```ts
+// client/src/client.ts
+import { createClient } from "./generated/preload";
+
+export const client = createClient({
+  url: "/rpc", // default
+  timeoutMs: 15_000,
+  onUnauthorized: () => signOut(),
+});
+```
 
 ## Flat route definitions
 
@@ -16,7 +36,8 @@ Routes are declared as a flat, searchable array sorted automatically by specific
 ```ts
 // client/src/routes/index.ts
 import type { Route } from "@gapp/client";
-import { createRouter, type AppRpcDeclaration } from "../generated/preload";
+import { client } from "../client";
+import type { AppRpcDeclaration } from "../generated/preload";
 
 export type AppRouteMeta =
   | { screen: "home"; rpcs?: AppRpcDeclaration[] }
@@ -54,21 +75,15 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
   }),
 };
 
-export const router = createRouter<AppRouteMeta>(
+export const router = client.createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
-    transport: {
-      url: "/rpc", // default
-      timeoutMs: 15_000,
-      onUnauthorized: () => signOut(),
-    },
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
 );
 ```
 
-- **Shared transport config**: Passing `transport` to `createRouter` configures both route loads and all `rpc.<Service>.*` calls in one place (omit `transport` if same-origin `"/rpc"` defaults are enough).
 - **Typed URL builder**: `router.url(taskDetailRoute, { id: "42", tab: "comments" })` → `"/tasks/42/comments"`.
 - **Selective query revalidation**: `router.updateSearchParams({ completed: "true" })` re-runs only RPCs whose inputs changed; surviving in-flight requests and unsaved form state remain intact.
 - **Prefetching & caching**: `router.prefetch(path)` buffers responses quietly until navigation commits (called automatically on hover dwell, press, and focus by `@gapp/react`'s `<Link>`). Set `staleTimeMs` on `createRouter` or per RPC for instant revisits and Back/Forward.
@@ -76,17 +91,17 @@ export const router = createRouter<AppRouteMeta>(
 
 ## Reactive stores
 
-Extend the generated `Store<State, RpcEvent>` — it automatically listens to every RPC response across your app (from route loads, preloads, or `rpc.<Service>.*` calls), with no coupling to routing:
+Extend `client.Store<State, RpcEvent>` — it automatically listens to every RPC response on that client (from route loads, preloads, or `client.rpc.<Service>.*` calls), with no coupling to routing:
 
 ```ts
 import type { RpcResultFromService } from "@gapp/client";
-import { Store, rpc } from "../generated/preload";
+import { client } from "../client";
 import type { Task, Tasks } from "../generated/tasks";
 
 type State = { tasks: Task[]; loading: boolean };
 type Event = RpcResultFromService<Tasks>;
 
-class TaskStore extends Store<State, Event> {
+class TaskStore extends client.Store<State, Event> {
   constructor() {
     super({ tasks: [], loading: false });
   }
@@ -118,23 +133,23 @@ export const taskStore = new TaskStore();
 
 ## Calling RPCs & per-call `RpcCallOptions`
 
-Every method on `rpc.<Service>` accepts an optional second `RpcCallOptions` argument (including any standard `fetch` `RequestInit` option such as `keepalive`, `cache`, or `priority`):
+Every method on `client.rpc.<Service>` accepts an optional second `RpcCallOptions` argument (including any standard `fetch` `RequestInit` option such as `keepalive`, `cache`, or `priority`):
 
 ```ts
-import { rpc } from "../generated/preload";
+import { client } from "../client";
 
 // Short timeout for startup fallback
-await rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
+await client.rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
 
 // Suppress onUnauthorized hook on login
-await rpc.Account.Login({ username, password }, { skipAuth: true });
+await client.rpc.Account.Login({ username, password }, { skipAuth: true });
 
 // Keep request alive during page unload
-await rpc.Account.Logout({}, { keepalive: true });
+await client.rpc.Account.Logout({}, { keepalive: true });
 
 // Cancel previous search request on keystroke + custom header
 const controller = new AbortController();
-await rpc.Tasks.ListTasks(
+await client.rpc.Tasks.ListTasks(
   { completed: false },
   { signal: controller.signal, headers: { "X-Request-ID": requestId } },
 );
@@ -148,11 +163,11 @@ await rpc.Tasks.ListTasks(
 Subscribe to `router` and `store` directly in `main.ts`:
 
 ```ts
-import { hydrate } from "./generated/preload";
+import { client } from "./client";
 import { router } from "./routes";
 import "./stores/TaskStore";
 
-hydrate(router);
+client.hydrate(router);
 
 const root = document.getElementById("root")!;
 let cleanup: (() => void) | undefined;

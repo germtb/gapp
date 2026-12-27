@@ -1,10 +1,10 @@
 import { createRoot } from "react-dom/client";
 import { useCurrentRoute } from "@gapp/react";
-import { createRouter, hydrate } from "./generated/preload";
+import { client } from "./client";
 import { homeRoute } from "./routes/HomeRoute";
 <<if .WithStarterDemo>>import "./stores/ItemStore";
 <<end>>
-const router = createRouter([homeRoute]);
+const router = client.createRouter([homeRoute]);
 
 function App() {
   const metadata = useCurrentRoute(router);
@@ -13,7 +13,7 @@ function App() {
   return <Component />;
 }
 
-hydrate(router);
+client.hydrate(router);
 
 const root = document.getElementById("root");
 if (root) {

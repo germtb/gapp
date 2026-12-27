@@ -397,12 +397,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		"DecoderMap": true, "HydratePreloadOptions": true, "Route": true, "RouterOptions": true,
 		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
 		"RpcWebSocket": true, "RpcWebSocketConfig": true,
-		"RpcMethod": true, "AppRpcDeclaration": true, "AppConfig": true, "AppRouterOptions": true,
-		"StreamOptions": true, "deriveWsUrl": true, "activeRpcUrl": true,
-		"registry": true, "activeTransport": true, "appTransport": true, "resolveTransport": true,
-		"configure": true, "Store": true, "rpc": true, "streams": true,
-		"requestDecoders": true, "responseDecoders": true,
-		"createRouter": true, "readInline": true, "hydrate": true,
+		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppRouterOptions": true,
+		"StreamOptions": true, "deriveWsUrl": true,
+		"createClient": true, "ClientStore": true,
+		"requestDecoders": true, "responseDecoders": true, "readInline": true,
 	}
 
 	addModuleImport := func(fileName, symbol string) string {
@@ -574,97 +572,11 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		b.WriteString("\nexport type RpcMethod = never;\n")
 	}
 	b.WriteString("export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;\n")
-	b.WriteString("export type AppConfig = Partial<RpcTransportConfig>;\n")
-	b.WriteString("export type AppRouterOptions = Omit<RouterOptions, \"rpc\" | \"registry\"> & {\n")
-	b.WriteString("  transport?: AppConfig | RpcTransport;\n")
-	b.WriteString("  registry?: StoreRegistry;\n")
-	b.WriteString("};\n")
-
-	b.WriteString("\nexport const registry = new StoreRegistry();\n\n")
-	b.WriteString("let activeTransport: RpcTransport = createRpcTransport({ url: \"/rpc\" });\n")
+	b.WriteString("export type AppClientConfig = Partial<RpcTransportConfig>;\n")
+	b.WriteString("export type AppRouterOptions = Omit<RouterOptions, \"rpc\" | \"registry\">;\n")
 	if len(streamServices) > 0 {
-		b.WriteString("let activeRpcUrl: string | (() => string) = \"/rpc\";\n\n")
-		b.WriteString("function deriveWsUrl(qualifiedMethod: string): string {\n")
-		b.WriteString("  const raw = typeof activeRpcUrl === \"function\" ? activeRpcUrl() : activeRpcUrl;\n")
-		b.WriteString("  const base = raw.replace(/\\/+$/, \"\").replace(/\\/rpc$/, \"\");\n")
-		b.WriteString("  if (base.startsWith(\"https://\")) return \"wss://\" + base.slice(8) + \"/ws/\" + qualifiedMethod;\n")
-		b.WriteString("  if (base.startsWith(\"http://\")) return \"ws://\" + base.slice(7) + \"/ws/\" + qualifiedMethod;\n")
-		b.WriteString("  if (typeof location !== \"undefined\") {\n")
-		b.WriteString("    const proto = location.protocol === \"https:\" ? \"wss://\" : \"ws://\";\n")
-		b.WriteString("    return proto + location.host + base + \"/ws/\" + qualifiedMethod;\n")
-		b.WriteString("  }\n")
-		b.WriteString("  return base + \"/ws/\" + qualifiedMethod;\n")
-		b.WriteString("}\n")
-	}
-	b.WriteString("\nconst appTransport: RpcTransport = {\n")
-	b.WriteString("  request(service, method, data, options) {\n")
-	b.WriteString("    return activeTransport.request(service, method, data, options);\n")
-	b.WriteString("  },\n")
-	b.WriteString("};\n\n")
-	b.WriteString("function resolveTransport(config?: AppConfig | RpcTransport): RpcTransport {\n")
-	b.WriteString("  if (!config) return appTransport;\n")
-	b.WriteString("  if (\"request\" in config && typeof config.request === \"function\") return config;\n")
-	b.WriteString("  return createRpcTransport({ url: \"/rpc\", ...config });\n")
-	b.WriteString("}\n\n")
-	b.WriteString("/** Configures RPC defaults (url, authToken, headers, timeoutMs, onUnauthorized, onError) for all generated clients and routers. */\n")
-	b.WriteString("export function configure(config: AppConfig | RpcTransport): void {\n")
-	if len(streamServices) > 0 {
-		b.WriteString("  if (!(\"request\" in config) && config.url !== undefined) activeRpcUrl = config.url;\n")
-	}
-	b.WriteString("  activeTransport = resolveTransport(config);\n")
-	b.WriteString("}\n\n")
-	b.WriteString("/** Base Store that automatically registers itself on the app's RPC event bus. */\n")
-	b.WriteString("export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {\n")
-	b.WriteString("  constructor(initialState: State, targetRegistry: StoreRegistry = registry) {\n")
-	b.WriteString("    super(initialState);\n")
-	b.WriteString("    targetRegistry.register(this);\n")
-	b.WriteString("  }\n")
-	b.WriteString("}\n")
-
-	b.WriteString("\nexport const rpc = {\n")
-	for _, s := range services {
-		b.WriteString(fmt.Sprintf("  %s: createRpcProxy(new %s(appTransport), { registry }),\n", s.propName, s.clientIdent))
-	}
-	b.WriteString("};\n")
-
-	if len(streamServices) > 0 {
-		b.WriteString("\nexport type StreamOptions<In, Out> = Omit<RpcWebSocketConfig<In, Out>, \"url\" | \"encode\" | \"decode\"> & {\n")
+		b.WriteString("export type StreamOptions<In, Out> = Omit<RpcWebSocketConfig<In, Out>, \"url\" | \"encode\" | \"decode\"> & {\n")
 		b.WriteString("  url?: string | (() => string);\n")
-		b.WriteString("};\n\n")
-		b.WriteString("export const streams = {\n")
-		for _, ss := range streamServices {
-			b.WriteString(fmt.Sprintf("  %s: {\n", ss.propName))
-			for _, m := range ss.methods {
-				if m.bidi {
-					b.WriteString(fmt.Sprintf("    %s(options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.respType, m.reqType, m.respType, m.reqType))
-					b.WriteString("      const { url, ...rest } = options ?? {};\n")
-					b.WriteString("      return createRpcWebSocket({\n")
-					b.WriteString("        ...rest,\n")
-					b.WriteString(fmt.Sprintf("        url: url ?? (() => deriveWsUrl(%q)),\n", m.qualified))
-					b.WriteString(fmt.Sprintf("        encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
-					b.WriteString(fmt.Sprintf("        decode: (bytes) => %s.decode(bytes),\n", m.respType))
-					b.WriteString("      });\n")
-					b.WriteString("    },\n")
-				} else {
-					b.WriteString(fmt.Sprintf("    %s(request: Partial<%s> = {}, options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.reqType, m.respType, m.reqType, m.respType, m.reqType))
-					b.WriteString("      const { url, onOpen, ...rest } = options ?? {};\n")
-					b.WriteString(fmt.Sprintf("      const initMsg = %s.fromPartial(request);\n", m.reqType))
-					b.WriteString("      const ws = createRpcWebSocket({\n")
-					b.WriteString("        ...rest,\n")
-					b.WriteString(fmt.Sprintf("        url: url ?? (() => deriveWsUrl(%q)),\n", m.qualified))
-					b.WriteString(fmt.Sprintf("        encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
-					b.WriteString(fmt.Sprintf("        decode: (bytes) => %s.decode(bytes),\n", m.respType))
-					b.WriteString("        onOpen: (info) => {\n")
-					b.WriteString("          ws.send(initMsg);\n")
-					b.WriteString("          onOpen?.(info);\n")
-					b.WriteString("        },\n")
-					b.WriteString("      });\n")
-					b.WriteString("      return ws;\n")
-					b.WriteString("    },\n")
-				}
-			}
-			b.WriteString("  },\n")
-		}
 		b.WriteString("};\n")
 	}
 
@@ -676,35 +588,117 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	for _, r := range rpcs {
 		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.respType))
 	}
-	b.WriteString("};\n\nexport function createRouter<Metadata>(\n")
-	b.WriteString("  routes: Route<any, Metadata>[],\n")
-	b.WriteString("  options?: AppRouterOptions,\n")
-	b.WriteString("): Router<Metadata> {\n")
-	b.WriteString("  const { transport, registry: customRegistry, ...rest } = options ?? {};\n")
-	b.WriteString("  const reg = customRegistry ?? registry;\n")
-	b.WriteString("  if (transport && !customRegistry) {\n")
-	b.WriteString("    configure(transport);\n")
-	b.WriteString("  }\n")
-	if len(services) > 0 {
-		b.WriteString("  const t = customRegistry ? resolveTransport(transport) : appTransport;\n")
-		b.WriteString("  const clients = {\n")
-		for _, s := range services {
-			b.WriteString(fmt.Sprintf("    %q: createRpcProxy(new %s(t), { registry: reg }),\n", s.fullName, s.clientIdent))
-		}
-		b.WriteString("  };\n")
-		b.WriteString("  return new Router(routes, { ...rest, registry: reg, rpc: clients });\n")
-	} else {
-		b.WriteString("  return new Router(routes, { ...rest, registry: reg });\n")
-	}
-	b.WriteString("}\n\nexport function readInline(\n")
+	b.WriteString("};\n\nexport function readInline(\n")
 	b.WriteString("  options?: Omit<HydratePreloadOptions, \"router\">,\n")
 	b.WriteString(") {\n")
 	b.WriteString("  return readInlinePreloads(requestDecoders, responseDecoders, options);\n")
-	b.WriteString("}\n\nexport function hydrate(\n")
-	b.WriteString("  router?: { loadInitial(): Promise<void> },\n")
-	b.WriteString("  options?: Omit<HydratePreloadOptions, \"router\"> & { registry?: StoreRegistry },\n")
-	b.WriteString(") {\n")
-	b.WriteString("  return hydratePreloaded(options?.registry ?? registry, requestDecoders, responseDecoders, { ...options, router });\n")
+	b.WriteString("}\n")
+
+	if len(streamServices) > 0 {
+		b.WriteString("\nfunction deriveWsUrl(rpcUrl: string | (() => string), qualifiedMethod: string): string {\n")
+		b.WriteString("  const raw = typeof rpcUrl === \"function\" ? rpcUrl() : rpcUrl;\n")
+		b.WriteString("  const base = raw.replace(/\\/+$/, \"\").replace(/\\/rpc$/, \"\");\n")
+		b.WriteString("  if (base.startsWith(\"https://\")) return \"wss://\" + base.slice(8) + \"/ws/\" + qualifiedMethod;\n")
+		b.WriteString("  if (base.startsWith(\"http://\")) return \"ws://\" + base.slice(7) + \"/ws/\" + qualifiedMethod;\n")
+		b.WriteString("  if (typeof location !== \"undefined\") {\n")
+		b.WriteString("    const proto = location.protocol === \"https:\" ? \"wss://\" : \"ws://\";\n")
+		b.WriteString("    return proto + location.host + base + \"/ws/\" + qualifiedMethod;\n")
+		b.WriteString("  }\n")
+		b.WriteString("  return base + \"/ws/\" + qualifiedMethod;\n")
+		b.WriteString("}\n")
+	}
+
+	b.WriteString("\n/** Creates an isolated gapp client owning its transport, Store base class, typed rpc/streams, createRouter, and hydrate. */\n")
+	b.WriteString("export function createClient(config?: AppClientConfig | RpcTransport) {\n")
+	b.WriteString("  const registry = new StoreRegistry();\n")
+	b.WriteString("  const isTransport = Boolean(config && \"request\" in config && typeof config.request === \"function\");\n")
+	b.WriteString("  const transport: RpcTransport = isTransport\n")
+	b.WriteString("    ? (config as RpcTransport)\n")
+	b.WriteString("    : createRpcTransport({ url: \"/rpc\", ...(config as AppClientConfig | undefined) });\n")
+	if len(streamServices) > 0 {
+		b.WriteString("  const rpcUrl: string | (() => string) = !isTransport && (config as AppClientConfig | undefined)?.url !== undefined\n")
+		b.WriteString("    ? (config as AppClientConfig).url!\n")
+		b.WriteString("    : \"/rpc\";\n")
+	}
+	b.WriteString("\n  abstract class ClientStore<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {\n")
+	b.WriteString("    constructor(initialState: State) {\n")
+	b.WriteString("      super(initialState);\n")
+	b.WriteString("      registry.register(this);\n")
+	b.WriteString("    }\n")
+	b.WriteString("  }\n")
+
+	if len(services) > 0 {
+		b.WriteString("\n  const serviceClients = {\n")
+		for _, s := range services {
+			b.WriteString(fmt.Sprintf("    %q: createRpcProxy(new %s(transport), { registry }),\n", s.fullName, s.clientIdent))
+		}
+		b.WriteString("  };\n\n  const rpc = {\n")
+		for _, s := range services {
+			b.WriteString(fmt.Sprintf("    %s: serviceClients[%q],\n", s.propName, s.fullName))
+		}
+		b.WriteString("  };\n")
+	} else {
+		b.WriteString("\n  const serviceClients = {};\n  const rpc = {};\n")
+	}
+
+	if len(streamServices) > 0 {
+		b.WriteString("\n  const streams = {\n")
+		for _, ss := range streamServices {
+			b.WriteString(fmt.Sprintf("    %s: {\n", ss.propName))
+			for _, m := range ss.methods {
+				if m.bidi {
+					b.WriteString(fmt.Sprintf("      %s(options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.respType, m.reqType, m.respType, m.reqType))
+					b.WriteString("        const { url, ...rest } = options ?? {};\n")
+					b.WriteString("        return createRpcWebSocket({\n")
+					b.WriteString("          ...rest,\n")
+					b.WriteString(fmt.Sprintf("          url: url ?? (() => deriveWsUrl(rpcUrl, %q)),\n", m.qualified))
+					b.WriteString(fmt.Sprintf("          encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
+					b.WriteString(fmt.Sprintf("          decode: (bytes) => %s.decode(bytes),\n", m.respType))
+					b.WriteString("        });\n")
+					b.WriteString("      },\n")
+				} else {
+					b.WriteString(fmt.Sprintf("      %s(request: Partial<%s> = {}, options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.reqType, m.respType, m.reqType, m.respType, m.reqType))
+					b.WriteString("        const { url, onOpen, ...rest } = options ?? {};\n")
+					b.WriteString(fmt.Sprintf("        const initMsg = %s.fromPartial(request);\n", m.reqType))
+					b.WriteString("        const ws = createRpcWebSocket({\n")
+					b.WriteString("          ...rest,\n")
+					b.WriteString(fmt.Sprintf("          url: url ?? (() => deriveWsUrl(rpcUrl, %q)),\n", m.qualified))
+					b.WriteString(fmt.Sprintf("          encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
+					b.WriteString(fmt.Sprintf("          decode: (bytes) => %s.decode(bytes),\n", m.respType))
+					b.WriteString("          onOpen: (info) => {\n")
+					b.WriteString("            ws.send(initMsg);\n")
+					b.WriteString("            onOpen?.(info);\n")
+					b.WriteString("          },\n")
+					b.WriteString("        });\n")
+					b.WriteString("        return ws;\n")
+					b.WriteString("      },\n")
+				}
+			}
+			b.WriteString("    },\n")
+		}
+		b.WriteString("  };\n")
+	}
+
+	b.WriteString("\n  function createRouter<Metadata>(\n")
+	b.WriteString("    routes: Route<any, Metadata>[],\n")
+	b.WriteString("    options?: AppRouterOptions,\n")
+	b.WriteString("  ): Router<Metadata> {\n")
+	if len(services) > 0 {
+		b.WriteString("    return new Router(routes, { ...options, registry, rpc: serviceClients });\n")
+	} else {
+		b.WriteString("    return new Router(routes, { ...options, registry });\n")
+	}
+	b.WriteString("  }\n\n  function hydrate(\n")
+	b.WriteString("    router?: { loadInitial(): Promise<void> },\n")
+	b.WriteString("    options?: Omit<HydratePreloadOptions, \"router\">,\n")
+	b.WriteString("  ) {\n")
+	b.WriteString("    return hydratePreloaded(registry, requestDecoders, responseDecoders, { ...options, router });\n")
+	b.WriteString("  }\n\n")
+	if len(streamServices) > 0 {
+		b.WriteString("  return { Store: ClientStore, registry, transport, rpc, streams, createRouter, hydrate };\n")
+	} else {
+		b.WriteString("  return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };\n")
+	}
 	b.WriteString("}\n")
 	return b.String()
 }

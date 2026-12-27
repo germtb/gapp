@@ -28,44 +28,8 @@ import {
 
 export type RpcMethod = "docs.Docs/ListDocs" | "docs.Docs/GetDoc" | "docs.Docs/SearchDocs";
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;
-export type AppConfig = Partial<RpcTransportConfig>;
-export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
-  transport?: AppConfig | RpcTransport;
-  registry?: StoreRegistry;
-};
-
-export const registry = new StoreRegistry();
-
-let activeTransport: RpcTransport = createRpcTransport({ url: "/rpc" });
-
-const appTransport: RpcTransport = {
-  request(service, method, data, options) {
-    return activeTransport.request(service, method, data, options);
-  },
-};
-
-function resolveTransport(config?: AppConfig | RpcTransport): RpcTransport {
-  if (!config) return appTransport;
-  if ("request" in config && typeof config.request === "function") return config;
-  return createRpcTransport({ url: "/rpc", ...config });
-}
-
-/** Configures RPC defaults (url, authToken, headers, timeoutMs, onUnauthorized, onError) for all generated clients and routers. */
-export function configure(config: AppConfig | RpcTransport): void {
-  activeTransport = resolveTransport(config);
-}
-
-/** Base Store that automatically registers itself on the app's RPC event bus. */
-export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {
-  constructor(initialState: State, targetRegistry: StoreRegistry = registry) {
-    super(initialState);
-    targetRegistry.register(this);
-  }
-}
-
-export const rpc = {
-  Docs: createRpcProxy(new DocsClientImpl(appTransport), { registry }),
-};
+export type AppClientConfig = Partial<RpcTransportConfig>;
+export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry">;
 
 export const requestDecoders: DecoderMap = {
   "docs.Docs/ListDocs": (bytes) => Empty.decode(bytes),
@@ -79,31 +43,48 @@ export const responseDecoders: DecoderMap = {
   "docs.Docs/SearchDocs": (bytes) => SearchResponse.decode(bytes),
 };
 
-export function createRouter<Metadata>(
-  routes: Route<any, Metadata>[],
-  options?: AppRouterOptions,
-): Router<Metadata> {
-  const { transport, registry: customRegistry, ...rest } = options ?? {};
-  const reg = customRegistry ?? registry;
-  if (transport && !customRegistry) {
-    configure(transport);
-  }
-  const t = customRegistry ? resolveTransport(transport) : appTransport;
-  const clients = {
-    "docs.Docs": createRpcProxy(new DocsClientImpl(t), { registry: reg }),
-  };
-  return new Router(routes, { ...rest, registry: reg, rpc: clients });
-}
-
 export function readInline(
   options?: Omit<HydratePreloadOptions, "router">,
 ) {
   return readInlinePreloads(requestDecoders, responseDecoders, options);
 }
 
-export function hydrate(
-  router?: { loadInitial(): Promise<void> },
-  options?: Omit<HydratePreloadOptions, "router"> & { registry?: StoreRegistry },
-) {
-  return hydratePreloaded(options?.registry ?? registry, requestDecoders, responseDecoders, { ...options, router });
+/** Creates an isolated gapp client owning its transport, Store base class, typed rpc/streams, createRouter, and hydrate. */
+export function createClient(config?: AppClientConfig | RpcTransport) {
+  const registry = new StoreRegistry();
+  const isTransport = Boolean(config && "request" in config && typeof config.request === "function");
+  const transport: RpcTransport = isTransport
+    ? (config as RpcTransport)
+    : createRpcTransport({ url: "/rpc", ...(config as AppClientConfig | undefined) });
+
+  abstract class ClientStore<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {
+    constructor(initialState: State) {
+      super(initialState);
+      registry.register(this);
+    }
+  }
+
+  const serviceClients = {
+    "docs.Docs": createRpcProxy(new DocsClientImpl(transport), { registry }),
+  };
+
+  const rpc = {
+    Docs: serviceClients["docs.Docs"],
+  };
+
+  function createRouter<Metadata>(
+    routes: Route<any, Metadata>[],
+    options?: AppRouterOptions,
+  ): Router<Metadata> {
+    return new Router(routes, { ...options, registry, rpc: serviceClients });
+  }
+
+  function hydrate(
+    router?: { loadInitial(): Promise<void> },
+    options?: Omit<HydratePreloadOptions, "router">,
+  ) {
+    return hydratePreloaded(registry, requestDecoders, responseDecoders, { ...options, router });
+  }
+
+  return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };
 }

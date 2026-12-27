@@ -22,7 +22,7 @@ rpc CreateUploadUrl(CreateUploadRequest) returns (CreateUploadResponse);
 ```
 
 ```ts
-const { uploadUrl, assetKey } = await rpc.Media.CreateUploadUrl({
+const { uploadUrl, assetKey } = await client.rpc.Media.CreateUploadUrl({
   filename: file.name,
   contentType: file.type,
 });
@@ -54,7 +54,7 @@ Render field errors directly on Web (`RpcError.details`), Swift (`GappRpcError.d
 
 ```ts
 try {
-  await rpc.Tasks.CreateTask({ title });
+  await client.rpc.Tasks.CreateTask({ title });
 } catch (err) {
   if (err instanceof RpcError && err.code === "VALIDATION_ERROR") {
     setFieldErrors(err.details ?? {}); // { title: "Title is required" }
@@ -94,13 +94,12 @@ When your web app and gapp server live on different origins (e.g. `app.example.c
 ## Testing handlers & stores
 
 - **Server handlers**: Handlers are plain typed Go methods or Rust `async fn`s — call them directly in unit tests with a synthetic context (`gapp.WithAuthToken(ctx, user)` in Go; `RpcContext` in Rust) or through `Dispatcher` with `httptest` / `tower::ServiceExt::oneshot`.
-- **Web stores & router**: Pass an isolated `StoreRegistry` and mock `RpcTransport` so tests never leak singleton state:
+- **Web stores & router**: Call `createClient(mockTransport)` in each test — every client instance owns a fresh, isolated store registry and transport with zero shared globals:
 
 ```ts
-const registry = new StoreRegistry();
-const store = new TaskStore({ tasks: [] }, registry);
-const router = createRouter([tasksRoute], {
-  registry,
-  transport: { request: async () => TaskList.encode({ tasks: [] }).finish() },
+const testClient = createClient({
+  request: async () => TaskList.encode({ tasks: [] }).finish(),
 });
+class TestStore extends testClient.Store<State, Event> { ... }
+const router = testClient.createRouter([tasksRoute]);
 ```

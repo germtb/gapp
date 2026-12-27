@@ -1,5 +1,5 @@
 import type { RpcResultFromService } from "@gapp/client";
-import { Store, rpc } from "./generated/preload";
+import { client } from "./client";
 import type { DocPage, Docs, DocSummary, SearchHit } from "./generated/docs";
 
 export type DocsState = {
@@ -12,7 +12,7 @@ export type DocsState = {
 
 type DocsEvent = RpcResultFromService<Docs>;
 
-export class DocsStore extends Store<DocsState, DocsEvent> {
+export class DocsStore extends client.Store<DocsState, DocsEvent> {
   private searchAbort: AbortController | null = null;
 
   constructor() {
@@ -29,7 +29,7 @@ export class DocsStore extends Store<DocsState, DocsEvent> {
     this.searchAbort?.abort();
     const ac = new AbortController();
     this.searchAbort = ac;
-    void rpc.Docs.SearchDocs({ query }, { signal: ac.signal }).catch(() => {});
+    void client.rpc.Docs.SearchDocs({ query }, { signal: ac.signal }).catch(() => {});
   }
 
   reduceSendRpc(state: DocsState, event: { method: string }): DocsState {

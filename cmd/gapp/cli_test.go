@@ -44,6 +44,7 @@ func TestInitGeneratesReactProject(t *testing.T) {
 		"client/tsconfig.json",
 		"client/vite.config.ts",
 		"client/index.html",
+		"client/src/client.ts",
 		"client/src/main.tsx",
 		"client/src/stores/ItemStore.ts",
 		"client/src/routes/HomeRoute.tsx",
@@ -320,8 +321,8 @@ func TestGeneratePreloadTSExportsDecodersAndReadInline(t *testing.T) {
 	protoContent := `syntax = "proto3";
 package app.greet;
 message HelloReq { string name = 1; }
-message Store { string id = 1; }
-service Greeter { rpc SayHello(HelloReq) returns (Store); }
+message Router { string id = 1; }
+service Greeter { rpc SayHello(HelloReq) returns (Router); }
 `
 	_ = os.WriteFile(filepath.Join(dir, "greet.proto"), []byte(protoContent), 0644)
 	req, err := codegen.CompileProtos(dir, []string{"greet.proto"})
@@ -330,24 +331,25 @@ service Greeter { rpc SayHello(HelloReq) returns (Store); }
 	}
 	ts := codegen.GeneratePreloadTS(req, "greet.proto")
 	for _, want := range []string{
-		"Store as Store_1,",
-		"Store_1.decode(bytes)",
-		"export function configure(",
-		"export abstract class Store<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest>",
-		"export const rpc = {",
-		"Greeter: createRpcProxy(new GreeterClientImpl(appTransport), { registry }),",
+		"Router as Router_1,",
+		"Router_1.decode(bytes)",
+		"export function createClient(",
+		"abstract class ClientStore<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest>",
+		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(transport), { registry }),`,
+		`Greeter: serviceClients["app.greet.Greeter"],`,
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
-		"export function createRouter<Metadata>(",
-		"transport?: AppConfig | RpcTransport;",
-		"if (transport && !customRegistry) {",
-		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(t), { registry: reg }),`,
+		"function createRouter<Metadata>(",
 		"export function readInline(",
-		"export function hydrate(",
+		"function hydrate(",
+		"return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };",
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated preload.ts missing %q:\n%s", want, ts)
 		}
+	}
+	if strings.Contains(ts, "export function configure") {
+		t.Fatalf("generated preload.ts should not export global configure():\n%s", ts)
 	}
 }
 
@@ -605,12 +607,13 @@ func main() {
 	// 3. TypeScript preload.ts streams codegen
 	tsOut := codegen.GeneratePreloadTS(req, "chat.proto")
 	for _, want := range []string{
-		"export const streams = {",
+		"const streams = {",
 		"Connect(options?: StreamOptions<ServerEvent, ClientEvent>)",
 		"Watch(request: Partial<WatchReq> = {}, options?: StreamOptions<ServerEvent, WatchReq>)",
-		`deriveWsUrl("app.chat.Chat/Connect")`,
-		`deriveWsUrl("app.chat.Chat/Watch")`,
+		`deriveWsUrl(rpcUrl, "app.chat.Chat/Connect")`,
+		`deriveWsUrl(rpcUrl, "app.chat.Chat/Watch")`,
 		"ws.send(initMsg);",
+		"return { Store: ClientStore, registry, transport, rpc, streams, createRouter, hydrate };",
 	} {
 		if !strings.Contains(tsOut, want) {
 			t.Fatalf("TS stream codegen missing %q:\n%s", want, tsOut)

@@ -1,4 +1,5 @@
-<<if .WithStarterDemo>>import { rpc, type AppRpcDeclaration } from "../generated/preload";
+<<if .WithStarterDemo>>import { client } from "../client";
+import type { AppRpcDeclaration } from "../generated/preload";
 import { itemStore } from "../stores/ItemStore";
 
 export const homeRoute = {
@@ -37,7 +38,7 @@ export function HomeRoute(root: HTMLElement): () => void {
     e.preventDefault();
     const title = input.value.trim();
     if (!title) return;
-    await rpc.AppService.CreateItem({ title });
+    await client.rpc.AppService.CreateItem({ title });
     input.value = "";
   });
 

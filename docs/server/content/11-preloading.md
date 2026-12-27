@@ -19,9 +19,9 @@ Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initi
 
 ```ts
 // client/src/routes/index.ts
-import { createRouter } from "../generated/preload";
+import { client } from "../client";
 
-export const router = createRouter(
+export const router = client.createRouter(
   [
     { path: "/", factory: () => ({ screen: "home" }) },
     {
@@ -44,13 +44,13 @@ export const router = createRouter(
 
 ## Hydrating on the client
 
-Call the generated `hydrate(router)` once in `main.tsx`, right before mounting your UI:
+Call `client.hydrate(router)` once in `main.tsx`, right before mounting your UI:
 
 ```tsx
-import { hydrate } from "./generated/preload";
+import { client } from "./client";
 import { router } from "./routes";
 
-hydrate(router);
+client.hydrate(router);
 createRoot(document.getElementById("root")!).render(<App />);
 ```
 
