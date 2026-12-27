@@ -21,6 +21,7 @@ import { DocsLayout } from "./components/DocsLayout";
 import { LandingPage } from "./components/LandingPage";
 import { DocPageView } from "./components/MarkdownView";
 import { client } from "./client";
+import { hydrate } from "./generated/preload";
 import { router } from "./routes";
 import { docsStore } from "./rpc";
 import "./prism.css";
@@ -82,7 +83,7 @@ function App() {
 }
 
 // Frame-0 sync hydration for inline ListDocs + background parallel /__preload for GetDoc
-client.hydrate(router);
+hydrate(client, router);
 
 const root = document.getElementById("root");
 if (root) {

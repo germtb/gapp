@@ -397,9 +397,9 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		"DecoderMap": true, "HydratePreloadOptions": true, "Route": true, "RouterOptions": true,
 		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
 		"RpcWebSocket": true, "RpcWebSocketConfig": true,
-		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppRouterOptions": true,
-		"StreamOptions": true, "deriveWsUrl": true,
-		"createClient": true, "ClientStore": true,
+		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppClient": true, "AppRouterOptions": true,
+		"StreamOptions": true, "deriveWsUrl": true, "CLIENT_SERVICES": true,
+		"createClient": true, "ClientStore": true, "createRouter": true, "hydrate": true,
 		"requestDecoders": true, "responseDecoders": true, "readInline": true,
 	}
 
@@ -573,12 +573,17 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	}
 	b.WriteString("export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;\n")
 	b.WriteString("export type AppClientConfig = Partial<RpcTransportConfig>;\n")
-	b.WriteString("export type AppRouterOptions = Omit<RouterOptions, \"rpc\" | \"registry\">;\n")
+	b.WriteString("export type AppClient = ReturnType<typeof createClient>;\n")
+	b.WriteString("export type AppRouterOptions = Omit<RouterOptions, \"rpc\" | \"registry\"> & {\n")
+	b.WriteString("  client: AppClient;\n")
+	b.WriteString("};\n")
 	if len(streamServices) > 0 {
 		b.WriteString("export type StreamOptions<In, Out> = Omit<RpcWebSocketConfig<In, Out>, \"url\" | \"encode\" | \"decode\"> & {\n")
 		b.WriteString("  url?: string | (() => string);\n")
 		b.WriteString("};\n")
 	}
+
+	b.WriteString("\nconst CLIENT_SERVICES = Symbol(\"gapp.clientServices\");\n")
 
 	b.WriteString("\nexport const requestDecoders: DecoderMap = {\n")
 	for _, r := range rpcs {
@@ -608,7 +613,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		b.WriteString("}\n")
 	}
 
-	b.WriteString("\n/** Creates an isolated gapp client owning its transport, Store base class, typed rpc/streams, createRouter, and hydrate. */\n")
+	b.WriteString("\n/** Creates an isolated gapp client owning its transport, Store base class, and typed rpc/streams. */\n")
 	b.WriteString("export function createClient(config?: AppClientConfig | RpcTransport) {\n")
 	b.WriteString("  const registry = new StoreRegistry();\n")
 	b.WriteString("  const isTransport = Boolean(config && \"request\" in config && typeof config.request === \"function\");\n")
@@ -679,26 +684,27 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		b.WriteString("  };\n")
 	}
 
-	b.WriteString("\n  function createRouter<Metadata>(\n")
-	b.WriteString("    routes: Route<any, Metadata>[],\n")
-	b.WriteString("    options?: AppRouterOptions,\n")
-	b.WriteString("  ): Router<Metadata> {\n")
-	if len(services) > 0 {
-		b.WriteString("    return new Router(routes, { ...options, registry, rpc: serviceClients });\n")
-	} else {
-		b.WriteString("    return new Router(routes, { ...options, registry });\n")
-	}
-	b.WriteString("  }\n\n  function hydrate(\n")
-	b.WriteString("    router?: { loadInitial(): Promise<void> },\n")
-	b.WriteString("    options?: Omit<HydratePreloadOptions, \"router\">,\n")
-	b.WriteString("  ) {\n")
-	b.WriteString("    return hydratePreloaded(registry, requestDecoders, responseDecoders, { ...options, router });\n")
-	b.WriteString("  }\n\n")
 	if len(streamServices) > 0 {
-		b.WriteString("  return { Store: ClientStore, registry, transport, rpc, streams, createRouter, hydrate };\n")
+		b.WriteString("\n  return { Store: ClientStore, registry, transport, rpc, streams, [CLIENT_SERVICES]: serviceClients };\n")
 	} else {
-		b.WriteString("  return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };\n")
+		b.WriteString("\n  return { Store: ClientStore, registry, transport, rpc, [CLIENT_SERVICES]: serviceClients };\n")
 	}
+	b.WriteString("}\n\nexport function createRouter<Metadata>(\n")
+	b.WriteString("  routes: Route<any, Metadata>[],\n")
+	b.WriteString("  options: AppRouterOptions,\n")
+	b.WriteString("): Router<Metadata> {\n")
+	b.WriteString("  const { client, ...rest } = options;\n")
+	if len(services) > 0 {
+		b.WriteString("  return new Router(routes, { ...rest, registry: client.registry, rpc: client[CLIENT_SERVICES] });\n")
+	} else {
+		b.WriteString("  return new Router(routes, { ...rest, registry: client.registry });\n")
+	}
+	b.WriteString("}\n\nexport function hydrate(\n")
+	b.WriteString("  client: AppClient,\n")
+	b.WriteString("  router?: { loadInitial(): Promise<void> },\n")
+	b.WriteString("  options?: Omit<HydratePreloadOptions, \"router\">,\n")
+	b.WriteString(") {\n")
+	b.WriteString("  return hydratePreloaded(client.registry, requestDecoders, responseDecoders, { ...options, router });\n")
 	b.WriteString("}\n")
 	return b.String()
 }

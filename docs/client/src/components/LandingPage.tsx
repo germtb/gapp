@@ -80,13 +80,13 @@ message CreateTaskResponse { Task task = 1; }`,
     lang: "tsx",
     filename: "web/src/main.tsx",
     code: `const client = createClient({ timeoutMs: 15_000 });
-const router = client.createRouter(
+const router = createRouter(
   [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "app.tasks.Tasks/ListTasks" }] }) }],
-  { globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] },
+  { client, globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] },
 );
 
 // Frame-0 sync hydration for GetMe + parallel binary /__preload for ListTasks
-client.hydrate(router);
+hydrate(client, router);
 createRoot(document.getElementById("root")!).render(<App router={router} />);`,
   },
   {

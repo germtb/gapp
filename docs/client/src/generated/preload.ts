@@ -29,7 +29,12 @@ import {
 export type RpcMethod = "docs.Docs/ListDocs" | "docs.Docs/GetDoc" | "docs.Docs/SearchDocs";
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;
 export type AppClientConfig = Partial<RpcTransportConfig>;
-export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry">;
+export type AppClient = ReturnType<typeof createClient>;
+export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
+  client: AppClient;
+};
+
+const CLIENT_SERVICES = Symbol("gapp.clientServices");
 
 export const requestDecoders: DecoderMap = {
   "docs.Docs/ListDocs": (bytes) => Empty.decode(bytes),
@@ -49,7 +54,7 @@ export function readInline(
   return readInlinePreloads(requestDecoders, responseDecoders, options);
 }
 
-/** Creates an isolated gapp client owning its transport, Store base class, typed rpc/streams, createRouter, and hydrate. */
+/** Creates an isolated gapp client owning its transport, Store base class, and typed rpc/streams. */
 export function createClient(config?: AppClientConfig | RpcTransport) {
   const registry = new StoreRegistry();
   const isTransport = Boolean(config && "request" in config && typeof config.request === "function");
@@ -72,19 +77,21 @@ export function createClient(config?: AppClientConfig | RpcTransport) {
     Docs: serviceClients["docs.Docs"],
   };
 
-  function createRouter<Metadata>(
-    routes: Route<any, Metadata>[],
-    options?: AppRouterOptions,
-  ): Router<Metadata> {
-    return new Router(routes, { ...options, registry, rpc: serviceClients });
-  }
+  return { Store: ClientStore, registry, transport, rpc, [CLIENT_SERVICES]: serviceClients };
+}
 
-  function hydrate(
-    router?: { loadInitial(): Promise<void> },
-    options?: Omit<HydratePreloadOptions, "router">,
-  ) {
-    return hydratePreloaded(registry, requestDecoders, responseDecoders, { ...options, router });
-  }
+export function createRouter<Metadata>(
+  routes: Route<any, Metadata>[],
+  options: AppRouterOptions,
+): Router<Metadata> {
+  const { client, ...rest } = options;
+  return new Router(routes, { ...rest, registry: client.registry, rpc: client[CLIENT_SERVICES] });
+}
 
-  return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };
+export function hydrate(
+  client: AppClient,
+  router?: { loadInitial(): Promise<void> },
+  options?: Omit<HydratePreloadOptions, "router">,
+) {
+  return hydratePreloaded(client.registry, requestDecoders, responseDecoders, { ...options, router });
 }

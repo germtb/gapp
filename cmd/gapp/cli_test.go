@@ -339,10 +339,10 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		`Greeter: serviceClients["app.greet.Greeter"],`,
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
-		"function createRouter<Metadata>(",
+		"export function createRouter<Metadata>(",
 		"export function readInline(",
-		"function hydrate(",
-		"return { Store: ClientStore, registry, transport, rpc, createRouter, hydrate };",
+		"export function hydrate(",
+		"return { Store: ClientStore, registry, transport, rpc, [CLIENT_SERVICES]: serviceClients };",
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated preload.ts missing %q:\n%s", want, ts)
@@ -613,7 +613,7 @@ func main() {
 		`deriveWsUrl(rpcUrl, "app.chat.Chat/Connect")`,
 		`deriveWsUrl(rpcUrl, "app.chat.Chat/Watch")`,
 		"ws.send(initMsg);",
-		"return { Store: ClientStore, registry, transport, rpc, streams, createRouter, hydrate };",
+		"return { Store: ClientStore, registry, transport, rpc, streams, [CLIENT_SERVICES]: serviceClients };",
 	} {
 		if !strings.Contains(tsOut, want) {
 			t.Fatalf("TS stream codegen missing %q:\n%s", want, tsOut)

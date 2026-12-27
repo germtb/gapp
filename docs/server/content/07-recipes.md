@@ -101,5 +101,5 @@ const testClient = createClient({
   request: async () => TaskList.encode({ tasks: [] }).finish(),
 });
 class TestStore extends testClient.Store<State, Event> { ... }
-const router = testClient.createRouter([tasksRoute]);
+const router = createRouter([tasksRoute], { client: testClient });
 ```

@@ -1,10 +1,11 @@
 import { client } from "./client";
+import { createRouter, hydrate } from "./generated/preload";
 import { homeRoute } from "./routes/HomeRoute";
 <<if .WithStarterDemo>>import "./stores/ItemStore";
 <<end>>
-const router = client.createRouter([homeRoute]);
+const router = createRouter([homeRoute], { client });
 
-client.hydrate(router);
+hydrate(client, router);
 
 const root = document.getElementById("root");
 if (root) {

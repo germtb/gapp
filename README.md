@@ -72,15 +72,16 @@ Route RPCs and app-wide `globalRpcs` support three preload modes:
 - `preload: false` — client-only; skipped on server HTML preload and fetched during client navigation.
 
 ```ts
-import { createClient } from "./generated/preload";
+import { createClient, createRouter, hydrate } from "./generated/preload";
 
 const client = createClient({ timeoutMs: 15_000 });
-const router = client.createRouter(routes, {
+const router = createRouter(routes, {
+  client,
   globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
 });
 
 // Synchronously hydrates inline RPCs before first paint, then awaits parallel /__preload + router.loadInitial()
-client.hydrate(router);
+hydrate(client, router);
 createRoot(document.getElementById("root")!).render(<App />);
 ```
 

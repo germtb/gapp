@@ -20,8 +20,9 @@ Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initi
 ```ts
 // client/src/routes/index.ts
 import { client } from "../client";
+import { createRouter } from "../generated/preload";
 
-export const router = client.createRouter(
+export const router = createRouter(
   [
     { path: "/", factory: () => ({ screen: "home" }) },
     {
@@ -36,6 +37,7 @@ export const router = client.createRouter(
     },
   ],
   {
+    client,
     // App-wide RPC loaded once, hydrated synchronously on frame 0
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
   },
@@ -44,13 +46,14 @@ export const router = client.createRouter(
 
 ## Hydrating on the client
 
-Call `client.hydrate(router)` once in `main.tsx`, right before mounting your UI:
+Call `hydrate(client, router)` once in `main.tsx`, right before mounting your UI:
 
 ```tsx
 import { client } from "./client";
+import { hydrate } from "./generated/preload";
 import { router } from "./routes";
 
-client.hydrate(router);
+hydrate(client, router);
 createRoot(document.getElementById("root")!).render(<App />);
 ```
 

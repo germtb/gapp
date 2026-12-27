@@ -10,7 +10,7 @@ description: Zero-dependency @gapp/client — flat typed routing, reactive store
 `@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) is gapp's web runtime built around two clear entities:
 
 - **Client (`createClient`)** — your connection to a gapp server (URL, timeouts, auth hooks, typed `client.rpc`, `client.streams`, and `client.Store`). No hidden globals.
-- **Router (`client.createRouter`)** — URL matching, history Back/Forward, hover prefetching, and declaring which RPCs load for each URL (bound to its `client` once at construction).
+- **Router (`createRouter`)** — URL matching, history Back/Forward, hover prefetching, and declaring which RPCs load for each URL (takes `client` once at construction).
 
 It works directly in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
 
@@ -37,7 +37,7 @@ Routes are declared as a flat, searchable array sorted automatically by specific
 // client/src/routes/index.ts
 import type { Route } from "@gapp/client";
 import { client } from "../client";
-import type { AppRpcDeclaration } from "../generated/preload";
+import { createRouter, type AppRpcDeclaration } from "../generated/preload";
 
 export type AppRouteMeta =
   | { screen: "home"; rpcs?: AppRpcDeclaration[] }
@@ -75,9 +75,10 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
   }),
 };
 
-export const router = client.createRouter<AppRouteMeta>(
+export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
+    client,
     globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
@@ -164,10 +165,11 @@ Subscribe to `router` and `store` directly in `main.ts`:
 
 ```ts
 import { client } from "./client";
+import { hydrate } from "./generated/preload";
 import { router } from "./routes";
 import "./stores/TaskStore";
 
-client.hydrate(router);
+hydrate(client, router);
 
 const root = document.getElementById("root")!;
 let cleanup: (() => void) | undefined;
