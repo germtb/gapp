@@ -9,7 +9,7 @@ description: Zero-dependency @gapp/client — flat typed routing, reactive store
 
 `@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) is gapp's web runtime built around two clear entities:
 
-- **Client (`createClient`)** — your connection to a gapp server (URL, timeouts, auth hooks, typed `client.rpc`, `client.streams`, and `client.Store`). No hidden globals.
+- **Client (`createClient`)** — your connection to a gapp server (URL, timeouts, auth hooks, typed `client.rpc`, `client.streams`, and `client.register(store)`). No hidden globals.
 - **Router (`createRouter`)** — URL matching, history Back/Forward, hover prefetching, and declaring which RPCs load for each URL (takes `client` once at construction).
 
 It works directly in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
@@ -92,17 +92,17 @@ export const router = createRouter<AppRouteMeta>(
 
 ## Reactive stores
 
-Extend `client.Store<State, RpcEvent>` — it automatically listens to every RPC response on that client (from route loads, preloads, or `client.rpc.<Service>.*` calls), with no coupling to routing:
+Extend `Store<State, RpcEvent>` from `@gapp/client` and register it with `client.register(...)` — it receives every RPC response on that client (from route loads, preloads, or `client.rpc.<Service>.*` calls), with no coupling to routing:
 
 ```ts
-import type { RpcResultFromService } from "@gapp/client";
+import { Store, type RpcResultFromService } from "@gapp/client";
 import { client } from "../client";
 import type { Task, Tasks } from "../generated/tasks";
 
 type State = { tasks: Task[]; loading: boolean };
 type Event = RpcResultFromService<Tasks>;
 
-class TaskStore extends client.Store<State, Event> {
+class TaskStore extends Store<State, Event> {
   constructor() {
     super({ tasks: [], loading: false });
   }
@@ -129,7 +129,7 @@ class TaskStore extends client.Store<State, Event> {
   }
 }
 
-export const taskStore = new TaskStore();
+export const taskStore = client.register(new TaskStore());
 ```
 
 ## Calling RPCs & per-call `RpcCallOptions`

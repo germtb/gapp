@@ -1,4 +1,4 @@
-import type { RpcResultFromService } from "@gapp/client";
+import { Store, type RpcResultFromService } from "@gapp/client";
 import { client } from "./client";
 import type { DocPage, Docs, DocSummary, SearchHit } from "./generated/docs";
 
@@ -12,7 +12,7 @@ export type DocsState = {
 
 type DocsEvent = RpcResultFromService<Docs>;
 
-export class DocsStore extends client.Store<DocsState, DocsEvent> {
+export class DocsStore extends Store<DocsState, DocsEvent> {
   private searchAbort: AbortController | null = null;
 
   constructor() {
@@ -73,4 +73,4 @@ export class DocsStore extends client.Store<DocsState, DocsEvent> {
   }
 }
 
-export const docsStore = new DocsStore();
+export const docsStore = client.register(new DocsStore());

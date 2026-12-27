@@ -147,7 +147,7 @@ class GappClient(
         }
 
     companion object {
-        /** Shared default OkHttpClient so creating multiple [GappClient] instances never leaks thread pools. */
-        val defaultHttpClient: OkHttpClient = OkHttpClient()
+        /** Shared lazy default OkHttpClient so injected clients never allocate unused pools. */
+        val defaultHttpClient: OkHttpClient by lazy { OkHttpClient() }
     }
 }

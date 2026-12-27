@@ -2,7 +2,7 @@
 
 import {
   Router,
-  Store as BaseStore,
+  Store,
   StoreRegistry,
   createRpcProxy,
   createRpcTransport,
@@ -34,7 +34,7 @@ export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
   client: AppClient;
 };
 
-const CLIENT_SERVICES = Symbol("gapp.clientServices");
+const CLIENT_INTERNAL = Symbol("gapp.clientInternal");
 
 export const requestDecoders: DecoderMap = {
   "docs.Docs/ListDocs": (bytes) => Empty.decode(bytes),
@@ -54,20 +54,13 @@ export function readInline(
   return readInlinePreloads(requestDecoders, responseDecoders, options);
 }
 
-/** Creates an isolated gapp client owning its transport, Store base class, and typed rpc/streams. */
+/** Creates an isolated gapp client owning its transport, typed rpc/streams, and store registration. */
 export function createClient(config?: AppClientConfig | RpcTransport) {
   const registry = new StoreRegistry();
   const isTransport = Boolean(config && "request" in config && typeof config.request === "function");
   const transport: RpcTransport = isTransport
     ? (config as RpcTransport)
     : createRpcTransport({ url: "/rpc", ...(config as AppClientConfig | undefined) });
-
-  abstract class ClientStore<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest> {
-    constructor(initialState: State) {
-      super(initialState);
-      registry.register(this);
-    }
-  }
 
   const serviceClients = {
     "docs.Docs": createRpcProxy(new DocsClientImpl(transport), { registry }),
@@ -77,7 +70,12 @@ export function createClient(config?: AppClientConfig | RpcTransport) {
     Docs: serviceClients["docs.Docs"],
   };
 
-  return { Store: ClientStore, registry, transport, rpc, [CLIENT_SERVICES]: serviceClients };
+  return {
+    rpc,
+    register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),
+    unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),
+    [CLIENT_INTERNAL]: { registry, serviceClients },
+  };
 }
 
 export function createRouter<Metadata>(
@@ -85,7 +83,8 @@ export function createRouter<Metadata>(
   options: AppRouterOptions,
 ): Router<Metadata> {
   const { client, ...rest } = options;
-  return new Router(routes, { ...rest, registry: client.registry, rpc: client[CLIENT_SERVICES] });
+  const { registry, serviceClients } = client[CLIENT_INTERNAL];
+  return new Router(routes, { ...rest, registry, rpc: serviceClients });
 }
 
 export function hydrate(
@@ -93,5 +92,5 @@ export function hydrate(
   router?: { loadInitial(): Promise<void> },
   options?: Omit<HydratePreloadOptions, "router">,
 ) {
-  return hydratePreloaded(client.registry, requestDecoders, responseDecoders, { ...options, router });
+  return hydratePreloaded(client[CLIENT_INTERNAL].registry, requestDecoders, responseDecoders, { ...options, router });
 }

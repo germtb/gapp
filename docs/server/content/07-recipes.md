@@ -100,6 +100,6 @@ When your web app and gapp server live on different origins (e.g. `app.example.c
 const testClient = createClient({
   request: async () => TaskList.encode({ tasks: [] }).finish(),
 });
-class TestStore extends testClient.Store<State, Event> { ... }
+const store = testClient.register(new TaskStore({ tasks: [] }));
 const router = createRouter([tasksRoute], { client: testClient });
 ```

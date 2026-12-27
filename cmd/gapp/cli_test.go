@@ -334,7 +334,6 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		"Router as Router_1,",
 		"Router_1.decode(bytes)",
 		"export function createClient(",
-		"abstract class ClientStore<State, RpcResult = any, Action = never, RpcRequest = any> extends BaseStore<State, RpcResult, Action, RpcRequest>",
 		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(transport), { registry }),`,
 		`Greeter: serviceClients["app.greet.Greeter"],`,
 		"export const requestDecoders: DecoderMap",
@@ -342,7 +341,8 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		"export function createRouter<Metadata>(",
 		"export function readInline(",
 		"export function hydrate(",
-		"return { Store: ClientStore, registry, transport, rpc, [CLIENT_SERVICES]: serviceClients };",
+		"register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),",
+		"[CLIENT_INTERNAL]: { registry, serviceClients },",
 	} {
 		if !strings.Contains(ts, want) {
 			t.Fatalf("generated preload.ts missing %q:\n%s", want, ts)
@@ -613,7 +613,8 @@ func main() {
 		`deriveWsUrl(rpcUrl, "app.chat.Chat/Connect")`,
 		`deriveWsUrl(rpcUrl, "app.chat.Chat/Watch")`,
 		"ws.send(initMsg);",
-		"return { Store: ClientStore, registry, transport, rpc, streams, [CLIENT_SERVICES]: serviceClients };",
+		"    streams,",
+		"    [CLIENT_INTERNAL]: { registry, serviceClients },",
 	} {
 		if !strings.Contains(tsOut, want) {
 			t.Fatalf("TS stream codegen missing %q:\n%s", want, tsOut)

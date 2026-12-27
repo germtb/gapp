@@ -1,4 +1,4 @@
-import type { RpcResultFromService } from "@gapp/client";
+import { Store, type RpcResultFromService } from "@gapp/client";
 import { client } from "../client";
 import type { AppService, Item } from "../generated/service";
 
@@ -8,7 +8,7 @@ type ItemState = {
 
 type ItemEvent = RpcResultFromService<AppService>;
 
-class ItemStore extends client.Store<ItemState, ItemEvent> {
+class ItemStore extends Store<ItemState, ItemEvent> {
   reduceRpc(state: ItemState, event: ItemEvent): ItemState {
     if (event.method === "GetItems" && event.result.ok) {
       return { ...state, items: event.result.value.items };
@@ -20,4 +20,4 @@ class ItemStore extends client.Store<ItemState, ItemEvent> {
   }
 }
 
-export const itemStore = new ItemStore({ items: [] });
+export const itemStore = client.register(new ItemStore({ items: [] }));
