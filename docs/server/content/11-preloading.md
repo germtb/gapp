@@ -14,7 +14,7 @@ Traditional SPAs suffer from a cold-load waterfall: download HTML → download &
 Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initial `GET /...`:
 
 - **`preload: true`** *(default)* — Runs in the background during `GET /...` while your Vite `index.html` flushes immediately. Results stream over `GET /__preload?id=...` as raw length-framed binary protobufs in parallel with JS download.
-- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before React's first paint (zero login flicker). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. Failed inline RPCs (e.g. `UNAUTHENTICATED` for logged-out visitors) are omitted silently.
+- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before first paint (zero login flicker). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. Failed inline RPCs (e.g. `UNAUTHENTICATED` for logged-out visitors) are omitted silently.
 - **`preload: false`** — Client-only. Skipped during `GET /...` and fetched by the client router on `loadInitial()` and soft navigation. Use for slow secondary queries or RPCs requiring client-only state.
 
 ```ts
@@ -44,7 +44,7 @@ export const router = createRouter(
 
 ## Hydrating on the client
 
-Call the generated `hydrate(router)` once in `main.tsx`, right before mounting React:
+Call the generated `hydrate(router)` once in `main.tsx`, right before mounting your UI:
 
 ```tsx
 import { hydrate } from "./generated/preload";
@@ -55,29 +55,8 @@ createRoot(document.getElementById("root")!).render(<App />);
 ```
 
 `hydrate()` executes in two steps automatically:
-1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning — so `createRoot().render()` already has frame-0 data on its very first render.
+1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning — so the very first render already has frame-0 data.
 2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into your stores, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
-
-## Transport-level preloading (custom routers & stores)
-
-You do **not** have to use gapp's `Store` or `Router` to benefit from binary preloading:
-
-- Wrap your transport with `withPreload(transport)` — it reads `window.__PRELOAD_METHODS__` and intercepts matching calls one-shot from the in-flight `/__preload` binary batch with zero generated decoder maps, honoring your transport's default `timeoutMs` and per-call `RpcCallOptions`.
-- Use `readInline()` from `./generated/preload` (or `readInlinePreloads(requestDecoders, responseDecoders)`) before mounting your UI to seed any client store synchronously on frame 0.
-- Point `clients.<name>.routes` in `gapp.json` at a typed TypeScript file declaring `{ path, rpcs }` entries (using `AppRpcDeclaration` from `./generated/preload`) so `gapp codegen` generates your server's preload tables (`RoutePreloads`/`GlobalPreloads` in Go; `route_preloads()`/`global_preloads()`/`build_preload_request` in Rust) regardless of which router you use:
-
-```ts
-// web/src/routes/preloads.ts
-import type { AppRpcDeclaration } from "../generated/preload";
-
-export const globalRpcs: AppRpcDeclaration[] = [
-  { method: "app.Account/GetMe", preload: "inline" },
-];
-
-export const preloadRoutes: Array<{ path: string; rpcs: AppRpcDeclaration[] }> = [
-  { path: "/posts/:slug", rpcs: [{ method: "app.Posts/GetPost", params: { slug: ":slug" } }] },
-];
-```
 
 ## HTML templates, SEO, timeouts & multi-replica notes
 

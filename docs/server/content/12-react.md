@@ -34,15 +34,15 @@ import {
 Pass a selector to `useStore` — slices are compared with `shallowEqual` to prevent unnecessary re-renders:
 
 ```tsx
-function DeckCount() {
-  const count = useStore(deckStore, (s) => s.decks.length);
-  return <span>{count} decks</span>;
+function TaskCount() {
+  const count = useStore(taskStore, (s) => s.tasks.length);
+  return <span>{count} tasks</span>;
 }
 ```
 
 ## Composing `Link` with UI libraries
 
-`Link` uses `forwardRef` and prefetches target route RPCs on pointer hover, press, and focus by default (pass `prefetch="none"` to disable), making it straightforward to plug into component libraries like `aidos-ui`:
+`Link` uses `forwardRef` and prefetches target route RPCs on pointer hover dwell (55 ms), press, and focus by default (pass `prefetch="none"` to disable), making it straightforward to plug into component libraries like `aidos-ui`:
 
 ```tsx
 const RouterLink = React.forwardRef<HTMLAnchorElement, { href?: string }>(
@@ -58,7 +58,7 @@ const RouterLink = React.forwardRef<HTMLAnchorElement, { href?: string }>(
 
 ## Code splitting (for larger apps)
 
-Small applications rarely need code splitting. When a route pulls in heavy UI dependencies (charts, editors, admin views), wrap it with `React.lazy` and `<Suspense>` — `StoreRegistry` automatically replays active `/__preload` and inline data into any `Store` loaded lazily inside the chunk:
+Small applications rarely need code splitting. When a route pulls in heavy UI dependencies (charts, editors, admin views), wrap it with `React.lazy` and `<Suspense>` — active `/__preload` and inline data automatically replay into any `Store` loaded lazily inside the chunk:
 
 ```tsx
 import { lazy, Suspense } from "react";
@@ -81,7 +81,3 @@ export function App() {
 ```
 
 In multi-client repos with large schemas, you can also scope each client's generated code to a subset of `.proto` files via `clients.<name>.protos` in [`gapp.json`](/docs/configuration) (transitive imports are included automatically).
-
-## Using without `@gapp/react`
-
-You can skip `@gapp/react` and call generated `ts-proto` clients from any React state or data-fetching layer — wrap `createRpcTransport(...)` with `withPreload(transport)` and call `readInline()` from `./generated/preload` before mounting React to consume preloads on frame 0.

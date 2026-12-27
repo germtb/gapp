@@ -2,12 +2,12 @@
 slug: routing-and-stores
 title: Routing & Stores
 section: Web
-description: Flat typed routing, path and query parameter binding, prefetching, caching, reactive stores, and invalidation.
+description: Zero-dependency @gapp/client — flat typed routing, reactive stores, per-call RpcCallOptions, prefetching, caching, and Vanilla JS mounting.
 ---
 
 # Routing & Stores
 
-`@gapp/client` ships a flat client router and a minimal reactive store built directly on protobuf RPC events — with zero external runtime dependencies.
+`@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) is gapp's web runtime: a flat URL router, reactive stores wired directly to protobuf RPC events, and per-call request deadlines. It works directly in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
 
 ## Flat route definitions
 
@@ -71,7 +71,7 @@ export const router = createRouter<AppRouteMeta>(
 - **Shared transport config**: Passing `transport` to `createRouter` configures both route loads and all `rpc.<Service>.*` calls in one place (omit `transport` if same-origin `"/rpc"` defaults are enough).
 - **Typed URL builder**: `router.url(taskDetailRoute, { id: "42", tab: "comments" })` → `"/tasks/42/comments"`.
 - **Selective query revalidation**: `router.updateSearchParams({ completed: "true" })` re-runs only RPCs whose inputs changed; surviving in-flight requests and unsaved form state remain intact.
-- **Prefetching & caching**: `@gapp/react`'s `<Link>` calls `router.prefetch(path)` after a 55 ms hover dwell (or immediately on press/focus), buffering responses quietly until navigation commits. Set `staleTimeMs` on `Router` or per RPC for instant revisits and Back/Forward.
+- **Prefetching & caching**: `router.prefetch(path)` buffers responses quietly until navigation commits (called automatically on hover dwell, press, and focus by `@gapp/react`'s `<Link>`). Set `staleTimeMs` on `createRouter` or per RPC for instant revisits and Back/Forward.
 - **Targeted invalidation**: `router.invalidate("app.tasks.Tasks/ListTasks")` clears completed, cached, hydrated, and in-flight dependencies (aborting obsolete requests). Call `router.invalidate()` on logout.
 
 ## Reactive stores
@@ -114,12 +114,55 @@ class TaskStore extends Store<State, Event> {
 }
 
 export const taskStore = new TaskStore();
-
-// Call RPCs anywhere — responses flow straight into TaskStore:
-// await rpc.Tasks.CreateTask({ title: "Ship web" });
 ```
 
-- **Non-router apps**: If you call `rpc.<Service>.*` without `createRouter`, call `configure({ url, timeoutMs, onUnauthorized })` directly (and pass `authToken` only for non-cookie / Node / cross-origin Bearer setups).
-- **Cancellation vs timeouts**: Caller cancellation (`AbortController`) is intentionally quiet (does not dispatch errors to stores); `TimeoutError` propagates to stores and `onError` so UI loading states recover cleanly.
+## Calling RPCs & per-call `RpcCallOptions`
 
-> **Note:** Both `Store` and `Router` are optional. If your web client uses another router or state layer, wrap your transport with `withPreload(transport)` and call `readInline()` — see [Preloading & Hydrate](/docs/preloading).
+Every method on `rpc.<Service>` accepts an optional second `RpcCallOptions` argument (including any standard `fetch` `RequestInit` option such as `keepalive`, `cache`, or `priority`):
+
+```ts
+import { rpc } from "../generated/preload";
+
+// Short timeout for startup fallback
+await rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4000 });
+
+// Suppress onUnauthorized hook on login
+await rpc.Account.Login({ username, password }, { skipAuth: true });
+
+// Keep request alive during page unload
+await rpc.Account.Logout({}, { keepalive: true });
+
+// Cancel previous search request on keystroke + custom header
+const controller = new AbortController();
+await rpc.Tasks.ListTasks(
+  { completed: false },
+  { signal: controller.signal, headers: { "X-Request-ID": requestId } },
+);
+```
+
+- **End-to-end deadlines**: Deadlines cover async `headers()`, async `authToken()`, `fetch()`, and body reads — settling immediately on abort or timeout.
+- **Cancellation vs timeouts**: Caller cancellation (`AbortError`) is quiet (never dispatches errors to stores); `TimeoutError` propagates to stores and `onError` so loading states recover cleanly.
+
+## Mounting without a UI framework (Vanilla JS)
+
+Subscribe to `router` and `store` directly in `main.ts`:
+
+```ts
+import { hydrate } from "./generated/preload";
+import { router } from "./routes";
+import "./stores/TaskStore";
+
+hydrate(router);
+
+const root = document.getElementById("root")!;
+let cleanup: (() => void) | undefined;
+
+const render = (meta: ReturnType<typeof router.current>) => {
+  cleanup?.();
+  root.innerHTML = "";
+  cleanup = meta?.render(root);
+};
+
+render(router.current());
+router.subscribe(render);
+```
