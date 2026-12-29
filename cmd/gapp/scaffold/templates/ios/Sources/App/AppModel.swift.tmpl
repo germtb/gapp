@@ -1,43 +1,64 @@
 import Foundation
 import Gapp
-import Observation
+
+<<if .WithStarterDemo>>struct ItemState {
+    var items: [<<.SwiftProtoPrefix>>Item] = []
+    var loading: Bool = false
+    var errorMessage: String?
+}
+
+final class ItemStore: GappStore<ItemState, AppServiceRpcEvent, Never> {
+    override func reduceSendRpc(_ state: ItemState, _ send: GappRpcSend) -> ItemState {
+        var next = state
+        next.loading = true
+        return next
+    }
+
+    override func reduceRpc(_ state: ItemState, _ event: AppServiceRpcEvent) -> ItemState {
+        var next = state
+        next.loading = false
+        switch event {
+        case .getItems(_, .success(let res)):
+            next.items = res.items
+            next.errorMessage = nil
+        case .createItem(_, .success(let res)):
+            if res.hasItem { next.items.append(res.item) }
+            next.errorMessage = nil
+        case .getItems(_, .failure(let err)), .createItem(_, .failure(let err)):
+            next.errorMessage = err.localizedDescription
+        }
+        return next
+    }
+}
 
 @MainActor
-@Observable
 final class AppModel {
     let client: GappClient
-<<if .WithStarterDemo>>    let api: AppServiceClient
-    var items: [<<.SwiftProtoPrefix>>Item] = []
-    var errorMessage: String?
+    let api: AppServiceClient
+    let itemStore: ItemStore
 
     init(baseURL: URL = URL(string: "http://localhost:8080")!) {
         client = GappClient(baseURL: baseURL)
         api = AppServiceClient(client: client)
+        itemStore = client.register(ItemStore(initialState: ItemState()))
     }
 
     func loadItems() async {
-        do {
-            items = try await api.getItems().items
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        _ = try? await api.getItems()
     }
 
     func createItem(title: String) async {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        do {
-            let res = try await api.createItem(.with { $0.title = trimmed })
-            if res.hasItem {
-                items.append(res.item)
-            }
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        _ = try? await api.createItem(.with { $0.title = trimmed })
     }
-<<else>>    init(baseURL: URL = URL(string: "http://localhost:8080")!) {
+}
+<<else>>@MainActor
+final class AppModel {
+    let client: GappClient
+
+    init(baseURL: URL = URL(string: "http://localhost:8080")!) {
         client = GappClient(baseURL: baseURL)
     }
-<<end>>}
+}
+<<end>>

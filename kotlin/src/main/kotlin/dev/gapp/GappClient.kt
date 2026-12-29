@@ -2,6 +2,8 @@ package dev.gapp
 
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
@@ -12,6 +14,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -20,6 +25,7 @@ data class GappCallOptions(
     val timeoutMs: Long? = null,
     val skipAuth: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
+    val latestOnly: Boolean = false,
 )
 
 /**
@@ -36,6 +42,21 @@ class GappClient(
     val httpClient: OkHttpClient = defaultHttpClient,
 ) {
     private val protobufMediaType = "application/x-protobuf".toMediaType()
+    private val stores = CopyOnWriteArrayList<GappStoreListener>()
+    private val latestSeq = ConcurrentHashMap<String, AtomicLong>()
+
+    /** Registers a [GappStore] to receive RPC lifecycle events from this client and returns it. */
+    fun <S : GappStoreListener> register(store: S): S {
+        if (!stores.contains(store)) {
+            stores.add(store)
+        }
+        return store
+    }
+
+    /** Unregisters a previously registered store from this client. */
+    fun unregister(store: GappStoreListener) {
+        stores.remove(store)
+    }
 
     /** Invokes a unary protobuf RPC with a single end-to-end deadline covering headers, auth, and HTTP I/O. */
     suspend fun <Req : MessageLite, Resp : MessageLite> call(
@@ -44,10 +65,37 @@ class GappClient(
         parser: Parser<Resp>,
         options: GappCallOptions = GappCallOptions(),
     ): Resp {
+        val seqCounter = latestSeq.computeIfAbsent(method) { AtomicLong(0L) }
+        val seq = seqCounter.incrementAndGet()
+        if (stores.isNotEmpty()) {
+            val send = GappRpcSend(method, request)
+            for (store in stores) {
+                store.handleSendRpc(send)
+            }
+        }
+
         val timeout = options.timeoutMs ?: defaultTimeoutMs
         val startedAtNs = if (timeout > 0L) System.nanoTime() else 0L
         val run: suspend () -> Resp = { executeCall(method, request, parser, options, timeout, startedAtNs) }
-        return if (timeout > 0L) withTimeout(timeout) { run() } else run()
+        return try {
+            val resp = if (timeout > 0L) withTimeout(timeout) { run() } else run()
+            if (stores.isNotEmpty() && (!options.latestOnly || seqCounter.get() == seq)) {
+                val event = GappRpcEvent(method, request, Result.success(resp))
+                for (store in stores) {
+                    store.handleRpc(event)
+                }
+            }
+            resp
+        } catch (err: Throwable) {
+            val isCallerCancel = err is CancellationException && err !is TimeoutCancellationException
+            if (!isCallerCancel && stores.isNotEmpty() && (!options.latestOnly || seqCounter.get() == seq)) {
+                val event = GappRpcEvent(method, request, Result.failure(err))
+                for (store in stores) {
+                    store.handleRpc(event)
+                }
+            }
+            throw err
+        }
     }
 
     /** Creates a typed binary-protobuf [GappWebSocket] at `/ws/<qualifiedMethod>` inheriting auth and headers. */

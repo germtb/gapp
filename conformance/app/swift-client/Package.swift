@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "E2EClient",
     platforms: [
-        .macOS(.v13),
+        .macOS(.v14),
     ],
     dependencies: [
         .package(name: "Gapp", path: "../../.."),

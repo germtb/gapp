@@ -170,6 +170,50 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 	b.WriteString("import SwiftProtobuf\n")
 
 	for _, svc := range services {
+		var unary []swiftMethod
+		for _, m := range svc.methods {
+			if !m.streaming {
+				unary = append(unary, m)
+			}
+		}
+		if len(unary) > 0 {
+			b.WriteString(fmt.Sprintf("\n%s enum %sRpcEvent: GappRpcEventConvertible, @unchecked Sendable {\n", vis, svc.name))
+			for _, m := range unary {
+				b.WriteString(fmt.Sprintf("    case %s(request: %s, result: Result<%s, Error>)\n", m.swiftName, m.inType, m.outType))
+			}
+			b.WriteString(fmt.Sprintf("\n    %s static func handles(method: String) -> Bool {\n", vis))
+			b.WriteString("        switch method {\n")
+			var cases []string
+			for _, m := range unary {
+				cases = append(cases, fmt.Sprintf("%q", svc.fullService+"/"+m.protoName))
+			}
+			b.WriteString("        case " + strings.Join(cases, ", ") + ":\n")
+			b.WriteString("            return true\n")
+			b.WriteString("        default:\n")
+			b.WriteString("            return false\n")
+			b.WriteString("        }\n")
+			b.WriteString("    }\n")
+			b.WriteString(fmt.Sprintf("\n    %s init?(gappEvent: GappRpcEvent) {\n", vis))
+			b.WriteString("        switch gappEvent.method {\n")
+			for _, m := range unary {
+				qualified := svc.fullService + "/" + m.protoName
+				b.WriteString(fmt.Sprintf("        case %q:\n", qualified))
+				b.WriteString(fmt.Sprintf("            guard let req = gappEvent.request as? %s else { return nil }\n", m.inType))
+				b.WriteString("            switch gappEvent.result {\n")
+				b.WriteString("            case .success(let raw):\n")
+				b.WriteString(fmt.Sprintf("                guard let resp = raw as? %s else { return nil }\n", m.outType))
+				b.WriteString(fmt.Sprintf("                self = .%s(request: req, result: .success(resp))\n", m.swiftName))
+				b.WriteString("            case .failure(let err):\n")
+				b.WriteString(fmt.Sprintf("                self = .%s(request: req, result: .failure(err))\n", m.swiftName))
+				b.WriteString("            }\n")
+			}
+			b.WriteString("        default:\n")
+			b.WriteString("            return nil\n")
+			b.WriteString("        }\n")
+			b.WriteString("    }\n")
+			b.WriteString("}\n")
+		}
+
 		b.WriteString(fmt.Sprintf("\n%s struct %sClient: Sendable {\n", vis, svc.name))
 		b.WriteString(fmt.Sprintf("    %s let client: GappClient\n\n", vis))
 		b.WriteString(fmt.Sprintf("    %s init(client: GappClient) {\n", vis))

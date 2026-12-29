@@ -9,15 +9,19 @@ public struct GappCallOptions: Sendable {
     public var timeout: TimeInterval?
     public var skipAuth: Bool
     public var headers: [String: String]
+    /// When true, suppresses dispatching stale out-of-order responses for the same method to registered stores.
+    public var latestOnly: Bool
 
     public init(
         timeout: TimeInterval? = nil,
         skipAuth: Bool = false,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        latestOnly: Bool = false
     ) {
         self.timeout = timeout
         self.skipAuth = skipAuth
         self.headers = headers
+        self.latestOnly = latestOnly
     }
 }
 
@@ -31,6 +35,10 @@ public final class GappClient: @unchecked Sendable {
     private let tokenProvider: (@Sendable () async -> String?)?
     private let defaultHeaders: (@Sendable () async -> [String: String])?
     private let onUnauthorized: (@Sendable () async -> Void)?
+
+    private let storeLock = NSLock()
+    private var stores: [any GappStoreProtocol] = []
+    private var latestSeq: [String: UInt64] = [:]
 
     public init(
         baseURL: URL,
@@ -56,15 +64,94 @@ public final class GappClient: @unchecked Sendable {
         self.onUnauthorized = onUnauthorized
     }
 
+    /// Registers a `GappStore` to receive RPC lifecycle events from this client and returns it.
+    @discardableResult
+    public func register<S: GappStoreProtocol>(_ store: S) -> S {
+        storeLock.lock()
+        if !stores.contains(where: { $0 === store }) {
+            stores.append(store)
+        }
+        storeLock.unlock()
+        return store
+    }
+
+    /// Unregisters a previously registered store from this client.
+    public func unregister(_ store: any GappStoreProtocol) {
+        storeLock.lock()
+        stores.removeAll { $0 === store }
+        storeLock.unlock()
+    }
+
+    private func snapshotStores() -> [any GappStoreProtocol] {
+        storeLock.lock()
+        let copy = stores
+        storeLock.unlock()
+        return copy
+    }
+
+    private func nextMethodSeq(_ method: String) -> UInt64 {
+        storeLock.lock()
+        let next = (latestSeq[method] ?? 0) &+ 1
+        latestSeq[method] = next
+        storeLock.unlock()
+        return next
+    }
+
+    private func isLatestSeq(_ method: String, seq: UInt64) -> Bool {
+        storeLock.lock()
+        let cur = latestSeq[method]
+        storeLock.unlock()
+        return cur == seq
+    }
+
     /// Calls a typed unary protobuf RPC method (e.g. `"cards.Decks/SaveDeck"`) and decodes the response message.
     public func call<Req: SwiftProtobuf.Message, Resp: SwiftProtobuf.Message>(
         _ method: String,
         request: Req,
         options: GappCallOptions = .init()
     ) async throws -> Resp {
-        let reqData = try request.serializedData()
-        let respData = try await callRaw(method, body: reqData, options: options)
-        return try Resp(serializedBytes: respData)
+        let seq = nextMethodSeq(method)
+        let sendStores = snapshotStores()
+        if !sendStores.isEmpty {
+            let send = GappRpcSend(method: method, request: request)
+            await MainActor.run {
+                for store in sendStores {
+                    store.handleSendRpc(send)
+                }
+            }
+        }
+
+        do {
+            let reqData = try request.serializedData()
+            let respData = try await callRaw(method, body: reqData, options: options)
+            let resp = try Resp(serializedBytes: respData)
+            if !options.latestOnly || isLatestSeq(method, seq: seq) {
+                let recvStores = snapshotStores()
+                if !recvStores.isEmpty {
+                    let event = GappRpcEvent(method: method, request: request, result: .success(resp))
+                    await MainActor.run {
+                        for store in recvStores {
+                            store.handleRpc(event)
+                        }
+                    }
+                }
+            }
+            return resp
+        } catch {
+            let isCancelled = (error is CancellationError) || ((error as? URLError)?.code == .cancelled)
+            if !isCancelled && (!options.latestOnly || isLatestSeq(method, seq: seq)) {
+                let recvStores = snapshotStores()
+                if !recvStores.isEmpty {
+                    let event = GappRpcEvent(method: method, request: request, result: .failure(error))
+                    await MainActor.run {
+                        for store in recvStores {
+                            store.handleRpc(event)
+                        }
+                    }
+                }
+            }
+            throw error
+        }
     }
 
     /// Sends raw serialized protobuf bytes to an RPC method and returns raw response bytes.

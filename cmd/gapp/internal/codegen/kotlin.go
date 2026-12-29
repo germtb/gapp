@@ -86,20 +86,67 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 	}
 	b.WriteString("import dev.gapp.GappCallOptions\n")
 	b.WriteString("import dev.gapp.GappClient\n")
+	hasUnary := false
 	hasStreams := false
 	for _, svc := range services {
 		for _, m := range svc.methods {
 			if m.streaming {
 				hasStreams = true
-				break
+			} else {
+				hasUnary = true
 			}
 		}
+	}
+	if hasUnary {
+		b.WriteString("import dev.gapp.GappRpcEvent\n")
+		b.WriteString("import dev.gapp.GappRpcEventParser\n")
 	}
 	if hasStreams {
 		b.WriteString("import dev.gapp.GappWebSocket\n")
 	}
 
 	for _, svc := range services {
+		var unary []kotlinMethod
+		for _, m := range svc.methods {
+			if !m.streaming {
+				unary = append(unary, m)
+			}
+		}
+		if len(unary) > 0 {
+			b.WriteString(fmt.Sprintf("\nsealed interface %sRpcEvent {\n", svc.name))
+			for _, m := range unary {
+				b.WriteString(fmt.Sprintf(
+					"    data class %s(val request: %s, val result: Result<%s>) : %sRpcEvent\n",
+					m.protoName, m.inType, m.outType, svc.name,
+				))
+			}
+			b.WriteString(fmt.Sprintf("\n    companion object : GappRpcEventParser<%sRpcEvent> {\n", svc.name))
+			b.WriteString("        override fun handles(method: String): Boolean = when (method) {\n")
+			var cases []string
+			for _, m := range unary {
+				cases = append(cases, fmt.Sprintf("%q", svc.fullService+"/"+m.protoName))
+			}
+			b.WriteString("            " + strings.Join(cases, ", ") + " -> true\n")
+			b.WriteString("            else -> false\n")
+			b.WriteString("        }\n\n")
+			b.WriteString(fmt.Sprintf("        override fun parse(event: GappRpcEvent): %sRpcEvent? = when (event.method) {\n", svc.name))
+			for _, m := range unary {
+				qualified := svc.fullService + "/" + m.protoName
+				b.WriteString(fmt.Sprintf("            %q -> {\n", qualified))
+				b.WriteString(fmt.Sprintf("                val req = event.request as? %s ?: return null\n", m.inType))
+				b.WriteString(fmt.Sprintf("                val res: Result<%s> = event.result.fold(\n", m.outType))
+				b.WriteString(fmt.Sprintf("                    onSuccess = { (it as? %s)?.let { r -> Result.success(r) } ?: return null },\n", m.outType))
+				b.WriteString("                    onFailure = { Result.failure(it) },\n")
+				b.WriteString("                )\n")
+				b.WriteString(fmt.Sprintf("                %s(req, res)\n", m.protoName))
+				b.WriteString("            }\n")
+			}
+			b.WriteString("            else -> null\n")
+			b.WriteString("        }\n")
+			b.WriteString("    }\n")
+			b.WriteString("}\n")
+		}
+
 		b.WriteString(fmt.Sprintf("\nclass %sClient(val client: GappClient) {\n", svc.name))
 		for _, m := range svc.methods {
 			qualified := svc.fullService + "/" + m.protoName

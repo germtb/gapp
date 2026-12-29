@@ -2,12 +2,12 @@
 slug: swift
 title: Swift
 section: Native
-description: Native SwiftPM Gapp client for iOS 16+ and macOS 13+ with GappCallOptions, GappWebSocket, and SwiftUI Identifiable models.
+description: Native SwiftPM Gapp client for iOS 17+ and macOS 14+ with GappStore, GappCallOptions, GappWebSocket, and SwiftUI Identifiable models.
 ---
 
 # Swift Client
 
-The `Gapp` SwiftPM package targets **iOS 16+**, **macOS 13+**, and **Linux** (HTTP RPC).
+The `Gapp` SwiftPM package targets **iOS 17+**, **macOS 14+**, and **Linux** (HTTP RPC).
 
 ## Installation
 
@@ -18,13 +18,13 @@ Add `https://github.com/germtb/gapp` (`v0.8.0`) in SwiftPM or XcodeGen, and add 
 ```swift
 import Gapp
 
-let rpc = GappClient(
+let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
     tokenProvider: { KeychainStore.loadToken() },
     onUnauthorized: { await signOut() }
 )
 
-let account = AccountClient(client: rpc)
+let account = AccountClient(client: client)
 
 // Per-call timeout and skipAuth overrides
 let boot = try await account.bootstrap(
@@ -36,6 +36,41 @@ let session = try await account.login(
     options: .init(skipAuth: true)
 )
 ```
+
+## Reactive stores (`GappStore`)
+
+The same RPC-driven store model as Web works directly with SwiftUI via `Observation.Observable`. `gapp codegen` emits a typed `<Service>RpcEvent` enum for every service:
+
+```swift
+struct TaskState {
+    var tasks: [App_Tasks_Task] = []
+    var loading = false
+}
+
+final class TaskStore: GappStore<TaskState, TasksRpcEvent, Never> {
+    override func reduceSendRpc(_ state: TaskState, _ send: GappRpcSend) -> TaskState {
+        var next = state; next.loading = true; return next
+    }
+
+    override func reduceRpc(_ state: TaskState, _ event: TasksRpcEvent) -> TaskState {
+        var next = state; next.loading = false
+        switch event {
+        case .listTasks(_, .success(let res)):
+            next.tasks = res.tasks
+        case .createTask(_, .success(let res)):
+            if res.hasTask { next.tasks.insert(res.task, at: 0) }
+        default: break
+        }
+        return next
+    }
+}
+
+let taskStore = client.register(TaskStore(initialState: TaskState()))
+// Any SwiftUI View reading `taskStore.state.tasks` updates automatically
+// whenever any screen calls `tasks.createTask(...)`.
+```
+
+Use `options: .init(latestOnly: true)` on rapid calls (like search-as-you-type) to suppress stale out-of-order responses from overwriting store state, and `client.unregister(store)` for screen-scoped stores.
 
 ## Reliability & SwiftUI ergonomics
 

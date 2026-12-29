@@ -57,6 +57,24 @@ final class WsResultBox: @unchecked Sendable {
 }
 #endif
 
+final class AccountErrStore: GappStore<[String], AccountRpcEvent, Never> {
+    var sendCount = 0
+
+    override func reduceSendRpc(_ state: [String], _ send: GappRpcSend) -> [String] {
+        sendCount += 1
+        return state
+    }
+
+    override func reduceRpc(_ state: [String], _ event: AccountRpcEvent) -> [String] {
+        switch event {
+        case .slow(_, .failure(let err)):
+            return state + [String(describing: type(of: err))]
+        default:
+            return state
+        }
+    }
+}
+
 @main
 struct E2EClient {
     static func main() async {
@@ -80,6 +98,9 @@ struct E2EClient {
         let league = LeagueClient(client: client)
         let sealed = SealedClient(client: client)
         let match = MatchClient(client: client)
+        let errStore = await MainActor.run {
+            client.register(AccountErrStore(initialState: []))
+        }
 
         do {
             // 0. Unauthenticated request rejected cleanly + fires onUnauthorized
@@ -236,7 +257,8 @@ struct E2EClient {
             }
 
             // Extra edge cases:
-            // A. Per-call timeout fails with transport error (NOT GappRpcError)
+            // A. Per-call timeout fails with transport error (NOT GappRpcError) and reaches registered GappStore!
+            await MainActor.run { errStore.state = [] }
             do {
                 _ = try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeout: 0.08))
                 fail("expected timeout error")
@@ -245,8 +267,11 @@ struct E2EClient {
             } catch {
                 // Expected URLError(.timedOut)
             }
+            let errsAfterTimeout = await MainActor.run { errStore.state }
+            expect(errsAfterTimeout.count == 1, "expected timeout to reach registered GappStore, got \(errsAfterTimeout)")
 
-            // B. Task cancellation cancels in-flight RPC cleanly
+            // B. Task cancellation cancels in-flight RPC cleanly and is suppressed from GappStore!
+            await MainActor.run { errStore.state = [] }
             let slowTask = Task {
                 try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeout: 5))
             }
@@ -260,6 +285,10 @@ struct E2EClient {
             } catch {
                 // Expected CancellationError / URLError(.cancelled)
             }
+            let errsAfterCancel = await MainActor.run { errStore.state }
+            expect(errsAfterCancel.isEmpty, "cancelled RPC must not reach GappStore, got \(errsAfterCancel)")
+            let sendsRecorded = await MainActor.run { errStore.sendCount }
+            expect(sendsRecorded >= 4, "expected AccountErrStore to observe Account sends, got \(sendsRecorded)")
 
             // C. Invalid protobuf bytes -> 400 VALIDATION_ERROR
             var invalidProtoStatus = 0

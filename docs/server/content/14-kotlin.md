@@ -72,6 +72,42 @@ val created = tasks.createTask(
 )
 ```
 
+## Reactive stores (`GappStore`)
+
+The same RPC-driven store model as Web and Swift exposes a thread-safe `StateFlow<State>` ready for Jetpack Compose, Compose Desktop, or plain coroutines. `gapp codegen` emits a typed `<Service>RpcEvent` sealed interface for every service:
+
+```kotlin
+import dev.gapp.GappRpcSend
+import dev.gapp.GappStore
+
+data class TaskState(val tasks: List<Task> = emptyList(), val loading: Boolean = false)
+
+class TaskStore : GappStore<TaskState, TasksRpcEvent, Nothing>(
+    initialState = TaskState(),
+    parser = TasksRpcEvent,
+) {
+    override fun reduceSendRpc(state: TaskState, send: GappRpcSend) =
+        state.copy(loading = true)
+
+    override fun reduceRpc(state: TaskState, event: TasksRpcEvent): TaskState = when (event) {
+        is TasksRpcEvent.ListTasks -> event.result.fold(
+            onSuccess = { state.copy(tasks = it.tasksList, loading = false) },
+            onFailure = { state.copy(loading = false) },
+        )
+        is TasksRpcEvent.CreateTask -> event.result.fold(
+            onSuccess = { state.copy(tasks = listOf(it.task) + state.tasks, loading = false) },
+            onFailure = { state.copy(loading = false) },
+        )
+    }
+}
+
+val taskStore = client.register(TaskStore())
+// In Compose (Android or Desktop):
+// val state by taskStore.state.collectAsState()
+```
+
+Pass `GappCallOptions(latestOnly = true)` to suppress stale out-of-order responses from overwriting store state, and call `client.unregister(store)` for screen-scoped stores.
+
 ## Streaming RPCs & WebSockets
 
 Generated bidirectional and server-streaming methods return a pre-wired `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `tokenProvider`, and headers:

@@ -1,12 +1,38 @@
 package <<.ProtoPackage>>
 
 import dev.gapp.GappClient
+<<if .WithStarterDemo>>import dev.gapp.GappStore
 import kotlinx.coroutines.runBlocking
+
+data class ItemState(val items: List<Item> = emptyList())
+
+class ItemStore : GappStore<ItemState, AppServiceRpcEvent, Nothing>(
+    initialState = ItemState(),
+    parser = AppServiceRpcEvent,
+) {
+    override fun reduceRpc(state: ItemState, event: AppServiceRpcEvent): ItemState = when (event) {
+        is AppServiceRpcEvent.GetItems -> event.result.fold(
+            onSuccess = { state.copy(items = it.itemsList) },
+            onFailure = { state },
+        )
+        is AppServiceRpcEvent.CreateItem -> event.result.fold(
+            onSuccess = { if (it.hasItem()) state.copy(items = state.items + it.item) else state },
+            onFailure = { state },
+        )
+    }
+}
 
 fun main() = runBlocking {
     val client = GappClient(baseUrl = "http://localhost:8080")
-<<if .WithStarterDemo>>    val api = AppServiceClient(client)
-    val resp = api.getItems()
-    println("Loaded ${resp.itemsCount} items")
-<<else>>    println("Connected gapp Kotlin client to ${client.baseUrl}")
-<<end>>}
+    val itemStore = client.register(ItemStore())
+    val api = AppServiceClient(client)
+    api.getItems()
+    println("Loaded ${itemStore.currentState.items.size} items")
+}
+<<else>>import kotlinx.coroutines.runBlocking
+
+fun main() = runBlocking {
+    val client = GappClient(baseUrl = "http://localhost:8080")
+    println("Connected gapp Kotlin client to ${client.baseUrl}")
+}
+<<end>>

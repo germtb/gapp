@@ -3,9 +3,11 @@ package dev.gapp
 import com.sun.net.httpserver.HttpServer
 import dev.gapp.testproto.EchoClient
 import dev.gapp.testproto.EchoMsg
+import dev.gapp.testproto.EchoRpcEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.InetSocketAddress
@@ -123,6 +125,62 @@ class GappClientTest {
             assertTrue(GappWebSocket.isDefaultRetryable(1006))
             assertTrue(GappWebSocket.isDefaultRetryable(4429))
             assertTrue(client.httpClient === slowClient.httpClient)
+
+            // 6. GappStore + generated EchoRpcEvent dispatch, timeout delivery, caller cancel suppression, and actions
+            data class EchoState(
+                val sends: Int = 0,
+                val lastText: String = "",
+                val errors: List<String> = emptyList(),
+                val note: String = "",
+            )
+            class EchoStore : GappStore<EchoState, EchoRpcEvent, String>(EchoState(), EchoRpcEvent) {
+                override fun reduceSendRpc(state: EchoState, send: GappRpcSend) =
+                    state.copy(sends = state.sends + 1)
+
+                override fun reduceRpc(state: EchoState, event: EchoRpcEvent): EchoState = when (event) {
+                    is EchoRpcEvent.Say -> event.result.fold(
+                        onSuccess = { state.copy(lastText = it.text) },
+                        onFailure = { state.copy(errors = state.errors + it::class.simpleName.orEmpty()) },
+                    )
+                    is EchoRpcEvent.Bad -> event.result.fold(
+                        onSuccess = { state },
+                        onFailure = { state.copy(errors = state.errors + ((it as? GappRpcException)?.code?.name ?: "ERR")) },
+                    )
+                    is EchoRpcEvent.Secret -> state
+                }
+
+                override fun reduceAction(state: EchoState, action: String) = state.copy(note = action)
+            }
+
+            val store = client.register(EchoStore())
+            api.say(EchoMsg.newBuilder().setText("stored").build())
+            assertEquals("echo:stored", store.state.value.lastText)
+            assertEquals(1, store.state.value.sends)
+
+            assertFailsWith<GappRpcException> { api.bad() }
+            assertEquals(listOf("VALIDATION_ERROR"), store.state.value.errors)
+
+            store.dispatch("local-action")
+            assertEquals("local-action", store.state.value.note)
+
+            // Timeout reaches store; caller cancellation is suppressed
+            val slowStore = slowClient.register(EchoStore())
+            assertFailsWith<TimeoutCancellationException> {
+                EchoClient(slowClient).say(options = GappCallOptions(timeoutMs = 30))
+            }
+            assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
+
+            val cancelJob = launch {
+                EchoClient(slowClient).say(options = GappCallOptions(timeoutMs = 5_000))
+            }
+            delay(20)
+            cancelJob.cancel()
+            cancelJob.join()
+            assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
+
+            client.unregister(store)
+            api.say(EchoMsg.newBuilder().setText("after-unregister").build())
+            assertEquals("echo:stored", store.state.value.lastText)
         } finally {
             server.stop(0)
         }

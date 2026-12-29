@@ -4,7 +4,50 @@ package dev.gapp.testproto
 
 import dev.gapp.GappCallOptions
 import dev.gapp.GappClient
+import dev.gapp.GappRpcEvent
+import dev.gapp.GappRpcEventParser
 import dev.gapp.GappWebSocket
+
+sealed interface EchoRpcEvent {
+    data class Say(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
+    data class Bad(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
+    data class Secret(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
+
+    companion object : GappRpcEventParser<EchoRpcEvent> {
+        override fun handles(method: String): Boolean = when (method) {
+            "test.echo.Echo/Say", "test.echo.Echo/Bad", "test.echo.Echo/Secret" -> true
+            else -> false
+        }
+
+        override fun parse(event: GappRpcEvent): EchoRpcEvent? = when (event.method) {
+            "test.echo.Echo/Say" -> {
+                val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
+                val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
+                    onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
+                    onFailure = { Result.failure(it) },
+                )
+                Say(req, res)
+            }
+            "test.echo.Echo/Bad" -> {
+                val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
+                val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
+                    onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
+                    onFailure = { Result.failure(it) },
+                )
+                Bad(req, res)
+            }
+            "test.echo.Echo/Secret" -> {
+                val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
+                val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
+                    onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
+                    onFailure = { Result.failure(it) },
+                )
+                Secret(req, res)
+            }
+            else -> null
+        }
+    }
+}
 
 class EchoClient(val client: GappClient) {
     suspend fun say(
