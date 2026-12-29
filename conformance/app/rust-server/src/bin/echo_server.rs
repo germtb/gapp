@@ -17,11 +17,7 @@ async fn main() {
     d.handle(
         "test.echo.Echo/Say",
         |ctx: RpcContext, req: EchoMsg| async move {
-            let tok = ctx
-                .extensions
-                .get::<String>()
-                .cloned()
-                .unwrap_or_default();
+            let tok = gapp::auth_token::<String>(&ctx).cloned().unwrap_or_default();
             Ok(EchoMsg {
                 text: format!("rust:{}:{tok}", req.text),
             })
