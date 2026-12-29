@@ -11,6 +11,7 @@ pub const CODE_ALREADY_EXISTS: &str = "ALREADY_EXISTS";
 pub const CODE_UNAUTHENTICATED: &str = "UNAUTHENTICATED";
 pub const CODE_PERMISSION_DENIED: &str = "PERMISSION_DENIED";
 pub const CODE_RATE_LIMITED: &str = "RATE_LIMITED";
+pub const CODE_UNAVAILABLE: &str = "UNAVAILABLE";
 pub const CODE_INTERNAL: &str = "INTERNAL";
 
 /// Structured error serialized as JSON for RPC error responses (matches Go gapp.RpcError).
@@ -55,6 +56,10 @@ impl RpcError {
         Self::new(CODE_RATE_LIMITED, msg)
     }
 
+    pub fn unavailable(msg: impl Into<String>) -> Self {
+        Self::new(CODE_UNAVAILABLE, msg)
+    }
+
     pub fn internal(msg: impl Into<String>) -> Self {
         Self::new(CODE_INTERNAL, msg)
     }
@@ -80,6 +85,7 @@ impl RpcError {
             CODE_UNAUTHENTICATED => StatusCode::UNAUTHORIZED,
             CODE_PERMISSION_DENIED => StatusCode::FORBIDDEN,
             CODE_RATE_LIMITED => StatusCode::TOO_MANY_REQUESTS,
+            CODE_UNAVAILABLE => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

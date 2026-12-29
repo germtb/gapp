@@ -24,7 +24,7 @@ pub use auth::{
 };
 pub use error::{
     CODE_ALREADY_EXISTS, CODE_INTERNAL, CODE_NOT_FOUND, CODE_PERMISSION_DENIED, CODE_RATE_LIMITED,
-    CODE_UNAUTHENTICATED, CODE_VALIDATION_ERROR, RpcError,
+    CODE_UNAUTHENTICATED, CODE_UNAVAILABLE, CODE_VALIDATION_ERROR, RpcError,
 };
 pub use preload::{
     BuildRequestFn, ExtendContextFn, HeadFn, PageMeta, PreloadEngine, PreloadEngineConfig,

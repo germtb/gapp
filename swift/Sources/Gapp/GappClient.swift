@@ -21,7 +21,7 @@ public struct GappCallOptions: Sendable {
     }
 }
 
-/// Unary protobuf RPC client for Go and Rust gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
+/// Unary protobuf RPC client for gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
 public final class GappClient: @unchecked Sendable {
     public let baseURL: URL
     public let rpcPath: String
@@ -75,6 +75,7 @@ public final class GappClient: @unchecked Sendable {
         options: GappCallOptions = .init()
     ) async throws -> Data {
         let effectiveTimeout = options.timeout ?? defaultTimeout
+        let startedAt = effectiveTimeout > 0 ? Date() : nil
         let endpoint = makeEndpointURL(method: method)
 
         let (data, response): (Data, URLResponse) = try await gappWithDeadline(effectiveTimeout) {
@@ -105,6 +106,10 @@ public final class GappClient: @unchecked Sendable {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             req.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+            if let startedAt, effectiveTimeout > 0, req.value(forHTTPHeaderField: "Gapp-Timeout-Ms") == nil {
+                let remainingMs = max(1, Int(ceil((effectiveTimeout - Date().timeIntervalSince(startedAt)) * 1000)))
+                req.setValue(String(remainingMs + 50), forHTTPHeaderField: "Gapp-Timeout-Ms")
+            }
 
             return try await self.performRequest(req)
         }

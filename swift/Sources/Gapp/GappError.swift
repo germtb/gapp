@@ -1,6 +1,6 @@
 import Foundation
 
-/// Structured error codes matching gapp's Go and Rust server runtimes.
+/// Structured error codes matching gapp server runtimes.
 public enum GappErrorCode: Hashable, Sendable {
     case validationError
     case notFound
@@ -8,6 +8,7 @@ public enum GappErrorCode: Hashable, Sendable {
     case unauthenticated
     case permissionDenied
     case rateLimited
+    case unavailable
     case internalError
     case unknown(String)
 
@@ -19,6 +20,7 @@ public enum GappErrorCode: Hashable, Sendable {
         case "UNAUTHENTICATED": self = .unauthenticated
         case "PERMISSION_DENIED": self = .permissionDenied
         case "RATE_LIMITED": self = .rateLimited
+        case "UNAVAILABLE": self = .unavailable
         case "INTERNAL": self = .internalError
         default: self = .unknown(rawValue)
         }
@@ -32,6 +34,7 @@ public enum GappErrorCode: Hashable, Sendable {
         case .unauthenticated: return "UNAUTHENTICATED"
         case .permissionDenied: return "PERMISSION_DENIED"
         case .rateLimited: return "RATE_LIMITED"
+        case .unavailable: return "UNAVAILABLE"
         case .internalError: return "INTERNAL"
         case .unknown(let code): return code
         }

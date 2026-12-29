@@ -872,3 +872,56 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 		t.Fatalf("timed-out fallback preload should return empty body, got %d bytes", wFb.Body.Len())
 	}
 }
+
+func TestUnavailableDeadlineAndCORSDefaults(t *testing.T) {
+	d := NewDispatcher(WithCORS(CORSConfig{
+		AllowedOrigins: []string{"https://app.example"},
+		ExposedHeaders: []string{"X-Request-ID", "Retry-After"},
+	}))
+	Handle(d, "app.Svc/Down", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		return nil, ErrUnavailable("maintenance")
+	})
+	Handle(d, "app.Svc/Slow", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		select {
+		case <-time.After(300 * time.Millisecond):
+			return wrapperspb.String("late"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	// 1. CORS preflight allows X-Request-ID + Gapp-Timeout-Ms, exposes headers, caches with Max-Age
+	optReq := httptest.NewRequest(http.MethodOptions, "/rpc/app.Svc/Down", nil)
+	optReq.Header.Set("Origin", "https://app.example")
+	wOpt := httptest.NewRecorder()
+	d.ServeHTTP(wOpt, optReq)
+	if wOpt.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d", wOpt.Code)
+	}
+	allowHdr := wOpt.Header().Get("Access-Control-Allow-Headers")
+	if !strings.Contains(allowHdr, "X-Request-ID") || !strings.Contains(allowHdr, "Gapp-Timeout-Ms") {
+		t.Fatalf("Allow-Headers = %q", allowHdr)
+	}
+	if got := wOpt.Header().Get("Access-Control-Expose-Headers"); got != "X-Request-ID, Retry-After" {
+		t.Fatalf("Expose-Headers = %q", got)
+	}
+	if got := wOpt.Header().Get("Access-Control-Max-Age"); got != "600" {
+		t.Fatalf("Max-Age = %q", got)
+	}
+
+	// 2. UNAVAILABLE maps to 503
+	wDown := httptest.NewRecorder()
+	d.ServeHTTP(wDown, newRpcReq("/rpc/app.Svc/Down", nil))
+	if wDown.Code != http.StatusServiceUnavailable || !strings.Contains(wDown.Body.String(), `"UNAVAILABLE"`) {
+		t.Fatalf("Down: code=%d body=%s", wDown.Code, wDown.Body.String())
+	}
+
+	// 3. Gapp-Timeout-Ms cancels handler context and returns 503 UNAVAILABLE
+	slowReq := newRpcReq("/rpc/app.Svc/Slow", nil)
+	slowReq.Header.Set("Gapp-Timeout-Ms", "30")
+	wSlow := httptest.NewRecorder()
+	d.ServeHTTP(wSlow, slowReq)
+	if wSlow.Code != http.StatusServiceUnavailable || !strings.Contains(wSlow.Body.String(), `"UNAVAILABLE"`) {
+		t.Fatalf("Slow deadline: code=%d body=%s", wSlow.Code, wSlow.Body.String())
+	}
+}

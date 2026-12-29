@@ -81,6 +81,13 @@ function setHeader(
   target[key] = value;
 }
 
+function hasHeader(target: Record<string, string>, key: string): boolean {
+  const lower = key.toLowerCase();
+  return Object.keys(target).some((k) => k.toLowerCase() === lower);
+}
+
+const SERVER_TIMEOUT_GRACE_MS = 50;
+
 export function createDeadlineSignal(
   caller: AbortSignal | undefined,
   timeoutMs: number,
@@ -169,6 +176,7 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
       const effectiveCredentials = callCredentials ?? defaultCredentials;
 
       // Start deadline immediately so async headers, authToken, fetch, and body read share one budget
+      const startedAt = effectiveTimeoutMs > 0 ? Date.now() : 0;
       const { signal: deadlineSignal, cleanup } = createDeadlineSignal(
         callerSignal,
         effectiveTimeoutMs,
@@ -216,6 +224,10 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
         }
 
         setHeader(headers, "Content-Type", "application/x-protobuf");
+        if (effectiveTimeoutMs > 0 && !hasHeader(headers, "Gapp-Timeout-Ms")) {
+          const remaining = Math.max(1, effectiveTimeoutMs - (Date.now() - startedAt));
+          setHeader(headers, "Gapp-Timeout-Ms", String(remaining + SERVER_TIMEOUT_GRACE_MS));
+        }
 
         if (deadlineSignal?.aborted) {
           throw abortReason(deadlineSignal);

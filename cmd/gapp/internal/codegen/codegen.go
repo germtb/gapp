@@ -66,6 +66,28 @@ func CompileProtos(protoDir string, protoFiles []string) (*pluginpb.CodeGenerato
 	}, nil
 }
 
+// ValidateServices fails fast if any target proto declares an unsupported RPC shape (client-only streaming).
+func ValidateServices(req *pluginpb.CodeGeneratorRequest, protoFiles []string) error {
+	targetSet := make(map[string]bool, len(protoFiles))
+	for _, f := range protoFiles {
+		targetSet[f] = true
+	}
+	for _, fd := range req.ProtoFile {
+		if !targetSet[fd.GetName()] {
+			continue
+		}
+		for _, svc := range fd.Service {
+			for _, m := range svc.Method {
+				if m.GetClientStreaming() && !m.GetServerStreaming() {
+					q := qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName())
+					return fmt.Errorf("unsupported client-only streaming RPC %s (%s): use bidirectional streaming (stream -> stream) or an HTTP upload endpoint", q, fd.GetName())
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // StripStreamingMethods returns a clone of req with streaming RPC methods removed so unary-only plugins like ts-proto don't pull in rxjs.
 func StripStreamingMethods(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorRequest {
 	r := proto.Clone(req).(*pluginpb.CodeGeneratorRequest)
@@ -206,29 +228,6 @@ func qualifiedRPCName(pkg, service, method string) string {
 		return pkg + "." + service + "/" + method
 	}
 	return service + "/" + method
-}
-
-// StreamingRPCs lists unsupported client-only streaming RPCs found in protoFiles so codegen can warn cleanly.
-// Unary, server-streaming, and bidirectional streaming RPCs are all generated directly.
-func StreamingRPCs(req *pluginpb.CodeGeneratorRequest, protoFiles []string) []string {
-	targetSet := make(map[string]struct{}, len(protoFiles))
-	for _, f := range protoFiles {
-		targetSet[f] = struct{}{}
-	}
-	var out []string
-	for _, fd := range req.ProtoFile {
-		if _, ok := targetSet[fd.GetName()]; !ok {
-			continue
-		}
-		for _, svc := range fd.Service {
-			for _, m := range svc.Method {
-				if m.GetClientStreaming() && !m.GetServerStreaming() {
-					out = append(out, qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName()))
-				}
-			}
-		}
-	}
-	return out
 }
 
 // GenerateServiceGo generates typed Go server interfaces, Dispatcher registrations (unary),

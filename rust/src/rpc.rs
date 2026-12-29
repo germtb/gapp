@@ -12,7 +12,7 @@ use futures_util::FutureExt;
 use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use prost::Message;
 
-use crate::error::{CODE_PERMISSION_DENIED, CODE_VALIDATION_ERROR, RpcError};
+use crate::error::{CODE_PERMISSION_DENIED, CODE_UNAVAILABLE, CODE_VALIDATION_ERROR, RpcError};
 
 pub const DEFAULT_MAX_BODY_BYTES: usize = 4 << 20; // 4 MiB
 
@@ -95,6 +95,9 @@ pub struct CorsConfig {
     pub allowed_origins: Vec<String>,
     pub allow_origin: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
     pub allowed_headers: Vec<String>,
+    pub exposed_headers: Vec<String>,
+    /// Preflight cache duration in seconds (`None` defaults to 600; `Some(0)` disables).
+    pub max_age: Option<u32>,
 }
 
 /// Routes unary protobuf RPC calls through middleware with CSRF, CORS, body limit, observability, and panic recovery.
@@ -309,7 +312,12 @@ impl Dispatcher {
         let start = Instant::now();
         let mut cors_headers = HeaderMap::new();
         if let Some(cors) = &self.cors {
-            apply_cors(&mut cors_headers, req.headers(), cors);
+            apply_cors(
+                &mut cors_headers,
+                req.headers(),
+                cors,
+                req.method() == Method::OPTIONS,
+            );
             if req.method() == Method::OPTIONS {
                 let mut resp = StatusCode::NO_CONTENT.into_response();
                 resp.headers_mut().extend(cors_headers);
@@ -391,15 +399,43 @@ impl Dispatcher {
             }
         };
 
-        let (result, resp_headers, event) = self
-            .invoke_observed(
-                parts.headers,
-                parts.extensions,
-                raw_method,
-                body_bytes,
-                RpcSource::Http,
-            )
-            .await;
+        let server_timeout = parse_gapp_timeout(&parts.headers);
+        let req_len = body_bytes.len();
+        let request_id = extract_request_id(&parts.headers);
+
+        let invoke_fut = self.invoke_observed(
+            parts.headers,
+            parts.extensions,
+            raw_method,
+            body_bytes,
+            RpcSource::Http,
+        );
+
+        let (result, resp_headers, event) = if let Some(dur) = server_timeout {
+            match tokio::time::timeout(dur, invoke_fut).await {
+                Ok(done) => done,
+                Err(_) => {
+                    let event = RpcEvent {
+                        method: Arc::clone(&resolved_method),
+                        source: RpcSource::Http,
+                        duration: start.elapsed(),
+                        status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                        error_code: Some(CODE_UNAVAILABLE.to_string()),
+                        request_bytes: req_len,
+                        response_bytes: 0,
+                        request_id,
+                    };
+                    self.emit(&event);
+                    (
+                        Err(RpcError::unavailable("request deadline exceeded")),
+                        HeaderMap::new(),
+                        event,
+                    )
+                }
+            }
+        } else {
+            invoke_fut.await
+        };
 
         let mut resp = match result {
             Ok(resp_bytes) => {
@@ -470,7 +506,18 @@ fn extract_rpc_method(path: &str) -> String {
     String::new()
 }
 
-fn apply_cors(out: &mut HeaderMap, req_headers: &HeaderMap, cors: &CorsConfig) {
+const MAX_GAPP_TIMEOUT_MS: u64 = 3_600_000;
+
+fn parse_gapp_timeout(headers: &HeaderMap) -> Option<Duration> {
+    let raw = headers.get("gapp-timeout-ms")?.to_str().ok()?.trim();
+    let ms: u64 = raw.parse().ok()?;
+    if ms == 0 {
+        return None;
+    }
+    Some(Duration::from_millis(ms.min(MAX_GAPP_TIMEOUT_MS)))
+}
+
+fn apply_cors(out: &mut HeaderMap, req_headers: &HeaderMap, cors: &CorsConfig, is_options: bool) {
     if let Some(origin) = req_headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
         && !origin.is_empty()
     {
@@ -506,12 +553,25 @@ fn apply_cors(out: &mut HeaderMap, req_headers: &HeaderMap, cors: &CorsConfig) {
     let allow_headers = if !cors.allowed_headers.is_empty() {
         cors.allowed_headers.join(", ")
     } else {
-        "Content-Type, Authorization".to_string()
+        "Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms".to_string()
     };
     if let Ok(val) = HeaderValue::from_str(&allow_headers) {
         out.insert(
             HeaderName::from_static("access-control-allow-headers"),
             val,
         );
+    }
+    if !cors.exposed_headers.is_empty()
+        && let Ok(val) = HeaderValue::from_str(&cors.exposed_headers.join(", "))
+    {
+        out.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, val);
+    }
+    if is_options {
+        let max_age = cors.max_age.unwrap_or(600);
+        if max_age > 0
+            && let Ok(val) = HeaderValue::from_str(&max_age.to_string())
+        {
+            out.insert(header::ACCESS_CONTROL_MAX_AGE, val);
+        }
     }
 }

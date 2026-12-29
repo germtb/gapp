@@ -8,6 +8,7 @@ enum class GappErrorCode {
     NOT_FOUND,
     ALREADY_EXISTS,
     RATE_LIMITED,
+    UNAVAILABLE,
     INTERNAL,
     UNKNOWN;
 

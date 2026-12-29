@@ -21,10 +21,11 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 <raw serialized protobuf request bytes>
 ```
 
-- **Method**: `POST` only (other HTTP methods return `405 Method Not Allowed`).
+- **Method**: `POST` only (other HTTP methods return `405 Method Not Allowed`). Avoid HTTP `301`/`302` redirects in front of `/rpc/` — standard HTTP clients rewrite `POST` to `GET` on `301`/`302` (returning `405`). Always configure clients with the canonical `https://` `baseURL` or use `307`/`308` redirects.
 - **Request `Content-Type`**: Clients send `application/x-protobuf`. Servers accept both `application/x-protobuf` and IANA `application/protobuf` (case-insensitive, ignoring `;` parameters); other types return `415 Unsupported Media Type` with a JSON error envelope.
+- **Deadline propagation**: Clients with a configured timeout send an optional `Gapp-Timeout-Ms: <integer-ms>` header. Servers apply it as a handler deadline (clamped to 1 hour) and respond `503 UNAVAILABLE` (`"request deadline exceeded"`) if it expires.
 - **Body size**: Exceeding the server's configured max body size (default `4 MiB`) returns `413 Payload Too Large` with a JSON error envelope.
-- **CSRF defense (same-origin default)**: When CORS is not explicitly enabled, servers reject requests where `Sec-Fetch-Site` is present and neither `same-origin` nor `none` with `403 PERMISSION_DENIED`.
+- **CSRF & CORS**: When CORS is not enabled, servers reject cross-site requests where `Sec-Fetch-Site` is present and neither `same-origin` nor `none` with `403 PERMISSION_DENIED`. When CORS is enabled, default allowed headers include `Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms`, preflight responses include `Access-Control-Max-Age` (default `600`), and custom response headers can be exposed via `Access-Control-Expose-Headers`.
 - **Empty requests**: A 0-byte body decodes as the default empty protobuf message.
 - **Success (`200 OK`)**: `Content-Type: application/x-protobuf` with raw serialized protobuf response bytes (and any handler-added headers such as `Set-Cookie`).
 - **Error (`4xx` / `5xx`)**: `Content-Type: application/json`:
@@ -47,6 +48,7 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 | `ALREADY_EXISTS` | `409` |
 | `RATE_LIMITED` | `429` |
 | `INTERNAL` | `500` |
+| `UNAVAILABLE` | `503` |
 
 ## Binary Preload Framing
 

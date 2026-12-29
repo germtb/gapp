@@ -662,3 +662,56 @@ async fn preload_allowed_methods_filters_and_escapes_preload_methods_js() {
     assert!(!html_esc.contains(r#""app.Safe</script>/Ping""#), "unescaped </script>: {html_esc}");
     assert!(html_esc.contains(r#"\u003c/script\u003e"#), "missing escaped script tag: {html_esc}");
 }
+
+#[tokio::test]
+async fn unavailable_deadline_and_cors_defaults() {
+    let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
+        allowed_origins: vec!["https://app.example".into()],
+        exposed_headers: vec!["X-Request-ID".into(), "Retry-After".into()],
+        ..Default::default()
+    });
+    d.handle("app.Svc/Down", |_ctx, _: StrMsg| async {
+        Err::<StrMsg, _>(RpcError::unavailable("maintenance"))
+    });
+    d.handle("app.Svc/Slow", |_ctx, _: StrMsg| async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Ok(StrMsg { value: "late".into() })
+    });
+    let app = GappApp::new(d.into_shared()).into_router();
+
+    // 1. CORS preflight
+    let opt = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/rpc/app.Svc/Down")
+                .header(header::ORIGIN, "https://app.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(opt.status(), StatusCode::NO_CONTENT);
+    let allow = opt.headers().get("access-control-allow-headers").unwrap().to_str().unwrap();
+    assert!(allow.contains("X-Request-ID") && allow.contains("Gapp-Timeout-Ms"), "allow={allow}");
+    assert_eq!(opt.headers().get(header::ACCESS_CONTROL_EXPOSE_HEADERS).unwrap(), "X-Request-ID, Retry-After");
+    assert_eq!(opt.headers().get(header::ACCESS_CONTROL_MAX_AGE).unwrap(), "600");
+
+    // 2. UNAVAILABLE -> 503
+    let down = app.clone().oneshot(rpc_post("/rpc/app.Svc/Down", &StrMsg::default())).await.unwrap();
+    assert_eq!(down.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let down_body = String::from_utf8(axum::body::to_bytes(down.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    assert!(down_body.contains("\"UNAVAILABLE\""), "body={down_body}");
+
+    // 3. Gapp-Timeout-Ms enforces server deadline -> 503 UNAVAILABLE
+    let slow_req = Request::post("/rpc/app.Svc/Slow")
+        .header(header::CONTENT_TYPE, "application/x-protobuf")
+        .header("Gapp-Timeout-Ms", "30")
+        .body(Body::empty())
+        .unwrap();
+    let slow = app.oneshot(slow_req).await.unwrap();
+    assert_eq!(slow.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let slow_body = String::from_utf8(axum::body::to_bytes(slow.into_body(), 4096).await.unwrap().to_vec()).unwrap();
+    assert!(slow_body.contains("\"UNAVAILABLE\""), "body={slow_body}");
+}

@@ -6,7 +6,8 @@ All notable changes to `gapp` are documented here.
 
 - Pure web client factory API: `createClient()`, `createRouter(routes, { client })`, `hydrate(client, router)`, and static `Store` + `client.register(store)` (eliminates global `configure()` and implicit singletons).
 - Lazy `GappClient.defaultHttpClient` in Kotlin.
-- Wire protocol v1 hardening: JSON error body on `413 Payload Too Large`, RFC 9110 case-insensitive `Content-Type` accepting both `application/x-protobuf` and `application/protobuf`, and `4400`/`4404` non-retryable WebSocket close codes across TypeScript, Swift, and Kotlin.
+- Wire protocol v1 hardening: JSON error body on `413 Payload Too Large`, RFC 9110 case-insensitive `Content-Type` accepting both `application/x-protobuf` and `application/protobuf`, `UNAVAILABLE` (`503`) error code across all 5 runtimes, `Gapp-Timeout-Ms` server-side deadline propagation, CORS defaults (`X-Request-ID`, `Gapp-Timeout-Ms`, `Max-Age`, `ExposedHeaders`), and `4400`/`4404` non-retryable WebSocket close codes across TypeScript, Swift, and Kotlin.
+- `gapp codegen` now fails fast with an explicit error on unsupported client-only streaming RPCs (`stream In -> Out`).
 - Codegen fixes for streaming `.proto` files: Rust `register_<service>` keyword-prefix fix (e.g. `service Match`), `ts-proto` streaming-method stripping (no `rxjs`), explicit `createRpcWebSocket<In, Out>` generics, `client.streams.*` inheriting `client`'s `authToken`, and `.js` relative import extensions for native Node ESM.
 - Expanded cross-language conformance matrix: generated streaming RPCs (`Connect` bidi + `Watch` 0-byte server-streaming) across Go/Rust × TS/Swift and live Rust × Kotlin E2E.
 - Modernized `examples/with-auth` to `gapp.json` + `createClient` / `createRouter` and added CI compile checks.

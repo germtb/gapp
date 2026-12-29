@@ -13,6 +13,7 @@ const (
 	CodeUnauthenticated  = "UNAUTHENTICATED"
 	CodePermissionDenied = "PERMISSION_DENIED"
 	CodeRateLimited      = "RATE_LIMITED"
+	CodeUnavailable      = "UNAVAILABLE"
 	CodeInternal         = "INTERNAL"
 )
 
@@ -39,13 +40,18 @@ func (e *RpcError) WithDetails(details map[string]string) *RpcError {
 	}
 }
 
-func ErrValidation(msg string) *RpcError       { return &RpcError{Code: CodeValidationError, Message: msg} }
-func ErrNotFound(msg string) *RpcError         { return &RpcError{Code: CodeNotFound, Message: msg} }
-func ErrAlreadyExists(msg string) *RpcError    { return &RpcError{Code: CodeAlreadyExists, Message: msg} }
-func ErrUnauthenticated(msg string) *RpcError  { return &RpcError{Code: CodeUnauthenticated, Message: msg} }
-func ErrPermissionDenied(msg string) *RpcError { return &RpcError{Code: CodePermissionDenied, Message: msg} }
-func ErrRateLimited(msg string) *RpcError      { return &RpcError{Code: CodeRateLimited, Message: msg} }
-func ErrInternal(msg string) *RpcError         { return &RpcError{Code: CodeInternal, Message: msg} }
+func ErrValidation(msg string) *RpcError    { return &RpcError{Code: CodeValidationError, Message: msg} }
+func ErrNotFound(msg string) *RpcError      { return &RpcError{Code: CodeNotFound, Message: msg} }
+func ErrAlreadyExists(msg string) *RpcError { return &RpcError{Code: CodeAlreadyExists, Message: msg} }
+func ErrUnauthenticated(msg string) *RpcError {
+	return &RpcError{Code: CodeUnauthenticated, Message: msg}
+}
+func ErrPermissionDenied(msg string) *RpcError {
+	return &RpcError{Code: CodePermissionDenied, Message: msg}
+}
+func ErrRateLimited(msg string) *RpcError { return &RpcError{Code: CodeRateLimited, Message: msg} }
+func ErrUnavailable(msg string) *RpcError { return &RpcError{Code: CodeUnavailable, Message: msg} }
+func ErrInternal(msg string) *RpcError    { return &RpcError{Code: CodeInternal, Message: msg} }
 
 func httpStatusForCode(code string) int {
 	switch code {
@@ -61,6 +67,8 @@ func httpStatusForCode(code string) int {
 		return http.StatusForbidden
 	case CodeRateLimited:
 		return http.StatusTooManyRequests
+	case CodeUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

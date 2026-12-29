@@ -144,7 +144,9 @@ type Middleware func(next Handler) Handler
 type CORSConfig struct {
 	AllowedOrigins []string                 // specific origins, or ["*"] for all
 	AllowOrigin    func(origin string) bool // dynamic check, takes precedence over AllowedOrigins
-	AllowedHeaders []string                 // defaults to standard RPC headers if nil
+	AllowedHeaders []string                 // defaults to Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms if nil
+	ExposedHeaders []string                 // optional Access-Control-Expose-Headers
+	MaxAge         int                      // preflight cache seconds (0 defaults to 600; < 0 disables)
 }
 
 // DispatcherOption configures a Dispatcher.
@@ -315,6 +317,9 @@ func classifyErr(err error) (status int, code string) {
 	var rpcErr *RpcError
 	if errors.As(err, &rpcErr) {
 		return httpStatusForCode(rpcErr.Code), rpcErr.Code
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusServiceUnavailable, CodeUnavailable
 	}
 	return http.StatusInternalServerError, CodeInternal
 }
@@ -561,7 +566,13 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("Handling RPC", "method", method)
 	}
 
-	ctx := context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method, respHeader: w.Header()})
+	baseCtx := r.Context()
+	if timeout := parseGappTimeout(r.Header.Get("Gapp-Timeout-Ms")); timeout > 0 {
+		var cancel context.CancelFunc
+		baseCtx, cancel = context.WithTimeout(baseCtx, timeout)
+		defer cancel()
+	}
+	ctx := context.WithValue(baseCtx, rpcMetaKey, rpcMeta{method: method, respHeader: w.Header()})
 
 	// Fast path when no middleware wraps the handler
 	if len(d.middlewares) == 0 {
@@ -570,6 +581,9 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			out, err := fh(ctx, body, *respBp)
 			if err != nil {
 				putBuf(respBp)
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) && !isRpcErr(err) {
+					err = ErrUnavailable("request deadline exceeded")
+				}
 				writeHandlerError(w, method, len(body), err)
 				if observe {
 					st, code := classifyErr(err)
@@ -593,6 +607,9 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req := r.WithContext(ctx)
 	responseBytes, err := d.chain(w, req, body)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && !isRpcErr(err) {
+			err = ErrUnavailable("request deadline exceeded")
+		}
 		writeHandlerError(w, method, len(body), err)
 		if observe {
 			st, code := classifyErr(err)
@@ -643,11 +660,35 @@ func ProtectCSRF(next http.Handler) http.Handler {
 	})
 }
 
+const maxGappTimeoutMs = 3_600_000 // 1 hour upper bound
+
+func parseGappTimeout(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	ms, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || ms <= 0 {
+		return 0
+	}
+	if ms > maxGappTimeoutMs {
+		ms = maxGappTimeoutMs
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func isRpcErr(err error) bool {
+	var rpcErr *RpcError
+	return errors.As(err, &rpcErr)
+}
+
 func writeHandlerError(w http.ResponseWriter, method string, bodySize int, err error) {
 	slog.Error("Failed to handle request", "error", err, "method", method, "bodySize", bodySize)
 	var rpcErr *RpcError
 	if errors.As(err, &rpcErr) {
 		writeRpcError(w, rpcErr)
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		writeRpcError(w, ErrUnavailable("request deadline exceeded"))
 	} else {
 		writeRpcError(w, ErrInternal("Internal server error"))
 	}
@@ -692,7 +733,19 @@ func applyCORS(w http.ResponseWriter, r *http.Request, cors *CORSConfig) {
 	if len(cors.AllowedHeaders) > 0 {
 		w.Header().Set("Access-Control-Allow-Headers", strings.Join(cors.AllowedHeaders, ", "))
 	} else {
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms")
+	}
+	if len(cors.ExposedHeaders) > 0 {
+		w.Header().Set("Access-Control-Expose-Headers", strings.Join(cors.ExposedHeaders, ", "))
+	}
+	if r.Method == http.MethodOptions {
+		maxAge := cors.MaxAge
+		if maxAge == 0 {
+			maxAge = 600
+		}
+		if maxAge > 0 {
+			w.Header().Set("Access-Control-Max-Age", strconv.Itoa(maxAge))
+		}
 	}
 }
 

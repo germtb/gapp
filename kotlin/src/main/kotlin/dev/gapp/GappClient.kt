@@ -45,7 +45,8 @@ class GappClient(
         options: GappCallOptions = GappCallOptions(),
     ): Resp {
         val timeout = options.timeoutMs ?: defaultTimeoutMs
-        val run: suspend () -> Resp = { executeCall(method, request, parser, options) }
+        val startedAtNs = if (timeout > 0L) System.nanoTime() else 0L
+        val run: suspend () -> Resp = { executeCall(method, request, parser, options, timeout, startedAtNs) }
         return if (timeout > 0L) withTimeout(timeout) { run() } else run()
     }
 
@@ -85,14 +86,18 @@ class GappClient(
         request: Req,
         parser: Parser<Resp>,
         options: GappCallOptions,
+        timeoutMs: Long,
+        startedAtNs: Long,
     ): Resp {
         val reqBuilder = Request.Builder()
             .url(buildEndpointUrl(method))
             .post(request.toByteArray().toRequestBody(protobufMediaType))
             .header("Content-Type", "application/x-protobuf")
 
+        var hasTimeoutHeader = false
         defaultHeaders?.invoke()?.forEach { (k, v) ->
             if (!options.skipAuth || !k.equals("Authorization", ignoreCase = true)) {
+                if (k.equals("Gapp-Timeout-Ms", ignoreCase = true)) hasTimeoutHeader = true
                 reqBuilder.header(k, v)
             }
         }
@@ -102,7 +107,15 @@ class GappClient(
                 reqBuilder.header("Authorization", "Bearer $token")
             }
         }
-        options.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        options.headers.forEach { (k, v) ->
+            if (k.equals("Gapp-Timeout-Ms", ignoreCase = true)) hasTimeoutHeader = true
+            reqBuilder.header(k, v)
+        }
+        if (timeoutMs > 0L && !hasTimeoutHeader) {
+            val elapsedMs = (System.nanoTime() - startedAtNs) / 1_000_000L
+            val remainingMs = (timeoutMs - elapsedMs).coerceAtLeast(1L)
+            reqBuilder.header("Gapp-Timeout-Ms", (remainingMs + 50L).toString())
+        }
 
         val call = httpClient.newCall(reqBuilder.build())
         val (statusCode, bodyBytes) = awaitCall(call)

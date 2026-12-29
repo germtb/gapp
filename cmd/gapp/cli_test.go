@@ -531,10 +531,9 @@ service Chat {
 		t.Fatal(err)
 	}
 
-	// Only client-only Upload should trigger warning
-	warns := codegen.StreamingRPCs(req, []string{"chat.proto"})
-	if len(warns) != 1 || warns[0] != "app.chat.Chat/Upload" {
-		t.Fatalf("unexpected streaming warnings: %v", warns)
+	// Client-only streaming RPCs must fail validation loudly
+	if err := codegen.ValidateServices(req, []string{"chat.proto"}); err == nil || !strings.Contains(err.Error(), "app.chat.Chat/Upload") {
+		t.Fatalf("expected ValidateServices error for client-only Upload, got: %v", err)
 	}
 
 	// 1. Go service codegen + verify it compiles against local gapp!
