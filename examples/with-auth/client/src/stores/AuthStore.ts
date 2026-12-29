@@ -1,6 +1,6 @@
 import { Store, type RpcResultFromService } from "@gapp/client";
 import type { AuthClientImpl } from "siauth-ts";
-import { registry } from "../rpc";
+import { authRegistry } from "../client";
 
 type AuthRpcResult = RpcResultFromService<AuthClientImpl>;
 
@@ -25,6 +25,6 @@ class AuthStore extends Store<AuthState, AuthRpcResult> {
   }
 }
 
-export const authStore = registry.register(
+export const authStore = authRegistry.register(
   new AuthStore({ status: "loading", username: null }),
 );

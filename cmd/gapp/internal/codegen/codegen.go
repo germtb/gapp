@@ -66,6 +66,31 @@ func CompileProtos(protoDir string, protoFiles []string) (*pluginpb.CodeGenerato
 	}, nil
 }
 
+// StripStreamingMethods returns a clone of req with streaming RPC methods removed so unary-only plugins like ts-proto don't pull in rxjs.
+func StripStreamingMethods(req *pluginpb.CodeGeneratorRequest) *pluginpb.CodeGeneratorRequest {
+	r := proto.Clone(req).(*pluginpb.CodeGeneratorRequest)
+	for _, fd := range r.ProtoFile {
+		if len(fd.Service) == 0 {
+			continue
+		}
+		keptServices := fd.Service[:0]
+		for _, svc := range fd.Service {
+			keptMethods := svc.Method[:0]
+			for _, m := range svc.Method {
+				if !m.GetClientStreaming() && !m.GetServerStreaming() {
+					keptMethods = append(keptMethods, m)
+				}
+			}
+			svc.Method = keptMethods
+			if len(svc.Method) > 0 {
+				keptServices = append(keptServices, svc)
+			}
+		}
+		fd.Service = keptServices
+	}
+	return r
+}
+
 // RunPlugin invokes a protoc plugin binary with req on stdin and reads CodeGeneratorResponse from stdout.
 func RunPlugin(req *pluginpb.CodeGeneratorRequest, pluginPath string, param string) (*pluginpb.CodeGeneratorResponse, error) {
 	return runPluginCmd(req, param, pluginPath)
@@ -559,7 +584,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				b.WriteString("  " + sym + ",\n")
 			}
 		}
-		b.WriteString("} from \"" + mod + "\";\n")
+		b.WriteString("} from \"" + mod + ".js\";\n")
 	}
 
 	if len(rpcs) > 0 {
@@ -621,9 +646,9 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	b.WriteString("    ? (config as RpcTransport)\n")
 	b.WriteString("    : createRpcTransport({ url: \"/rpc\", ...(config as AppClientConfig | undefined) });\n")
 	if len(streamServices) > 0 {
-		b.WriteString("  const rpcUrl: string | (() => string) = !isTransport && (config as AppClientConfig | undefined)?.url !== undefined\n")
-		b.WriteString("    ? (config as AppClientConfig).url!\n")
-		b.WriteString("    : \"/rpc\";\n")
+		b.WriteString("  const clientCfg = isTransport ? undefined : (config as AppClientConfig | undefined);\n")
+		b.WriteString("  const rpcUrl: string | (() => string) = clientCfg?.url !== undefined ? clientCfg.url : \"/rpc\";\n")
+		b.WriteString("  const defaultAuthToken = clientCfg?.authToken;\n")
 	}
 
 	if len(services) > 0 {
@@ -647,9 +672,10 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 			for _, m := range ss.methods {
 				if m.bidi {
 					b.WriteString(fmt.Sprintf("      %s(options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.respType, m.reqType, m.respType, m.reqType))
-					b.WriteString("        const { url, ...rest } = options ?? {};\n")
-					b.WriteString("        return createRpcWebSocket({\n")
+					b.WriteString("        const { url, authToken, ...rest } = options ?? {};\n")
+					b.WriteString(fmt.Sprintf("        return createRpcWebSocket<%s, %s>({\n", m.respType, m.reqType))
 					b.WriteString("          ...rest,\n")
+					b.WriteString("          authToken: authToken ?? defaultAuthToken,\n")
 					b.WriteString(fmt.Sprintf("          url: url ?? (() => deriveWsUrl(rpcUrl, %q)),\n", m.qualified))
 					b.WriteString(fmt.Sprintf("          encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
 					b.WriteString(fmt.Sprintf("          decode: (bytes) => %s.decode(bytes),\n", m.respType))
@@ -657,10 +683,11 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 					b.WriteString("      },\n")
 				} else {
 					b.WriteString(fmt.Sprintf("      %s(request: Partial<%s> = {}, options?: StreamOptions<%s, %s>): RpcWebSocket<%s, %s> {\n", m.methodName, m.reqType, m.respType, m.reqType, m.respType, m.reqType))
-					b.WriteString("        const { url, onOpen, ...rest } = options ?? {};\n")
+					b.WriteString("        const { url, authToken, onOpen, ...rest } = options ?? {};\n")
 					b.WriteString(fmt.Sprintf("        const initMsg = %s.fromPartial(request);\n", m.reqType))
-					b.WriteString("        const ws = createRpcWebSocket({\n")
+					b.WriteString(fmt.Sprintf("        const ws = createRpcWebSocket<%s, %s>({\n", m.respType, m.reqType))
 					b.WriteString("          ...rest,\n")
+					b.WriteString("          authToken: authToken ?? defaultAuthToken,\n")
 					b.WriteString(fmt.Sprintf("          url: url ?? (() => deriveWsUrl(rpcUrl, %q)),\n", m.qualified))
 					b.WriteString(fmt.Sprintf("          encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
 					b.WriteString(fmt.Sprintf("          decode: (bytes) => %s.decode(bytes),\n", m.respType))

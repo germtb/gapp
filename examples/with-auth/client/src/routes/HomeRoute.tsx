@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore } from "@gapp/react";
 import type { AppRpcDeclaration } from "../generated/preload";
-import { rpc, authRpc } from "../rpc";
+import { authRpc, client } from "../client";
 import { itemStore } from "../stores/ItemStore";
 import { authStore } from "../stores/AuthStore";
 
@@ -9,7 +9,7 @@ export const homeRoute = {
   path: "/" as const,
   factory: () => ({
     component: HomeRoute,
-    rpcs: [{ method: "GetItems" }] satisfies AppRpcDeclaration[],
+    rpcs: [{ method: "with_auth.AppService/GetItems" }] satisfies AppRpcDeclaration[],
   }),
 };
 
@@ -21,7 +21,7 @@ export function HomeRoute() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    await rpc.CreateItem({ title: title.trim() });
+    await client.rpc.AppService.CreateItem({ title: title.trim() });
     setTitle("");
   };
 

@@ -12,7 +12,7 @@ use futures_util::FutureExt;
 use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, Request, StatusCode, header};
 use prost::Message;
 
-use crate::error::{CODE_INTERNAL, CODE_PERMISSION_DENIED, CODE_VALIDATION_ERROR, RpcError};
+use crate::error::{CODE_PERMISSION_DENIED, CODE_VALIDATION_ERROR, RpcError};
 
 pub const DEFAULT_MAX_BODY_BYTES: usize = 4 << 20; // 4 MiB
 
@@ -378,12 +378,16 @@ impl Dispatcher {
         let body_bytes = match axum::body::to_bytes(body, self.max_body_bytes).await {
             Ok(b) => b,
             Err(_) => {
-                let mut resp = StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                let mut resp = (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    r#"{"code":"VALIDATION_ERROR","message":"request body too large"}"#,
+                )
+                    .into_response();
                 resp.headers_mut().insert(
                     header::CONTENT_TYPE,
                     HeaderValue::from_static("application/json"),
                 );
-                return reject(resp, resolved_method, CODE_INTERNAL);
+                return reject(resp, resolved_method, CODE_VALIDATION_ERROR);
             }
         };
 
@@ -441,7 +445,11 @@ fn has_protobuf_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| ct == "application/x-protobuf" || ct.starts_with("application/x-protobuf;"))
+        .is_some_and(|ct| {
+            let media = ct.split(';').next().unwrap_or("").trim();
+            media.eq_ignore_ascii_case("application/x-protobuf")
+                || media.eq_ignore_ascii_case("application/protobuf")
+        })
 }
 
 fn is_cross_site(headers: &HeaderMap) -> bool {

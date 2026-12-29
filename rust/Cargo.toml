@@ -3,8 +3,12 @@ name = "gapp"
 version = "0.8.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Rust server runtime for the gapp full-stack protobuf RPC framework"
+description = "Rust server runtime for the gapp unified protobuf app framework"
 license = "MIT"
+repository = "https://github.com/germtb/gapp"
+homepage = "https://github.com/germtb/gapp"
+keywords = ["protobuf", "rpc", "websocket", "axum", "preload"]
+categories = ["web-programming::http-server", "network-programming"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "ws"] }

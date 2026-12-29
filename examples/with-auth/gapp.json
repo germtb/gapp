@@ -1,0 +1,17 @@
+{
+  "$schema": "https://gapp.5-222-32-14.nip.io/gapp.schema.json",
+  "proto": "proto",
+  "server": {
+    "lang": "go",
+    "dir": "server",
+    "out": "server/generated"
+  },
+  "clients": {
+    "web": {
+      "lang": "ts",
+      "dir": "client",
+      "out": "client/src/generated",
+      "routes": "client/src/routes"
+    }
+  }
+}

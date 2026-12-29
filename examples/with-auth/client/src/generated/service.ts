@@ -6,6 +6,7 @@
 
 /* eslint-disable */
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
+import type { RpcCallOptions } from "@gapp/client";
 
 export const protobufPackage = "with_auth";
 
@@ -88,32 +89,6 @@ export const Item: MessageFns<Item> = {
     return message;
   },
 
-  fromJSON(object: any): Item {
-    return {
-      id: isSet(object.id) ? globalThis.String(object.id) : "",
-      title: isSet(object.title) ? globalThis.String(object.title) : "",
-      createdBy: isSet(object.createdBy)
-        ? globalThis.String(object.createdBy)
-        : isSet(object.created_by)
-        ? globalThis.String(object.created_by)
-        : "",
-    };
-  },
-
-  toJSON(message: Item): unknown {
-    const obj: any = {};
-    if (message.id !== "") {
-      obj.id = message.id;
-    }
-    if (message.title !== "") {
-      obj.title = message.title;
-    }
-    if (message.createdBy !== "") {
-      obj.createdBy = message.createdBy;
-    }
-    return obj;
-  },
-
   create<I extends Exact<DeepPartial<Item>, I>>(base?: I): Item {
     return Item.fromPartial(base ?? ({} as any));
   },
@@ -149,15 +124,6 @@ export const GetItemsRequest: MessageFns<GetItemsRequest> = {
       reader.skip(tag & 7);
     }
     return message;
-  },
-
-  fromJSON(_: any): GetItemsRequest {
-    return {};
-  },
-
-  toJSON(_: GetItemsRequest): unknown {
-    const obj: any = {};
-    return obj;
   },
 
   create<I extends Exact<DeepPartial<GetItemsRequest>, I>>(base?: I): GetItemsRequest {
@@ -203,18 +169,6 @@ export const GetItemsResponse: MessageFns<GetItemsResponse> = {
       reader.skip(tag & 7);
     }
     return message;
-  },
-
-  fromJSON(object: any): GetItemsResponse {
-    return { items: globalThis.Array.isArray(object?.items) ? object.items.map((e: any) => Item.fromJSON(e)) : [] };
-  },
-
-  toJSON(message: GetItemsResponse): unknown {
-    const obj: any = {};
-    if (message.items?.length) {
-      obj.items = message.items.map((e) => Item.toJSON(e));
-    }
-    return obj;
   },
 
   create<I extends Exact<DeepPartial<GetItemsResponse>, I>>(base?: I): GetItemsResponse {
@@ -263,18 +217,6 @@ export const CreateItemRequest: MessageFns<CreateItemRequest> = {
     return message;
   },
 
-  fromJSON(object: any): CreateItemRequest {
-    return { title: isSet(object.title) ? globalThis.String(object.title) : "" };
-  },
-
-  toJSON(message: CreateItemRequest): unknown {
-    const obj: any = {};
-    if (message.title !== "") {
-      obj.title = message.title;
-    }
-    return obj;
-  },
-
   create<I extends Exact<DeepPartial<CreateItemRequest>, I>>(base?: I): CreateItemRequest {
     return CreateItemRequest.fromPartial(base ?? ({} as any));
   },
@@ -321,18 +263,6 @@ export const CreateItemResponse: MessageFns<CreateItemResponse> = {
     return message;
   },
 
-  fromJSON(object: any): CreateItemResponse {
-    return { item: isSet(object.item) ? Item.fromJSON(object.item) : undefined };
-  },
-
-  toJSON(message: CreateItemResponse): unknown {
-    const obj: any = {};
-    if (message.item !== undefined) {
-      obj.item = Item.toJSON(message.item);
-    }
-    return obj;
-  },
-
   create<I extends Exact<DeepPartial<CreateItemResponse>, I>>(base?: I): CreateItemResponse {
     return CreateItemResponse.fromPartial(base ?? ({} as any));
   },
@@ -344,8 +274,8 @@ export const CreateItemResponse: MessageFns<CreateItemResponse> = {
 };
 
 export interface AppService {
-  GetItems(request: GetItemsRequest): Promise<GetItemsResponse>;
-  CreateItem(request: CreateItemRequest): Promise<CreateItemResponse>;
+  GetItems(request: GetItemsRequest, metadata?: RpcCallOptions): Promise<GetItemsResponse>;
+  CreateItem(request: CreateItemRequest, metadata?: RpcCallOptions): Promise<CreateItemResponse>;
 }
 
 export const AppServiceServiceName = "with_auth.AppService";
@@ -358,21 +288,21 @@ export class AppServiceClientImpl implements AppService {
     this.GetItems = this.GetItems.bind(this);
     this.CreateItem = this.CreateItem.bind(this);
   }
-  GetItems(request: GetItemsRequest): Promise<GetItemsResponse> {
+  GetItems(request: GetItemsRequest, metadata?: RpcCallOptions): Promise<GetItemsResponse> {
     const data = GetItemsRequest.encode(request).finish();
-    const promise = this.rpc.request(this.service, "GetItems", data);
+    const promise = this.rpc.request(this.service, "GetItems", data, metadata);
     return promise.then((data) => GetItemsResponse.decode(new BinaryReader(data)));
   }
 
-  CreateItem(request: CreateItemRequest): Promise<CreateItemResponse> {
+  CreateItem(request: CreateItemRequest, metadata?: RpcCallOptions): Promise<CreateItemResponse> {
     const data = CreateItemRequest.encode(request).finish();
-    const promise = this.rpc.request(this.service, "CreateItem", data);
+    const promise = this.rpc.request(this.service, "CreateItem", data, metadata);
     return promise.then((data) => CreateItemResponse.decode(new BinaryReader(data)));
   }
 }
 
 interface Rpc {
-  request(service: string, method: string, data: Uint8Array): Promise<Uint8Array>;
+  request(service: string, method: string, data: Uint8Array, metadata?: RpcCallOptions): Promise<Uint8Array>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;
@@ -387,15 +317,9 @@ type KeysOfUnion<T> = T extends T ? keyof T : never;
 export type Exact<P, I extends P> = P extends Builtin ? P
   : P & { [K in keyof P]: Exact<P[K], I[K]> } & { [K in Exclude<keyof I, KeysOfUnion<P>>]: never };
 
-function isSet(value: any): boolean {
-  return value !== null && value !== undefined;
-}
-
 export interface MessageFns<T> {
   encode(message: T, writer?: BinaryWriter): BinaryWriter;
   decode(input: BinaryReader | Uint8Array, length?: number): T;
-  fromJSON(object: any): T;
-  toJSON(message: T): unknown;
   create<I extends Exact<DeepPartial<T>, I>>(base?: I): T;
   fromPartial<I extends Exact<DeepPartial<T>, I>>(object: I): T;
 }

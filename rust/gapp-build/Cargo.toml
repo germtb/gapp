@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.88"
 description = "Single-source Prost build.rs integration reading gapp.json"
 license = "MIT"
+repository = "https://github.com/germtb/gapp"
+homepage = "https://github.com/germtb/gapp"
+keywords = ["protobuf", "prost", "codegen", "build-dependencies"]
+categories = ["development-tools::build-utils"]
 
 [dependencies]
 prost-build = "0.13"

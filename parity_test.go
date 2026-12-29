@@ -233,7 +233,8 @@ func TestGoRustParity(t *testing.T) {
 			{"cross_site_403", http.MethodPost, "/rpc/Echo", map[string]string{"Content-Type": "application/x-protobuf", "Sec-Fetch-Site": "cross-site"}, nil, 403, CodePermissionDenied},
 			{"missing_method_400", http.MethodPost, "/rpc/", pbHeaders, nil, 400, CodeValidationError},
 			{"unknown_404", http.MethodPost, "/rpc/Nope", pbHeaders, nil, 404, CodeNotFound},
-			{"oversize_413", http.MethodPost, "/rpc/Echo", pbHeaders, make([]byte, 128), 413, ""},
+			{"oversize_413", http.MethodPost, "/rpc/Echo", pbHeaders, make([]byte, 128), 413, CodeValidationError},
+			{"iana_ct_200", http.MethodPost, "/rpc/Echo", map[string]string{"Content-Type": "Application/Protobuf"}, nil, 200, ""},
 			{"unauthed_401", http.MethodPost, "/rpc/Secret", pbHeaders, nil, 401, CodeUnauthenticated},
 			{"panic_500", http.MethodPost, "/rpc/Boom", pbHeaders, nil, 500, CodeInternal},
 		}
@@ -396,7 +397,7 @@ func TestGoRustDifferentialFuzz(t *testing.T) {
 
 	methods := []string{"POST", "POST", "POST", "GET", "PUT", "DELETE", "OPTIONS", "PATCH"}
 	rpcPaths := []string{"/rpc/Echo", "/rpc/Secret", "/rpc/GetAbout", "/rpc/Nope", "/rpc/", "/rpc", "/rpc/app.Svc/Echo"}
-	contentTypes := []string{"application/x-protobuf", "application/x-protobuf", "application/x-protobuf; charset=utf-8", "text/plain", "application/json", ""}
+	contentTypes := []string{"application/x-protobuf", "application/protobuf", "Application/X-Protobuf; charset=utf-8", "text/plain", "application/json", ""}
 	secFetchSites := []string{"", "same-origin", "none", "cross-site", "same-site"}
 	users := []string{"", "alice", "bob"}
 	sampleStrings := []string{"", "hi", "urn:item:42", "<script>x</script>", "a/b?c=1&d=2", "日本語🚀", "hello world+plus", strings.Repeat("a", 40)}

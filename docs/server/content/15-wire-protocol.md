@@ -2,12 +2,14 @@
 slug: wire-protocol
 title: Wire Protocol
 section: Reference
-description: Exact HTTP, Protobuf, Preload, and WebSocket wire specification for implementing clients or servers in any language (Kotlin, Python, Dart, etc.).
+description: Complete HTTP, Protobuf, Preload, and WebSocket wire specification (v1) for implementing gapp servers or clients in any language.
 ---
 
 # Wire Protocol
 
-gapp's runtime surface is intentionally tiny and standard HTTP + Protobuf, so **any language with a Protobuf compiler** (Python, Dart, C#, Ruby — alongside first-party Go, Rust, TypeScript, Swift, and Kotlin SDKs) can implement a gapp server or client in ~80 lines of code.
+gapp's runtime surface is intentionally small and built on standard HTTP/1.1+ and Protobuf 3, so **any language with a Protobuf compiler** (Python, Dart, C#, Ruby — alongside first-party Go, Rust, TypeScript, Swift, and Kotlin SDKs) can implement a compatible gapp server or client in ~80 lines of code.
+
+This specification is the compatibility contract for gapp `1.x`.
 
 ## Unary RPCs
 
@@ -19,7 +21,12 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 <raw serialized protobuf request bytes>
 ```
 
-- **Success (`200 OK`)**: `Content-Type: application/x-protobuf` with raw serialized protobuf response bytes.
+- **Method**: `POST` only (other HTTP methods return `405 Method Not Allowed`).
+- **Request `Content-Type`**: Clients send `application/x-protobuf`. Servers accept both `application/x-protobuf` and IANA `application/protobuf` (case-insensitive, ignoring `;` parameters); other types return `415 Unsupported Media Type` with a JSON error envelope.
+- **Body size**: Exceeding the server's configured max body size (default `4 MiB`) returns `413 Payload Too Large` with a JSON error envelope.
+- **CSRF defense (same-origin default)**: When CORS is not explicitly enabled, servers reject requests where `Sec-Fetch-Site` is present and neither `same-origin` nor `none` with `403 PERMISSION_DENIED`.
+- **Empty requests**: A 0-byte body decodes as the default empty protobuf message.
+- **Success (`200 OK`)**: `Content-Type: application/x-protobuf` with raw serialized protobuf response bytes (and any handler-added headers such as `Set-Cookie`).
 - **Error (`4xx` / `5xx`)**: `Content-Type: application/json`:
   ```json
   {
@@ -28,6 +35,8 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
     "details": { "field": "title" }
   }
   ```
+  - `details` is optional and maps `string -> string`.
+  - Clients must tolerate unknown `code` values and non-JSON proxy error bodies (e.g. `502`/`504` HTML pages).
 
 | Error Code | HTTP Status |
 |---|---|
@@ -41,19 +50,26 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 
 ## Binary Preload Framing
 
-Both `GET /__preload` (raw binary body) and `window.__PRELOAD_INLINE__` (base64-encoded string) use the exact same length-prefixed framing repeated back-to-back:
+Servers expose preloaded batches via:
+- `GET /__preload?path=<route-path>` (or `?id=<pending-id>&path=<route-path>` for HTML-linked speculative preloads) — responds `200 OK` with `Content-Type: application/x-protobuf`, `Cache-Control: no-store`, any forwarded `Set-Cookie` headers, and a raw binary body.
+- Inline HTML bootstrap (`window.__PRELOAD_INLINE__`) — base64-encoded string of the exact same binary payload.
+
+Each batch consists of zero or more back-to-back length-prefixed frames (big-endian `uint32` byte lengths):
 
 ```text
-[uint32 BE: methodLen][UTF-8 method bytes]
+[uint32 BE: methodLen][UTF-8 method bytes]   # e.g. "app.tasks.Tasks/ListTasks"
 [uint32 BE: reqLen   ][protobuf request bytes]
 [uint32 BE: respLen  ][protobuf response bytes]
 ```
 
+- Failed preload RPCs are omitted from the batch (never fail the whole batch); the client invokes any missing route RPCs normally after hydration.
+- HTML pages carrying inline/linked preloads are served with `Cache-Control: no-cache, no-store, must-revalidate`.
+
 ## Typed WebSockets & Streaming RPCs
 
 - **Canonical path**: Generated streaming RPCs (bidirectional and server-streaming) mount at `GET /ws/<package>.<Service>/<Method>`.
-- **Server-streaming handshake**: For `rpc Watch(Req) returns (stream Out)`, the client sends one serialized `Req` binary frame immediately after HTTP 101 open (and on reconnect), then receives `Out` binary frames.
+- **Server-streaming handshake**: For `rpc Watch(Req) returns (stream Out)`, the client sends one serialized `Req` binary frame immediately after HTTP `101` open (and again on reconnect; 0-byte binary frame for an empty message), then receives `Out` binary frames.
 - **Framing**: Binary WebSocket frames (`opcode 0x2`), one serialized protobuf message per frame. Text frames are ignored.
-- **Subprotocol**: Client offers `Sec-WebSocket-Protocol: gapp` (and optionally `gapp.auth.<token>` for browsers without cookies). Server negotiates `gapp` in the 101 response.
-- **Auth**: Servers accept `Authorization: Bearer <token>` (native clients like Swift/Kotlin), `Cookie` headers (browsers), or `Sec-WebSocket-Protocol: gapp.auth.<token>` — never `?token=` query strings.
-- **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4401`, `4403`, and pre-upgrade HTTP `401`/`403` indicate non-retryable disconnects.
+- **Subprotocol**: Client offers `Sec-WebSocket-Protocol: gapp` (and optionally `gapp.auth.<token>` or `gapp.auth.b64.<base64url-token>` for browsers without cookies). Server negotiates `gapp` in the `101` response when offered.
+- **Auth & Origin**: Servers validate `Origin` (same-origin unless CORS is configured, preventing cross-site WebSocket hijacking) and run auth before HTTP `101` upgrade, accepting `Authorization: Bearer <token>`, `Cookie`, or `Sec-WebSocket-Protocol: gapp.auth.*` — never `?token=` query strings.
+- **Terminal close codes (non-retryable)**: `1000` (normal), `1008` (policy), `4000–4099` (app-defined terminal), `4400` (bad request), `4401` (unauthenticated), `4403` (forbidden), `4404` (not found), and pre-upgrade HTTP `401`/`403`. Rate limits (`4429`) and server/network failures (`1006`, `1011`, `45xx`) retry with jittered exponential backoff.

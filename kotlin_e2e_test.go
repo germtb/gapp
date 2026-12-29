@@ -99,10 +99,36 @@ func TestKotlinLiveServerE2E(t *testing.T) {
 	srv := httptest.NewServer(gapp.Compress(mux))
 	defer srv.Close()
 
-	gradle := exec.Command("gradle", "test", "--rerun-tasks")
-	gradle.Dir = kotlinDir
-	gradle.Env = append(os.Environ(), "GAPP_TEST_SERVER_URL="+srv.URL)
-	if out, err := gradle.CombinedOutput(); err != nil {
-		t.Fatalf("gradle test against live Go gapp server failed: %v\n%s", err, out)
+	runGradle := func(t *testing.T, serverName, serverURL string) {
+		t.Helper()
+		gradle := exec.Command("gradle", "test", "--rerun-tasks")
+		gradle.Dir = kotlinDir
+		gradle.Env = append(os.Environ(),
+			"GAPP_TEST_SERVER_NAME="+serverName,
+			"GAPP_TEST_SERVER_URL="+serverURL,
+		)
+		if out, err := gradle.CombinedOutput(); err != nil {
+			t.Fatalf("gradle test against live %s gapp server failed: %v\n%s", serverName, err, out)
+		}
 	}
+
+	t.Run("go×kotlin", func(t *testing.T) {
+		runGradle(t, "go", srv.URL)
+	})
+
+	t.Run("rust×kotlin", func(t *testing.T) {
+		if _, err := exec.LookPath("cargo"); err != nil {
+			t.Skip("cargo not installed")
+		}
+		rustDir := filepath.Join(root, "conformance", "app", "rust-server")
+		build := exec.Command("cargo", "build", "--bin", "echo_server")
+		build.Dir = rustDir
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("cargo build --bin echo_server failed: %v\n%s", err, out)
+		}
+		rustBin := filepath.Join(rustDir, "target", "debug", "echo_server")
+		rustURL, stopRust := startE2EServer(t, rustBin)
+		defer stopRust()
+		runGradle(t, "rust", rustURL)
+	})
 }

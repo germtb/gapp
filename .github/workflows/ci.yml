@@ -22,6 +22,9 @@ jobs:
       - name: Build, vet, and test CLI
         run: cd cmd/gapp && go build ./... && go vet ./... && go test ./...
 
+      - name: Build example server (examples/with-auth)
+        run: cd examples/with-auth/server && go build ./... && go vet ./...
+
   typescript:
     runs-on: ubuntu-latest
     steps:
@@ -42,6 +45,9 @@ jobs:
 
       - name: Test packages
         run: npm test
+
+      - name: Typecheck example client (examples/with-auth)
+        run: cd examples/with-auth/client && npm install --no-audit --no-fund && npm run typecheck
 
   rust:
     runs-on: ubuntu-latest
@@ -115,5 +121,5 @@ jobs:
         working-directory: kotlin
         run: gradle publishToMavenLocal -x test --no-daemon
 
-      - name: Run Kotlin unit tests + live Go server E2E (generated GappService.kt, unary, bidi & server-streaming WS)
+      - name: Run Kotlin unit tests + live Go & Rust server E2E (generated GappService.kt, unary, bidi & server-streaming WS)
         run: go test -tags parity -v -run TestKotlinLiveServerE2E .

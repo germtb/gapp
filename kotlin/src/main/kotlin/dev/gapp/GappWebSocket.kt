@@ -304,6 +304,6 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
 
     companion object {
         fun isDefaultRetryable(code: Int): Boolean =
-            code != 1000 && code != 1008 && code != 4401 && code != 4403 && code !in 4000..4099
+            code != 1000 && code != 1008 && code != 4400 && code != 4401 && code != 4403 && code != 4404 && code !in 4000..4099
     }
 }

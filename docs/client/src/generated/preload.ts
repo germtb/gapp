@@ -24,7 +24,7 @@ import {
   GetDocRequest,
   SearchRequest,
   SearchResponse,
-} from "./docs";
+} from "./docs.js";
 
 export type RpcMethod = "docs.Docs/ListDocs" | "docs.Docs/GetDoc" | "docs.Docs/SearchDocs";
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { authRpc } from "../rpc";
+import { authRpc } from "../client";
 
 export function LoginRoute() {
   const [username, setUsername] = useState("");

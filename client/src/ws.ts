@@ -54,8 +54,8 @@ const WS_SUBPROTOCOL = "gapp";
 const WS_TOKEN_SAFE_RE = /^[A-Za-z0-9._~-]+$/;
 
 function isDefaultRetryableClose(code: number): boolean {
-  // Normal close (1000), policy/auth violation (1008), and app-defined terminal codes (4000..4099, 4401, 4403)
-  if (code === 1000 || code === 1008 || code === 4401 || code === 4403) {
+  // Normal close (1000), policy/auth violation (1008), and app-defined terminal codes (4000..4099, 4400, 4401, 4403, 4404)
+  if (code === 1000 || code === 1008 || code === 4400 || code === 4401 || code === 4403 || code === 4404) {
     return false;
   }
   if (code >= 4000 && code <= 4099) {

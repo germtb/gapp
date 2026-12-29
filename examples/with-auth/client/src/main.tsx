@@ -1,14 +1,13 @@
 import { createRoot } from "react-dom/client";
-import { Router } from "@gapp/client";
 import { useCurrentRoute, useStore } from "@gapp/react";
-import { hydrate } from "./generated/preload";
-import { authRpc, registry, rpc } from "./rpc";
+import { authRpc, client } from "./client";
+import { createRouter, hydrate } from "./generated/preload";
 import { authStore } from "./stores/AuthStore";
 import { homeRoute } from "./routes/HomeRoute";
 import { LoginRoute } from "./routes/LoginRoute";
 import "./stores/ItemStore";
 
-const router = new Router([homeRoute], { rpc });
+const router = createRouter([homeRoute], { client });
 
 function App() {
   const { status } = useStore(authStore);
@@ -22,7 +21,7 @@ function App() {
   return <Component />;
 }
 
-hydrate(registry, router);
+hydrate(client, router);
 authRpc.Status({});
 
 const root = document.getElementById("root");

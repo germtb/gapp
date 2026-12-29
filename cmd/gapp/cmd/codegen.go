@@ -257,7 +257,7 @@ func RunCodegen(args []string) error {
 					"addGrpcMetadata=true",
 					"metadataType=t:RpcCallOptions@@gapp/client",
 				}, client.Options)
-				tsResp, err := codegen.RunPlugin(clientReq, tsPlugin, tsParam)
+				tsResp, err := codegen.RunPlugin(codegen.StripStreamingMethods(clientReq), tsPlugin, tsParam)
 				if err != nil {
 					printErr("Client "+client.Name+" (ts)", err.Error())
 					return fmt.Errorf("TypeScript codegen failed for %s: %w", client.Name, err)

@@ -14,6 +14,6 @@ type AppServiceServer interface {
 }
 
 func RegisterAppService(d *gapp.Dispatcher, srv AppServiceServer) {
-	gapp.Handle(d, "GetItems", srv.GetItems)
-	gapp.Handle(d, "CreateItem", srv.CreateItem)
+	gapp.Handle(d, "with_auth.AppService/GetItems", srv.GetItems)
+	gapp.Handle(d, "with_auth.AppService/CreateItem", srv.CreateItem)
 }

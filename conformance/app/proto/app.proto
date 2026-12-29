@@ -142,3 +142,8 @@ service League {
 service Sealed {
   rpc GetActive(Empty) returns (SealedRun);
 }
+
+service Match {
+  rpc Connect(stream MatchClientEvent) returns (stream MatchServerEvent);
+  rpc Watch(Empty) returns (stream MatchServerEvent);
+}

@@ -79,6 +79,7 @@ struct E2EClient {
         let collection = CollectionClient(client: client)
         let league = LeagueClient(client: client)
         let sealed = SealedClient(client: client)
+        let match = MatchClient(client: client)
 
         do {
             // 0. Unauthenticated request rejected cleanly + fires onUnauthorized
@@ -279,14 +280,9 @@ struct E2EClient {
             func requireIdentifiable<T: Identifiable>(_ item: T) -> T.ID { item.id }
             expect(requireIdentifiable(saved1.deck) == "d-1", "Identifiable id mismatch")
 
-            // D. Typed binary-protobuf WebSocket (Authorization header auth, zero URL token, embedded Cards_Profile!)
+            // D. Generated streaming RPCs (bidi Connect + server-streaming Watch with empty 0-byte request)
             #if !canImport(FoundationNetworking)
-            let wsURLString = baseURL.absoluteString.replacingOccurrences(of: "http://", with: "ws://") + "/ws/match"
-            let ws = GappWebSocket<Cards_MatchServerEvent, Cards_MatchClientEvent>(
-                url: URL(string: wsURLString)!,
-                tokenProvider: { box.getToken() },
-                reconnect: false
-            )
+            let ws = match.connect(reconnect: false)
             let wsBox = WsResultBox()
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 ws.connect(
@@ -316,6 +312,28 @@ struct E2EClient {
             expect(wsEvents[0].pongTs == 1, "WS server-first frame mismatch")
             expect(wsEvents[1].pongTs == 12345, "WS pong mismatch")
             expect(wsEvents[2].reward.won && wsEvents[2].reward.profile.scrap == 650, "WS reward profile mismatch")
+
+            let watch = match.watch(reconnect: false)
+            let watchBox = WsResultBox()
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                watch.connect(
+                    onMessage: { msg in
+                        let count = watchBox.append(msg)
+                        if count == 2 {
+                            watch.close()
+                            cont.resume()
+                        }
+                    },
+                    onError: { err in
+                        if watchBox.count() < 2 {
+                            watch.close()
+                            cont.resume(throwing: err)
+                        }
+                    }
+                )
+            }
+            let watchEvents = watchBox.all()
+            expect(watchEvents.count == 2 && watchEvents[0].pongTs == 101 && watchEvents[1].pongTs == 202, "WS Watch events mismatch")
             #endif
 
             // Emit identical canonical JSON summary (UTF-16 code unit count matches JS string .length)

@@ -321,7 +321,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 		for _, svc := range fd.Service {
 			rs := rpcService{
 				name:     svc.GetName(),
-				rustName: escapeRustIdent(toSnakeCase(svc.GetName())),
+				rustName: toSnakeCase(svc.GetName()),
 			}
 			for _, m := range svc.Method {
 				if m.GetClientStreaming() && !m.GetServerStreaming() {

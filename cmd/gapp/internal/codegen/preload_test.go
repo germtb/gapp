@@ -275,8 +275,8 @@ message GetUserResponse { string name = 1; }
 
 	ts := GeneratePreloadTS(req, files...)
 	for _, want := range []string{
-		`} from "./items";`,
-		`} from "./users";`,
+		`} from "./items.js";`,
+		`} from "./users.js";`,
 		`"demo.ItemService/GetItems"`,
 		`"demo.UserService/GetUser"`,
 		`export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;`,

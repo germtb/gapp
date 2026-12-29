@@ -8,7 +8,10 @@ var RoutePreloads = []gapp.RouteSpec{
 	{
 		Pattern: "/",
 		Rpcs: []gapp.RpcSpec{
-			{Method: "GetItems", Params: nil},
+			{Method: "with_auth.AppService/GetItems", Params: nil},
 		},
 	},
+}
+
+var GlobalPreloads = []gapp.RpcSpec{
 }

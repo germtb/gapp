@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"e2eapp/generated"
+	"github.com/coder/websocket"
 	"github.com/germtb/gapp"
 )
 
@@ -325,6 +326,50 @@ func (se *sealedSvc) GetActive(ctx context.Context, _ *generated.Empty) (*genera
 	return &generated.SealedRun{RunId: "sealed-99", PoolCount: 6}, nil
 }
 
+// MatchStreamServer (generated bidi + server-streaming WebSocket RPCs)
+func (s *appState) Connect(ctx context.Context, conn *gapp.WsConn[generated.MatchClientEvent, *generated.MatchServerEvent, *generated.MatchClientEvent]) {
+	// Push an unsolicited server-first binary frame immediately after HTTP 101
+	if err := conn.Send(ctx, &generated.MatchServerEvent{
+		Payload: &generated.MatchServerEvent_PongTs{PongTs: 1},
+	}); err != nil {
+		return
+	}
+	for {
+		msg, err := conn.Recv(ctx)
+		if err != nil {
+			return
+		}
+		switch p := msg.Payload.(type) {
+		case *generated.MatchClientEvent_PingTs:
+			_ = conn.Send(ctx, &generated.MatchServerEvent{
+				Payload: &generated.MatchServerEvent_PongTs{PongTs: p.PingTs},
+			})
+		case *generated.MatchClientEvent_PlayCardId:
+			s.mu.Lock()
+			u, _, uErr := s.requireUserLocked(ctx)
+			var prof *generated.Profile
+			if uErr == nil {
+				u.scrap += 50
+				prof = s.profileLocked(u)
+			}
+			s.mu.Unlock()
+			if prof != nil {
+				_ = conn.Send(ctx, &generated.MatchServerEvent{
+					Payload: &generated.MatchServerEvent_Reward{
+						Reward: &generated.MatchReward{Won: true, Profile: prof},
+					},
+				})
+			}
+		}
+	}
+}
+
+func (s *appState) Watch(ctx context.Context, _ *generated.Empty, conn *gapp.WsConn[generated.Empty, *generated.MatchServerEvent, *generated.Empty]) {
+	_ = conn.Send(ctx, &generated.MatchServerEvent{Payload: &generated.MatchServerEvent_PongTs{PongTs: 101}})
+	_ = conn.Send(ctx, &generated.MatchServerEvent{Payload: &generated.MatchServerEvent_PongTs{PongTs: 202}})
+	_ = conn.Close(websocket.StatusNormalClosure, "done")
+}
+
 func main() {
 	state := newAppState()
 	d := gapp.NewDispatcher()
@@ -354,62 +399,26 @@ func main() {
 	generated.RegisterLeague(d, &leagueSvc{state})
 	generated.RegisterSealed(d, &sealedSvc{state})
 
+	wsCfg := gapp.WsConfig{
+		Auth: func(r *http.Request) (context.Context, error) {
+			tok := gapp.WsBearerToken(r)
+			if tok == "" {
+				return nil, gapp.ErrUnauthenticated("missing websocket token")
+			}
+			state.mu.Lock()
+			uid := state.tokens[tok]
+			state.mu.Unlock()
+			if uid == "" {
+				return nil, gapp.ErrUnauthenticated("invalid websocket token")
+			}
+			return context.WithValue(r.Context(), authUserKey{}, [2]string{uid, tok}), nil
+		},
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("/rpc", d)
 	mux.Handle("/rpc/", d)
-	mux.Handle("/ws/match", gapp.HandleWs[generated.MatchClientEvent, *generated.MatchServerEvent](
-		gapp.WsConfig{
-			Auth: func(r *http.Request) (context.Context, error) {
-				tok := gapp.WsBearerToken(r)
-				if tok == "" {
-					return nil, gapp.ErrUnauthenticated("missing websocket token")
-				}
-				state.mu.Lock()
-				uid := state.tokens[tok]
-				state.mu.Unlock()
-				if uid == "" {
-					return nil, gapp.ErrUnauthenticated("invalid websocket token")
-				}
-				return context.WithValue(r.Context(), authUserKey{}, [2]string{uid, tok}), nil
-			},
-		},
-		func(ctx context.Context, conn *gapp.WsConn[generated.MatchClientEvent, *generated.MatchServerEvent, *generated.MatchClientEvent]) {
-			// Push an unsolicited server-first binary frame immediately after HTTP 101
-			if err := conn.Send(ctx, &generated.MatchServerEvent{
-				Payload: &generated.MatchServerEvent_PongTs{PongTs: 1},
-			}); err != nil {
-				return
-			}
-			for {
-				msg, err := conn.Recv(ctx)
-				if err != nil {
-					return
-				}
-				switch p := msg.Payload.(type) {
-				case *generated.MatchClientEvent_PingTs:
-					_ = conn.Send(ctx, &generated.MatchServerEvent{
-						Payload: &generated.MatchServerEvent_PongTs{PongTs: p.PingTs},
-					})
-				case *generated.MatchClientEvent_PlayCardId:
-					state.mu.Lock()
-					u, _, uErr := state.requireUserLocked(ctx)
-					var prof *generated.Profile
-					if uErr == nil {
-						u.scrap += 50
-						prof = state.profileLocked(u)
-					}
-					state.mu.Unlock()
-					if prof != nil {
-						_ = conn.Send(ctx, &generated.MatchServerEvent{
-							Payload: &generated.MatchServerEvent_Reward{
-								Reward: &generated.MatchReward{Won: true, Profile: prof},
-							},
-						})
-					}
-				}
-			}
-		},
-	))
+	generated.RegisterMatchStreams(mux, wsCfg, state)
 	mux.HandleFunc("/debug/observed", func(w http.ResponseWriter, _ *http.Request) {
 		state.mu.Lock()
 		out := append([]string(nil), state.observed...)

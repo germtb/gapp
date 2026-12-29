@@ -1,25 +1,12 @@
 import assert from "node:assert/strict";
 import {
-  createRpcProxy,
-  createRpcTransport,
-  createRpcWebSocket,
   RpcError,
   RpcErrorCode,
   Store,
-  StoreRegistry,
   type RpcResultFromService,
 } from "@gapp/client";
-import {
-  AccountClientImpl,
-  CollectionClientImpl,
-  DecksClientImpl,
-  LeagueClientImpl,
-  MatchClientEvent,
-  MatchServerEvent,
-  SealedClientImpl,
-  type Account,
-  type Deck,
-} from "./generated/app.js";
+import type { Account, Deck, MatchServerEvent } from "./generated/app.js";
+import { createClient } from "./generated/preload.js";
 
 const baseUrl = process.argv[2];
 const userPrefix = process.argv[3] ?? "ts";
@@ -31,7 +18,7 @@ if (!baseUrl) {
 let token: string | null = null;
 let unauthCount = 0;
 
-const transport = createRpcTransport({
+const client = createClient({
   url: `${baseUrl}/rpc`,
   timeoutMs: 5000,
   authToken: () => token,
@@ -40,7 +27,6 @@ const transport = createRpcTransport({
   },
 });
 
-const registry = new StoreRegistry();
 const storeErrors: string[] = [];
 class ErrStore extends Store<null, RpcResultFromService<Account>> {
   reduceRpc(state: null, ev: RpcResultFromService<Account>): null {
@@ -50,13 +36,13 @@ class ErrStore extends Store<null, RpcResultFromService<Account>> {
     return state;
   }
 }
-registry.register(new ErrStore(null));
+client.register(new ErrStore(null));
 
-const account = createRpcProxy(new AccountClientImpl(transport), { registry });
-const decks = new DecksClientImpl(transport);
-const collection = new CollectionClientImpl(transport);
-const league = new LeagueClientImpl(transport);
-const sealed = new SealedClientImpl(transport);
+const account = client.rpc.Account;
+const decks = client.rpc.Decks;
+const collection = client.rpc.Collection;
+const league = client.rpc.League;
+const sealed = client.rpc.Sealed;
 
 // 0. Unauthenticated request before bootstrap rejected cleanly
 await assert.rejects(
@@ -249,26 +235,19 @@ assert.equal(badProtoRes.status, 400);
 const badProtoBody = (await badProtoRes.json()) as { code: string };
 assert.equal(badProtoBody.code, "VALIDATION_ERROR");
 
-// D. Typed binary-protobuf WebSocket (subprotocol auth, zero URL token, embedded Profile!)
-const wsUrl = baseUrl.replace(/^http/, "ws") + "/ws/match";
+// D. Generated streaming RPCs (bidi Connect + server-streaming Watch with empty 0-byte request)
 // Unauthenticated upgrade MUST fail with 401 before switching protocols
-const unauthWsRes = await fetch(`${baseUrl}/ws/match`);
+const unauthWsRes = await fetch(`${baseUrl}/ws/cards.Match/Connect`);
 assert.equal(unauthWsRes.status, 401);
 
 const wsMessages: MatchServerEvent[] = [];
 await new Promise<void>((resolve, reject) => {
-  const timer = setTimeout(() => reject(new Error("WebSocket E2E timed out")), 5000);
-  const ws = createRpcWebSocket<MatchServerEvent, MatchClientEvent>({
-    url: wsUrl,
-    encode: (m) => MatchClientEvent.encode(m).finish(),
-    decode: (b) => MatchServerEvent.decode(b),
-    authToken: () => token,
+  const timer = setTimeout(() => reject(new Error("WebSocket Connect E2E timed out")), 5000);
+  const ws = client.streams.Match.Connect({
     reconnect: false,
-    onStateChange: (st) => {
-      if (st === "open") {
-        ws.send({ pingTs: 12345 });
-        ws.send({ playCardId: "brass_bolt" });
-      }
+    onOpen: () => {
+      ws.send({ pingTs: 12345 });
+      ws.send({ playCardId: "brass_bolt" });
     },
     onMessage: (msg) => {
       wsMessages.push(msg);
@@ -290,6 +269,32 @@ assert.equal(wsMessages[0]?.pongTs, 1);
 assert.equal(wsMessages[1]?.pongTs, 12345);
 assert.equal(wsMessages[2]?.reward?.won, true);
 assert.equal(wsMessages[2]?.reward?.profile?.scrap, 650);
+
+const watchPongs: number[] = [];
+await new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("WebSocket Watch E2E timed out")), 5000);
+  const sub = client.streams.Match.Watch(
+    {},
+    {
+      reconnect: false,
+      onMessage: (msg) => {
+        if (msg.pongTs !== undefined) watchPongs.push(msg.pongTs);
+        if (watchPongs.length === 2) {
+          clearTimeout(timer);
+          sub.close();
+          resolve();
+        }
+      },
+      onError: (err) => {
+        clearTimeout(timer);
+        sub.close();
+        reject(err);
+      },
+    },
+  );
+  sub.connect();
+});
+assert.deepEqual(watchPongs, [101, 202]);
 
 // Canonical summary for cross-matrix equality assertion
 console.log(

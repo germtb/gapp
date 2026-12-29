@@ -9,8 +9,9 @@ use axum::{Json, Router};
 use gapp::{Dispatcher, GappApp, RpcContext, RpcError, async_auth_middleware, bearer_token};
 use generated as pb;
 use generated::service::{
-    AccountServer, CollectionServer, DecksServer, LeagueServer, SealedServer, register_account,
-    register_collection, register_decks, register_league, register_sealed,
+    AccountServer, CollectionServer, DecksServer, LeagueServer, MatchStreamServer, SealedServer,
+    register_account, register_collection, register_decks, register_league, register_match_streams,
+    register_sealed,
 };
 
 struct UserRecord {
@@ -314,6 +315,69 @@ impl SealedServer for AppState {
     }
 }
 
+impl MatchStreamServer for AppState {
+    async fn connect(&self, mut conn: gapp::WsConn<pb::MatchClientEvent, pb::MatchServerEvent>) {
+        let uid = conn.extensions().get::<String>().cloned().unwrap_or_default();
+        // Push an unsolicited server-first binary frame immediately after HTTP 101
+        if conn
+            .send(&pb::MatchServerEvent {
+                payload: Some(pb::match_server_event::Payload::PongTs(1)),
+            })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        while let Some(Ok(msg)) = conn.recv().await {
+            match msg.payload {
+                Some(pb::match_client_event::Payload::PingTs(ts)) => {
+                    let _ = conn
+                        .send(&pb::MatchServerEvent {
+                            payload: Some(pb::match_server_event::Payload::PongTs(ts)),
+                        })
+                        .await;
+                }
+                Some(pb::match_client_event::Payload::PlayCardId(_)) => {
+                    let prof = {
+                        let mut inner = self.0.lock().unwrap();
+                        inner.users.get_mut(&uid).map(|u| {
+                            u.scrap += 50;
+                            Inner::profile(u)
+                        })
+                    };
+                    if let Some(profile) = prof {
+                        let _ = conn
+                            .send(&pb::MatchServerEvent {
+                                payload: Some(pb::match_server_event::Payload::Reward(
+                                    pb::MatchReward {
+                                        won: true,
+                                        profile: Some(profile),
+                                    },
+                                )),
+                            })
+                            .await;
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    async fn watch(&self, _req: pb::Empty, conn: gapp::WsConn<pb::Empty, pb::MatchServerEvent>) {
+        let _ = conn
+            .send(&pb::MatchServerEvent {
+                payload: Some(pb::match_server_event::Payload::PongTs(101)),
+            })
+            .await;
+        let _ = conn
+            .send(&pb::MatchServerEvent {
+                payload: Some(pb::match_server_event::Payload::PongTs(202)),
+            })
+            .await;
+        conn.close().await;
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let state = Arc::new(AppState::default());
@@ -354,7 +418,6 @@ async fn main() {
     );
 
     let ws_auth_state = Arc::clone(&state);
-    let ws_handler_state = Arc::clone(&state);
     let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
         let st = Arc::clone(&ws_auth_state);
         async move {
@@ -366,60 +429,7 @@ async fn main() {
         }
     });
 
-    let app = GappApp::new(d.into_shared())
-        .ws(
-            "/ws/match",
-            ws_cfg,
-            move |mut conn: gapp::WsConn<pb::MatchClientEvent, pb::MatchServerEvent>| {
-                let st = Arc::clone(&ws_handler_state);
-                async move {
-                    let uid = conn.extensions().get::<String>().cloned().unwrap_or_default();
-                    // Push an unsolicited server-first binary frame immediately after HTTP 101
-                    if conn
-                        .send(&pb::MatchServerEvent {
-                            payload: Some(pb::match_server_event::Payload::PongTs(1)),
-                        })
-                        .await
-                        .is_err()
-                    {
-                        return;
-                    }
-                    while let Some(Ok(msg)) = conn.recv().await {
-                        match msg.payload {
-                            Some(pb::match_client_event::Payload::PingTs(ts)) => {
-                                let _ = conn
-                                    .send(&pb::MatchServerEvent {
-                                        payload: Some(pb::match_server_event::Payload::PongTs(ts)),
-                                    })
-                                    .await;
-                            }
-                            Some(pb::match_client_event::Payload::PlayCardId(_)) => {
-                                let prof = {
-                                    let mut inner = st.0.lock().unwrap();
-                                    inner.users.get_mut(&uid).map(|u| {
-                                        u.scrap += 50;
-                                        Inner::profile(u)
-                                    })
-                                };
-                                if let Some(profile) = prof {
-                                    let _ = conn
-                                        .send(&pb::MatchServerEvent {
-                                            payload: Some(pb::match_server_event::Payload::Reward(
-                                                pb::MatchReward {
-                                                    won: true,
-                                                    profile: Some(profile),
-                                                },
-                                            )),
-                                        })
-                                        .await;
-                                }
-                            }
-                            None => {}
-                        }
-                    }
-                }
-            },
-        )
+    let app = register_match_streams(GappApp::new(d.into_shared()), ws_cfg, Arc::clone(&state))
         .merge(debug_routes)
         .into_router();
 

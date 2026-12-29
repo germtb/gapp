@@ -44,14 +44,14 @@ func (s RpcSource) String() string {
 
 // RpcEvent holds structured, cardinality-safe metadata for a completed RPC invocation.
 type RpcEvent struct {
-	Method        string        // resolved registered method name, or UnknownRPCMethod
-	Source        RpcSource     // RpcSourceHTTP or RpcSourcePreload
+	Method        string    // resolved registered method name, or UnknownRPCMethod
+	Source        RpcSource // RpcSourceHTTP or RpcSourcePreload
 	Duration      time.Duration
-	Status        int           // HTTP status code (200 on success)
-	ErrorCode     string        // empty on success, else structured RpcError code
+	Status        int    // HTTP status code (200 on success)
+	ErrorCode     string // empty on success, else structured RpcError code
 	RequestBytes  int
 	ResponseBytes int
-	RequestID     string        // optional X-Request-ID header (capped at 128 bytes)
+	RequestID     string // optional X-Request-ID header (capped at 128 bytes)
 }
 
 // Observer receives a cardinality-safe RpcEvent after each completed RPC invocation.
@@ -541,8 +541,9 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if errors.As(bodyErr, &maxErr) {
 				w.Header()["Content-Type"] = hdrContentTypeJSON
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
+				_, _ = w.Write([]byte(`{"code":"VALIDATION_ERROR","message":"request body too large"}`))
 				if observe {
-					d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusRequestEntityTooLarge, CodeInternal, 0, 0)
+					d.recordEvent(r, resolvedMethod, RpcSourceHTTP, start, http.StatusRequestEntityTooLarge, CodeValidationError, 0, 0)
 				}
 				return
 			}
@@ -610,7 +611,11 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func hasProtobufContentType(r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
-	return ct == "application/x-protobuf" || strings.HasPrefix(ct, "application/x-protobuf;")
+	if semi := strings.IndexByte(ct, ';'); semi >= 0 {
+		ct = ct[:semi]
+	}
+	ct = strings.TrimSpace(ct)
+	return strings.EqualFold(ct, "application/x-protobuf") || strings.EqualFold(ct, "application/protobuf")
 }
 
 func isCrossSiteRequest(r *http.Request) bool {

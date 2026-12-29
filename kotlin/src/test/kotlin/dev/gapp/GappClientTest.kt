@@ -116,8 +116,12 @@ class GappClientTest {
 
             // 5. Terminal WebSocket close codes & shared default OkHttpClient
             assertFalse(GappWebSocket.isDefaultRetryable(1000))
+            assertFalse(GappWebSocket.isDefaultRetryable(4400))
             assertFalse(GappWebSocket.isDefaultRetryable(4401))
+            assertFalse(GappWebSocket.isDefaultRetryable(4403))
+            assertFalse(GappWebSocket.isDefaultRetryable(4404))
             assertTrue(GappWebSocket.isDefaultRetryable(1006))
+            assertTrue(GappWebSocket.isDefaultRetryable(4429))
             assertTrue(client.httpClient === slowClient.httpClient)
         } finally {
             server.stop(0)
@@ -125,9 +129,10 @@ class GappClientTest {
     }
 
     @Test
-    fun liveGoServerUnaryAndWebSocketE2E() = runBlocking {
+    fun liveServerUnaryAndWebSocketE2E() = runBlocking {
         val baseUrl = System.getenv("GAPP_TEST_SERVER_URL")
         if (baseUrl.isNullOrBlank()) return@runBlocking
+        val serverName = System.getenv("GAPP_TEST_SERVER_NAME")?.ifBlank { null } ?: "go"
 
         val client = GappClient(
             baseUrl = baseUrl,
@@ -135,9 +140,9 @@ class GappClientTest {
         )
         val api = EchoClient(client)
 
-        // 1. Live Go unary RPC + auth + validation details
+        // 1. Live unary RPC + auth + validation details
         val say = api.say(EchoMsg.newBuilder().setText("kotlin").build())
-        assertEquals("go:kotlin:valid-tok", say.text)
+        assertEquals("$serverName:kotlin:valid-tok", say.text)
 
         val valErr = assertFailsWith<GappRpcException> { api.bad() }
         assertEquals(GappErrorCode.VALIDATION_ERROR, valErr.code)

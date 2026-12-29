@@ -3,7 +3,7 @@ module with-auth/server
 go 1.25.0
 
 require (
-	github.com/germtb/gapp v0.3.0
+	github.com/germtb/gapp v0.8.0
 	github.com/germtb/siauth v0.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 	google.golang.org/protobuf v1.36.11
@@ -11,6 +11,7 @@ require (
 )
 
 require (
+	github.com/coder/websocket v1.8.14 // indirect
 	github.com/coreos/go-oidc/v3 v3.17.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.3 // indirect

@@ -295,7 +295,7 @@ public final class GappWebSocket<
     private static func isDefaultRetryable(_ code: URLSessionWebSocketTask.CloseCode) -> Bool {
         if code == .normalClosure || code == .policyViolation { return false }
         let raw = code.rawValue
-        return raw != 4401 && raw != 4403 && !(4000 ... 4099).contains(raw)
+        return raw != 4400 && raw != 4401 && raw != 4403 && raw != 4404 && !(4000 ... 4099).contains(raw)
     }
 
     private func startPinging(_ ws: URLSessionWebSocketTask, gen: UInt64) {
