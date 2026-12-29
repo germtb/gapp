@@ -19,7 +19,7 @@ description: Install the gapp CLI, scaffold a server with web and iOS clients, a
 ## Install the CLI
 
 ```bash
-go install github.com/germtb/gapp/cmd/gapp@v0.8.0
+go install github.com/germtb/gapp/cmd/gapp@v0.9.0
 ```
 
 ## Scaffold a project

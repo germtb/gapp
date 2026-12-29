@@ -11,7 +11,7 @@ The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **An
 
 ## Installation
 
-Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.8.0`:
+Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.9.0`:
 
 ```kotlin
 repositories {
@@ -20,7 +20,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.germtb:gapp:v0.8.0")
+    implementation("com.github.germtb:gapp:v0.9.0")
 }
 ```
 

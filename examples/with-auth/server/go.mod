@@ -3,7 +3,7 @@ module with-auth/server
 go 1.25.0
 
 require (
-	github.com/germtb/gapp v0.8.0
+	github.com/germtb/gapp v0.9.0
 	github.com/germtb/siauth v0.4.0
 	github.com/jackc/pgx/v5 v5.13.0
 	google.golang.org/protobuf v1.36.11

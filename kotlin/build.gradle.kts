@@ -5,7 +5,7 @@ plugins {
 }
 
 group = System.getenv("GROUP") ?: "com.github.germtb"
-version = System.getenv("VERSION") ?: "v0.8.0"
+version = System.getenv("VERSION") ?: "v0.9.0"
 
 repositories {
     mavenCentral()

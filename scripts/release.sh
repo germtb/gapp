@@ -27,7 +27,6 @@ FILES=(
   rust/Cargo.toml
   rust/gapp-build/Cargo.toml
   kotlin/build.gradle.kts
-  cmd/gapp/go.mod
   docs/server/go.mod
   examples/with-auth/server/go.mod
   conformance/app/go-server/go.mod

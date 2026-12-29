@@ -2,7 +2,7 @@
 
 All notable changes to `gapp` are documented here.
 
-## Unreleased
+## v0.9.0
 
 - Pure web client factory API: `createClient()`, `createRouter(routes, { client })`, `hydrate(client, router)`, and static `Store` + `client.register(store)` (eliminates global `configure()` and implicit singletons).
 - Unified `GappStore` + `client.register(store)` + generated `<Service>RpcEvent` dispatch in Swift (`Observation.Observable`, iOS 17+ / macOS 14+) and Kotlin (`StateFlow<State>`), with `latestOnly` stale-response suppression and cancellation filtering matching Web.

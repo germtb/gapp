@@ -162,7 +162,7 @@ export function LandingPage() {
   const [activeTab, setActiveTab] = useState<string>("proto");
   const [copiedInstall, setCopiedInstall] = useState(false);
 
-  const installCmd = "go install github.com/germtb/gapp/cmd/gapp@v0.8.0";
+  const installCmd = "go install github.com/germtb/gapp/cmd/gapp@v0.9.0";
   const currentTab = SHOWCASE_TABS.find((t) => t.id === activeTab) ?? SHOWCASE_TABS[0];
 
   const handleCopyInstall = () => {
@@ -177,7 +177,7 @@ export function LandingPage() {
       <Column gap="large" jss={{ minWidth: 0 }}>
         <Row align="center" gap="small" wrap>
           <Badge size="small" tone="info">
-            v0.8.0
+            v0.9.0
           </Badge>
           <Badge size="small" tone="neutral">
             Unified App Framework
@@ -241,7 +241,7 @@ export function LandingPage() {
               fontWeight: 500,
             }}
           >
-            {copiedInstall ? "Copied CLI install" : "go install gapp@v0.8.0"}
+            {copiedInstall ? "Copied CLI install" : "go install gapp@v0.9.0"}
           </Button>
         </Row>
       </Column>
