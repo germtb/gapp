@@ -1,11 +1,11 @@
 ---
 slug: websockets
-title: Typed WebSockets
+title: WebSockets
 section: Core
 description: Full-duplex binary protobuf WebSockets with header/subprotocol auth, handshake & heartbeat deadlines, and jittered reconnect.
 ---
 
-# Typed WebSockets & Streaming RPCs
+# WebSockets
 
 For real-time features (live feeds, AI token streams, chat, multiplayer matches), define streaming RPCs directly in `.proto` and let `gapp codegen` wire typed binary-protobuf WebSocket endpoints across your server and every client.
 

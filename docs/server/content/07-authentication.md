@@ -1,11 +1,11 @@
 ---
-slug: auth-and-sessions
-title: Auth & Sessions
+slug: authentication
+title: Authentication
 section: Core
 description: Keep gapp auth-agnostic while authenticating native clients via Bearer tokens and web browsers via HttpOnly cookies.
 ---
 
-# Auth & Sessions
+# Authentication
 
 gapp deliberately does **not** bundle an opinionated user database or login system. Instead, it gives you thin middleware and session-transport primitives that plug into any auth backend (custom sessions, JWTs, OAuth, or [siauth](https://github.com/germtb/siauth)).
 

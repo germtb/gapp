@@ -1,11 +1,11 @@
 ---
-slug: protobuf-and-codegen
-title: Protobuf & Codegen
+slug: protobuf
+title: Protobuf
 section: Core
 description: Author .proto services and run gapp codegen to generate typed server interfaces and client stubs across every platform.
 ---
 
-# Protobuf & Codegen
+# Protobuf
 
 All API contracts live in `proto/*.proto`. gapp embeds `protocompile` (no `protoc` install needed) and supports multi-file schemas, cross-package imports, nested packages, `proto2`, `proto3`, `oneof`, `map`, `optional`, and `repeated` fields.
 

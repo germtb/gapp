@@ -130,7 +130,7 @@ const PILLARS = [
     badge: "Unified Core",
     title: "One .proto across every client",
     body: "Define services and messages once. Generate typed bindings for your server and every client — Web, Swift, Kotlin, or any language speaking the plain HTTP + Protobuf wire spec.",
-    href: "/docs/protobuf-and-codegen",
+    href: "/docs/protobuf",
   },
   {
     badge: "Real-Time",

@@ -39,8 +39,9 @@ FILES=(
   README.md
   docs/client/src/components/LandingPage.tsx
   docs/server/content/02-quick-start.md
-  docs/server/content/13-swift.md
-  docs/server/content/14-kotlin.md
+  docs/server/content/15-swift.md
+  docs/server/content/16-kotlin.md
+  docs/server/content/19-cli.md
 )
 
 for f in "${FILES[@]}"; do

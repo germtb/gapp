@@ -1,11 +1,11 @@
 ---
 slug: preloading
-title: Preloading & Hydrate
+title: Preloading
 section: Web
 description: Overlap route data fetching with JS download using binary /__preload, synchronous inline preloads, and hydrate().
 ---
 
-# Preloading & `hydrate()`
+# Preloading
 
 Traditional SPAs suffer from a cold-load waterfall: download HTML → download & parse JS → boot app → fetch auth → fetch page data. gapp eliminates that waterfall without running JavaScript on the server.
 

@@ -148,5 +148,5 @@ All three clients now call the exact same binary protobuf `tasks.AppService/Togg
 
 ## 6. Add auth & ship
 
-- **Auth**: Attach `AuthMiddleware` on `Dispatcher` checking `Authorization: Bearer` (iOS Keychain) and `Cookie` (web `HttpOnly` cookie), and call `gapp.SetCookie` from your `Login` RPC — see [Auth & Sessions](/docs/auth-and-sessions).
-- **Deploy**: Run `gapp build -o dist` or build the generated `Dockerfile` and place Caddy in front for automatic HTTPS — see [CLI & Deployment](/docs/deployment).
+- **Auth**: Attach `AuthMiddleware` on `Dispatcher` checking `Authorization: Bearer` (iOS Keychain) and `Cookie` (web `HttpOnly` cookie), and call `gapp.SetCookie` from your `Login` RPC — see [Authentication](/docs/authentication).
+- **Deploy**: Run `gapp build -o dist` or build the generated `Dockerfile` and place Caddy in front for automatic HTTPS — see [Deployment](/docs/deployment).

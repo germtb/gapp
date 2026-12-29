@@ -1,7 +1,7 @@
 ---
 slug: rust
 title: Rust
-section: Backends
+section: Servers
 description: Composable Axum/Prost GappApp builder, async auth middleware, RpcEvent observability, and single-source gapp-build.
 ---
 
