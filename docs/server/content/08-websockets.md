@@ -77,9 +77,10 @@ impl service::ChatStreamServer for ChatApp {
     }
 
     async fn connect(&self, conn: gapp::WsConn<pb::ClientEvent, pb::ServerEvent>) {
+        let user = conn.auth::<User>().cloned().expect("authenticated by WsConfig");
         let (tx, mut rx) = conn.split(); // Clone + Send for room broadcasts
         while let Some(Ok(msg)) = rx.recv().await {
-            let _ = tx.send(&self.handle(msg)).await;
+            let _ = tx.send(&self.handle(&user, msg)).await;
         }
     }
 }
@@ -107,6 +108,10 @@ const ws = client.streams.Chat.Connect({
   },
 });
 ws.connect();
+
+// On unmount / logout:
+ws.close();
+sub.close();
 ```
 
 ### Swift
@@ -122,6 +127,10 @@ ws.connect(onOpen: { reconnected in
     if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
 })
 ws.probe() // wake reconnect immediately on foreground resume or network switch
+
+// On teardown / logout:
+ws.close()
+sub.close()
 ```
 
 ### Kotlin
@@ -137,9 +146,13 @@ ws.connect(onOpen = { reconnected ->
     if (reconnected) ws.send(resyncEvent)
 })
 ws.probe() // wake reconnect immediately on foreground resume or network switch
+
+// On teardown / logout:
+ws.close()
+sub.close()
 ```
 
-`onMessage` remains available as an optional callback on all clients for imperative side effects (sounds, scroll-to-bottom, analytics).
+`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional callbacks across all clients.
 
 ## Reliability, auth, and tuning
 
@@ -156,5 +169,5 @@ Every client uses the exact same option names and millisecond units for handshak
 | `pingIntervalMs` | `15_000` | Client keepalive ping interval on Swift & Kotlin (servers also ping every `25s`) |
 
 - **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` stop reconnecting.
-- **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients. HTTP `401` rejections and `4401` close codes invoke your client's `onUnauthorized` hook automatically.
+- **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients. Pre-upgrade HTTP `401` rejections (Swift and Kotlin) and `4401` close frames (Web, Swift, and Kotlin) invoke your client's `onUnauthorized` hook automatically.
 - **Reconnecting**: Server-streaming methods automatically resend their initial request on reconnect. For bidirectional streams, send any resync message in `onOpen` when `reconnected` is `true`.

@@ -7,7 +7,7 @@ description: Deploying a gapp server to Hetzner, Caddy, Fly.io, and behind load 
 
 # Deployment
 
-A gapp server serves unary RPCs, WebSockets, and your built Vite `public/` directory from a single compiled binary.
+A gapp server serves unary RPCs, WebSockets, and your built Vite `public/` directory from one compiled server binary alongside your static `public/` assets.
 
 ## Single-binary Docker (Hetzner + Caddy)
 

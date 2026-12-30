@@ -14,7 +14,7 @@ Traditional SPAs suffer from a cold-load waterfall: download HTML → download &
 Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initial `GET /...`:
 
 - **`preload: true`** *(default)* — Runs in the background during `GET /...` while your Vite `index.html` flushes immediately. Results stream over `GET /__preload?id=...` as raw length-framed binary protobufs in parallel with JS download.
-- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before first paint (zero login flicker). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. Failed inline RPCs (e.g. `UNAUTHENTICATED` for logged-out visitors) are omitted silently.
+- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before first paint (zero login flicker). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. For session checks in `globalRpcs`, return an anonymous `200` response (e.g. `optional User user`) rather than `401` so logged-out visitors hydrate without triggering a follow-up request.
 - **`preload: false`** — Client-only. Skipped during `GET /...` and fetched by the client router on `loadInitial()` and soft navigation. Use for slow secondary queries or RPCs requiring client-only state.
 
 ```ts
@@ -66,7 +66,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 - `PreloadEngine` reads your built Vite `index.html` (`HtmlPath` / `html_path`, defaulting to `<public_dir>/index.html`) and injects only preload tags before `</head>`.
 - `HeadFunc` / `head_func` injects per-route `<title>`, `og:title`, `<meta name="description">`, `og:description`, `og:image`, and `<link rel="canonical">`.
 - Configure `PreloadTimeout` / `preload_timeout` (defaults to `2s`) to bound preload RPC latency.
-- On a single binary or behind sticky sessions, `GET /__preload?id=...` reuses the exact in-flight task started during `GET /`. Behind a non-sticky multi-replica load balancer, a miss safely falls back to `path=` and executes on the receiving replica.
+- On a single binary or behind sticky sessions, `GET /__preload?id=...` consumes the exact in-flight task started during `GET /` (`id` is a 128-bit random one-shot token with a 10s TTL embedded in the `no-store` HTML response). Behind a non-sticky multi-replica load balancer, a miss safely falls back to `path=` and executes on the receiving replica.
 - `Set-Cookie` headers written by preload handlers (such as sliding session renewal or clearing an expired cookie on `401`) are forwarded onto `GET /` (inline) and `GET /__preload` (parallel).
 
 > **Note:** Keep preloaded RPCs read-only. Never create database records or mutate state on `GET /`, because bots, link previewers, and browser prefetchers issue `GET` requests automatically.

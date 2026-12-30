@@ -58,10 +58,10 @@ Every generated unary RPC accepts the exact same per-call options across Web (`R
 
 | Option | Default | Description |
 |---|---|---|
-| `timeoutMs` | `30_000` | Per-call deadline in milliseconds (`0` disables) |
-| `skipAuth` | `false` | Skip auth headers and suppress `onUnauthorized` |
+| `timeoutMs` | Client `timeoutMs` (`30_000`) | Per-call deadline in milliseconds (`0` disables) |
+| `skipAuth` | `false` | Skip `Authorization` headers and suppress `onUnauthorized` (on Web, pass `credentials: "omit"` to also omit cookies) |
 | `headers` | `{}` | Extra request headers merged onto client defaults |
-| `latestOnly` | `false` | Drop stale out-of-order responses before dispatching to stores |
+| `latestOnly` | `false` | Drop stale out-of-order responses for the same RPC method before dispatching to stores (direct caller promise still resolves) |
 
 Cancellation uses each platform's native primitive: `signal: AbortSignal` (Web), `Task.cancel()` (Swift), or `Job.cancel()` (Kotlin).
 

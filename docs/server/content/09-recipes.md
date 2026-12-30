@@ -144,25 +144,29 @@ For instant feel on toggles or likes, dispatch a local store action before calli
 
 ## CORS for split origins
 
-When your web app and gapp server live on different origins (e.g. `app.example.com` → `api.example.com`), enable built-in CORS on `Dispatcher` (defaults allow `Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms` with `Access-Control-Max-Age: 600`) and pass `url: "https://api.example.com/rpc"` to `createClient()`:
+When your web app and gapp server live on different origins (e.g. `app.example.com` → `api.example.com`), configure `CORSConfig` on both `Dispatcher` and `WsConfig` (defaults allow `Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms` with `Access-Control-Max-Age: 600`), and pass `url: "https://api.example.com/rpc"` (plus `credentials: "include"` when using cross-origin cookies) to `createClient()`:
 
 ### Go
 
 ```go
-d := gapp.NewDispatcher(gapp.WithCORS(gapp.CORSConfig{
+cors := gapp.CORSConfig{
 	AllowedOrigins: []string{"https://app.example.com"},
 	ExposedHeaders: []string{"X-Request-ID"},
-}))
+}
+d := gapp.NewDispatcher(gapp.WithCORS(cors))
+wsCfg := gapp.WsConfig{CORS: &cors, Auth: verifyWs}
 ```
 
 ### Rust
 
 ```rust
-let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
+let cors = gapp::CorsConfig {
     allowed_origins: vec!["https://app.example.com".into()],
     exposed_headers: vec!["X-Request-ID".into()],
     ..Default::default()
-});
+};
+let mut d = Dispatcher::new().with_cors(cors.clone());
+let ws_cfg = gapp::WsConfig::default().with_cors(cors).with_auth(verify_ws);
 ```
 
 ## Testing

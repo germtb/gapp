@@ -71,17 +71,58 @@ dispatcher.use_middleware(gapp::async_auth_middleware(move |headers| {
     let auth = auth.clone();
     async move {
         let Some(tok) = extract_token(&headers) else { return Ok(None) };
-        auth.verify(&tok).await.map_err(RpcError::internal)
+        match auth.verify(&tok).await {
+            Ok(user) => Ok(Some(user)),
+            Err(_) => Ok(None), // invalid/expired token -> unauthenticated
+        }
     }
 }));
 
+// Returning Ok(None) from WsConfig::with_auth rejects the upgrade with HTTP 401.
 let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
     let auth = auth.clone();
     async move {
         let Some(tok) = extract_token(&headers) else { return Ok(None) };
-        auth.verify(&tok).await.map_err(RpcError::internal)
+        match auth.verify(&tok).await {
+            Ok(user) => Ok(Some(user)),
+            Err(_) => Ok(None),
+        }
     }
 });
+```
+
+## Enforcing authentication in handlers
+
+`AuthMiddleware` attaches the verified identity to the request context without blocking public RPCs like `Login`. Protected handlers explicitly require it (or attach `gapp.RequireAuth` middleware to a protected dispatcher):
+
+### Go
+
+```go
+func (s *TasksApp) CreateTask(ctx context.Context, req *pb.CreateTaskRequest) (*pb.CreateTaskResponse, error) {
+	user, ok := gapp.AuthToken[*User](ctx)
+	if !ok {
+		return nil, gapp.ErrUnauthenticated("sign in required")
+	}
+	task, err := s.db.CreateTask(ctx, user.ID, req.Title)
+	if err != nil {
+		return nil, gapp.ErrInternal(err.Error())
+	}
+	return &pb.CreateTaskResponse{Task: task}, nil
+}
+```
+
+### Rust
+
+```rust
+async fn create_task(
+    &self,
+    ctx: RpcContext,
+    req: pb::CreateTaskRequest,
+) -> Result<pb::CreateTaskResponse, RpcError> {
+    let user = gapp::require_auth::<User>(&ctx)?;
+    let task = self.db.create_task(&user.id, &req.title).await.map_err(RpcError::internal)?;
+    Ok(pb::CreateTaskResponse { task: Some(task) })
+}
 ```
 
 ## Returning tokens and cookies from a handler
