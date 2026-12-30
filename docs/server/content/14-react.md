@@ -25,6 +25,7 @@ import {
   useIsActive,
   useCurrentRoute,
   useIsNavigating,
+  useIsLoading,
   useStore,
 } from "@gapp/react";
 ```

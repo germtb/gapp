@@ -129,6 +129,7 @@ class GappClientTest {
             // 6. GappStore + generated EchoRpcEvent dispatch, timeout delivery, caller cancel suppression, and actions
             data class EchoState(
                 val sends: Int = 0,
+                val cancels: Int = 0,
                 val lastText: String = "",
                 val errors: List<String> = emptyList(),
                 val note: String = "",
@@ -136,6 +137,9 @@ class GappClientTest {
             class EchoStore : GappStore<EchoState, EchoRpcEvent, String>(EchoState(), EchoRpcEvent) {
                 override fun reduceSendRpc(state: EchoState, send: GappRpcSend) =
                     state.copy(sends = state.sends + 1)
+
+                override fun reduceCancelRpc(state: EchoState, send: GappRpcSend) =
+                    state.copy(cancels = state.cancels + 1)
 
                 override fun reduceRpc(state: EchoState, event: EchoRpcEvent): EchoState = when (event) {
                     is EchoRpcEvent.Say -> event.result.fold(
@@ -174,9 +178,12 @@ class GappClientTest {
                 EchoClient(slowClient).say(options = GappCallOptions(timeoutMs = 5_000))
             }
             delay(20)
+            assertTrue(slowStore.isLoading("Say"))
             cancelJob.cancel()
             cancelJob.join()
             assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
+            assertEquals(1, slowStore.state.value.cancels)
+            assertFalse(slowStore.isLoading())
 
             client.unregister(store)
             api.say(EchoMsg.newBuilder().setText("after-unregister").build())
@@ -212,11 +219,12 @@ class GappClientTest {
         val gotWelcome = CompletableDeferred<String>()
         val gotEcho = CompletableDeferred<String>()
         val gotClosed = CompletableDeferred<Int>()
-
-        val ws = api.connect(pingIntervalMs = 5_000L, maxReconnectAttempts = 1)
-        ws.connect(
-            onOpen = {
-                ws.send(EchoMsg.newBuilder().setText("ping-kt").build())
+        lateinit var ws: GappWebSocket<EchoMsg, EchoMsg>
+        ws = api.connect(
+            pingIntervalMs = 5_000L,
+            maxReconnectAttempts = 1,
+            onOpen = { socket, _ ->
+                socket.send(EchoMsg.newBuilder().setText("ping-kt").build())
             },
             onMessage = { msg ->
                 when {
@@ -229,6 +237,7 @@ class GappClientTest {
             },
             onClose = { code, _ -> gotClosed.complete(code) },
         )
+        ws.connect()
 
         assertEquals("welcome:valid-tok", withTimeout(5_000) { gotWelcome.await() })
         assertEquals("echo:ping-kt", withTimeout(5_000) { gotEcho.await() })

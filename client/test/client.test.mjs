@@ -1314,7 +1314,9 @@ test("createRpcWebSocket handles startup failures, generation replacement, hands
   assert.deepEqual(created[0].protocols, ["gapp", "gapp.auth.tok-2"]);
 
   created[0].open();
-  assert.deepEqual(openInfos, [{ reconnected: false }]);
+  assert.equal(openInfos.length, 1);
+  assert.equal(openInfos[0].reconnected, false);
+  assert.equal(openInfos[0].ws, ws2);
 
   // Abnormal drop (1006) triggers reconnect; provider rejects during reconnect -> budget exhausted -> closed!
   created[0].emit("close", { code: 1006, reason: "net drop", wasClean: false });
@@ -2122,12 +2124,44 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
   assert.equal(store.getState().last, "init");
   assert.deepEqual(seen, ["ok:app.Tasks/Search:init"]);
 
-  // Per-call latestOnly drops stale slow response from overwriting newer fast response
+  // Per-call latestOnly drops stale slow response AND clears automatic isLoading counter
   const pSlow = tasksRpc.Search({ q: "slow" }, { latestOnly: true });
+  assert.equal(store.isLoading(), true);
+  assert.equal(store.isLoading("Search"), true);
+  assert.equal(store.isLoading("Other"), false);
   await tasksRpc.Search({ q: "fast" }, { latestOnly: true });
+  assert.equal(store.isLoading("Search"), true, "slow call still in flight");
   resolveSlow();
   await pSlow;
   assert.equal(store.getState().last, "fast");
+  assert.equal(store.isLoading(), false, "stale drop must decrement in-flight counter");
+
+  // Manual caller cancellation clears isLoading and fires reduceCancelRpc
+  let cancels = 0;
+  class CancelStore extends Store {
+    reduceCancelRpc(state) {
+      cancels++;
+      return state;
+    }
+  }
+  const cStore = registry.register(new CancelStore({}, "app.Tasks"));
+  const ac = new AbortController();
+  const slowCancelRpc = createRpcProxy(
+    {
+      service: "app.Tasks",
+      Wait: (_req, opts) =>
+        new Promise((_res, rej) => {
+          opts?.signal?.addEventListener("abort", () => rej(new Error("aborted")));
+        }),
+    },
+    { registry },
+  );
+  const pCancel = slowCancelRpc.Wait({}, { signal: ac.signal });
+  assert.equal(cStore.isLoading("Wait"), true);
+  ac.abort();
+  await assert.rejects(() => pCancel);
+  assert.equal(cStore.isLoading(), false);
+  assert.equal(cancels, 1);
 
   // WebSocket 4401 close triggers onUnauthorized
   let unauthErr = null;

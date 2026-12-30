@@ -3,20 +3,12 @@ import Gapp
 
 <<if .WithStarterDemo>>struct ItemState {
     var items: [<<.SwiftProtoPrefix>>Item] = []
-    var loading: Bool = false
     var errorMessage: String?
 }
 
 final class ItemStore: GappStore<ItemState, AppServiceRpcEvent, Never> {
-    override func reduceSendRpc(_ state: ItemState, _ send: GappRpcSend) -> ItemState {
-        var next = state
-        next.loading = true
-        return next
-    }
-
     override func reduceRpc(_ state: ItemState, _ event: AppServiceRpcEvent) -> ItemState {
         var next = state
-        next.loading = false
         switch event {
         case .getItems(_, .success(let res)):
             next.items = res.items

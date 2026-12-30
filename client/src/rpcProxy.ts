@@ -102,13 +102,14 @@ export function createRpcProxy<T extends object>(
           }
         : undefined;
 
+    const sendEvent = {
+      service: detectedService,
+      method: prop,
+      fullMethod,
+      request,
+    };
     if (!isBuffered) {
-      registry.dispatchSendRpc({
-        service: detectedService,
-        method: prop,
-        fullMethod,
-        request,
-      });
+      registry.dispatchSendRpc(sendEvent);
     }
 
     try {
@@ -116,10 +117,15 @@ export function createRpcProxy<T extends object>(
         ? original.call(target, request, mergedCallOptions)
         : original.call(target, request));
 
-      if (effectiveSignal?.aborted || isBuffered) {
+      if (isBuffered) {
+        return response;
+      }
+      if (effectiveSignal?.aborted) {
+        registry.dispatchCancelRpc(sendEvent);
         return response;
       }
       if (dropStale && activeCalls.get(seqKey)?.latest !== seq) {
+        registry.dispatchDropRpc(sendEvent);
         return response;
       }
 
@@ -132,8 +138,12 @@ export function createRpcProxy<T extends object>(
       });
       return response;
     } catch (rawError) {
-      // Only suppress errors from intentional caller cancellation — NEVER suppress TimeoutError!
-      if (effectiveSignal?.aborted || isBuffered) {
+      if (isBuffered) {
+        throw rawError;
+      }
+      // Caller cancellation suppresses reduceRpc (no error banner) but notifies reduceCancelRpc + clears isLoading
+      if (effectiveSignal?.aborted) {
+        registry.dispatchCancelRpc(sendEvent);
         throw rawError;
       }
       const error =
@@ -146,6 +156,8 @@ export function createRpcProxy<T extends object>(
           request,
           result: { ok: false, error },
         });
+      } else {
+        registry.dispatchDropRpc(sendEvent);
       }
       onError?.(error, { service: detectedService, method: prop, fullMethod });
       throw error;

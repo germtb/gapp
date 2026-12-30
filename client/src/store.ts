@@ -6,17 +6,37 @@ export type DecodedRpc = {
   response: unknown;
 };
 
+type ServiceNameOf<E> = [E] extends [{ service?: infer S extends string }]
+  ? string extends S
+    ? string
+    : S
+  : string;
+
+function shortMethodName(method: string): string {
+  const slash = method.lastIndexOf("/");
+  return slash !== -1 ? method.slice(slash + 1) : method;
+}
+
+function eventMethodName(event: unknown): string | undefined {
+  if (typeof event !== "object" || event === null) return undefined;
+  const e = event as { method?: unknown; fullMethod?: unknown };
+  if (typeof e.method === "string" && e.method.length > 0) return shortMethodName(e.method);
+  if (typeof e.fullMethod === "string" && e.fullMethod.length > 0) return shortMethodName(e.fullMethod);
+  return undefined;
+}
+
 export abstract class Store<
   State,
   RpcResult = unknown,
   Action = never,
   RpcRequest = unknown,
 > {
-  readonly service?: string;
+  readonly service?: ServiceNameOf<RpcResult>;
   protected state: State;
   private listeners = createCallbackSet<State>();
+  private pendingCounts = new Map<string, number>();
 
-  constructor(initialState: State, service?: string) {
+  constructor(initialState: State, service?: ServiceNameOf<RpcResult>) {
     this.state = initialState;
     if (service !== undefined) {
       this.service = service;
@@ -32,10 +52,30 @@ export abstract class Store<
     return false;
   }
 
+  private adjustPending(event: unknown, delta: 1 | -1): boolean {
+    const key = eventMethodName(event);
+    if (!key) return false;
+    const prev = this.pendingCounts.get(key) ?? 0;
+    const next = Math.max(0, prev + delta);
+    if (next === 0) {
+      this.pendingCounts.delete(key);
+    } else {
+      this.pendingCounts.set(key, next);
+    }
+    return (prev > 0) !== (next > 0);
+  }
+
   getState = (): State => this.state;
 
-  protected setState(newState: State): void {
-    if (Object.is(newState, this.state)) return;
+  /** Returns true while any RPC (or a specific RPC method) on this store is in flight. */
+  isLoading = (method?: string): boolean => {
+    if (method === undefined) return this.pendingCounts.size > 0;
+    return (this.pendingCounts.get(shortMethodName(method)) ?? 0) > 0;
+  };
+
+  protected setState(newState: State, forceNotify = false): void {
+    const changed = !Object.is(newState, this.state);
+    if (!changed && !forceNotify) return;
     this.state = newState;
     this.listeners.call(this.state);
   }
@@ -51,7 +91,8 @@ export abstract class Store<
   /** @internal */
   applyRpc(event: RpcResult): void {
     if (!this.matchesService(event)) return;
-    this.setState(this.reduceRpc(this.state, event));
+    const loadingFlipped = this.adjustPending(event, -1);
+    this.setState(this.reduceRpc(this.state, event), loadingFlipped);
   }
 
   /** @internal */
@@ -70,7 +111,23 @@ export abstract class Store<
   /** @internal */
   applySendRpc(event: RpcRequest): void {
     if (!this.matchesService(event)) return;
-    this.setState(this.reduceSendRpc(this.state, event));
+    const loadingFlipped = this.adjustPending(event, 1);
+    this.setState(this.reduceSendRpc(this.state, event), loadingFlipped);
+  }
+
+  /** @internal */
+  applyCancelRpc(event: RpcRequest): void {
+    if (!this.matchesService(event)) return;
+    const loadingFlipped = this.adjustPending(event, -1);
+    this.setState(this.reduceCancelRpc(this.state, event), loadingFlipped);
+  }
+
+  /** @internal */
+  applyDropRpc(event: RpcRequest): void {
+    if (!this.matchesService(event)) return;
+    if (this.adjustPending(event, -1)) {
+      this.listeners.call(this.state);
+    }
   }
 
   reduceRpc(state: State, _event: RpcResult): State {
@@ -78,6 +135,10 @@ export abstract class Store<
   }
 
   reduceSendRpc(state: State, _event: RpcRequest): State {
+    return state;
+  }
+
+  reduceCancelRpc(state: State, _event: RpcRequest): State {
     return state;
   }
 

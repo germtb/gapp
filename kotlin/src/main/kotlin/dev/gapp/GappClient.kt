@@ -67,8 +67,8 @@ class GappClient(
     ): Resp {
         val seqCounter = latestSeq.computeIfAbsent(method) { AtomicLong(0L) }
         val seq = seqCounter.incrementAndGet()
+        val send = GappRpcSend(method, request)
         if (stores.isNotEmpty()) {
-            val send = GappRpcSend(method, request)
             for (store in stores) {
                 store.handleSendRpc(send)
             }
@@ -79,19 +79,35 @@ class GappClient(
         val run: suspend () -> Resp = { executeCall(method, request, parser, options, timeout, startedAtNs) }
         return try {
             val resp = if (timeout > 0L) withTimeout(timeout) { run() } else run()
-            if (stores.isNotEmpty() && (!options.latestOnly || seqCounter.get() == seq)) {
-                val event = GappRpcEvent(method, request, Result.success(resp))
-                for (store in stores) {
-                    store.handleRpc(event)
+            if (stores.isNotEmpty()) {
+                if (!options.latestOnly || seqCounter.get() == seq) {
+                    val event = GappRpcEvent(method, request, Result.success(resp))
+                    for (store in stores) {
+                        store.handleRpc(event)
+                    }
+                } else {
+                    for (store in stores) {
+                        store.handleDropRpc(send)
+                    }
                 }
             }
             resp
         } catch (err: Throwable) {
             val isCallerCancel = err is CancellationException && err !is TimeoutCancellationException
-            if (!isCallerCancel && stores.isNotEmpty() && (!options.latestOnly || seqCounter.get() == seq)) {
-                val event = GappRpcEvent(method, request, Result.failure(err))
-                for (store in stores) {
-                    store.handleRpc(event)
+            if (stores.isNotEmpty()) {
+                if (isCallerCancel) {
+                    for (store in stores) {
+                        store.handleCancelRpc(send)
+                    }
+                } else if (!options.latestOnly || seqCounter.get() == seq) {
+                    val event = GappRpcEvent(method, request, Result.failure(err))
+                    for (store in stores) {
+                        store.handleRpc(event)
+                    }
+                } else {
+                    for (store in stores) {
+                        store.handleDropRpc(send)
+                    }
                 }
             }
             throw err
@@ -118,6 +134,11 @@ class GappClient(
         backoffMs: Long = 500L,
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
+        onOpen: ((GappWebSocket<In, Out>, Boolean) -> Unit)? = null,
+        onMessage: ((In) -> Unit)? = null,
+        onClose: ((Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocketState) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
     ): GappWebSocket<In, Out> {
         val trimmed = baseUrl.trimEnd('/')
         val wsBase = when {
@@ -140,6 +161,11 @@ class GappClient(
             maxBackoffMs = maxBackoffMs,
             jitter = jitter,
             httpClient = httpClient,
+            onOpen = onOpen,
+            onMessage = onMessage,
+            onClose = onClose,
+            onStateChange = onStateChange,
+            onError = onError,
             onUnauthorized = onUnauthorized,
             onStoreMessage = { msg -> emitStreamMessage(cleanMethod, initialMessage, msg) },
         )

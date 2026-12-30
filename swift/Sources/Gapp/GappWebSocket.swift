@@ -32,6 +32,11 @@ public final class GappWebSocket<
     private let headersProvider: (@Sendable () async throws -> [String: String])?
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
     private let initialMessage: Out?
+    private let onOpenCallback: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)?
+    private let onMessageCallback: (@Sendable (In) -> Void)?
+    private let onCloseCallback: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)?
+    private let onStateChangeCallback: (@Sendable (GappWebSocketState) -> Void)?
+    private let onErrorCallback: (@Sendable (Error) -> Void)?
     private let onUnauthorized: (@Sendable (GappRpcError) async -> Void)?
     private let onStoreMessage: (@Sendable (In) -> Void)?
 
@@ -73,6 +78,11 @@ public final class GappWebSocket<
         jitter: Double = 0.5,
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared,
+        onOpen: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)? = nil,
+        onMessage: (@Sendable (In) -> Void)? = nil,
+        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
+        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
+        onError: (@Sendable (Error) -> Void)? = nil,
         onUnauthorized: (@Sendable (GappRpcError) async -> Void)? = nil,
         onStoreMessage: (@Sendable (In) -> Void)? = nil
     ) {
@@ -90,19 +100,23 @@ public final class GappWebSocket<
         self.jitter = min(1.0, max(0.0, jitter))
         self.shouldReconnectClose = shouldReconnect
         self.session = session
+        self.onOpenCallback = onOpen
+        self.onMessageCallback = onMessage
+        self.onCloseCallback = onClose
+        self.onStateChangeCallback = onStateChange
+        self.onErrorCallback = onError
         self.onUnauthorized = onUnauthorized
         self.onStoreMessage = onStoreMessage
     }
 
     public var state: GappWebSocketState { withLock { $0.status } }
 
-    public func connect(
-        onMessage: (@Sendable (In) -> Void)? = nil,
-        onOpen: (@Sendable (Bool) -> Void)? = nil,
-        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
-        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
-        onError: (@Sendable (Error) -> Void)? = nil
-    ) {
+    public func connect() {
+        let onOpen = self.onOpenCallback
+        let onMessage = self.onMessageCallback
+        let onClose = self.onCloseCallback
+        let onStateChange = self.onStateChangeCallback
+        let onError = self.onErrorCallback
         let (gen, oldWs, oldLoop, oldPing, changed) = withLock { s -> (UInt64, URLSessionWebSocketTask?, Task<Void, Never>?, Task<Void, Never>?, Bool) in
             let prevStatus = s.status
             let (g, w, l, p) = s.reset(status: .connecting)
@@ -199,7 +213,7 @@ public final class GappWebSocket<
                         continue
                     }
                 }
-                onOpen?(reconnected)
+                onOpen?(self, reconnected)
                 self.startPinging(ws, gen: gen)
 
                 var receivedClose = false

@@ -37,7 +37,7 @@ export type RpcWebSocketConfig<In, Out> = {
   /** Override whether a close event is retryable (defaults to non-terminal WebSocket close codes). */
   shouldReconnect?: (info: WsCloseInfo) => boolean;
   /** Invoked each time the socket opens (`reconnected: true` after recovering from a disconnect). */
-  onOpen?: (info: { reconnected: boolean }) => void;
+  onOpen?: (info: { reconnected: boolean; ws: RpcWebSocket<In, Out> }) => void;
   onMessage?: (message: In) => void;
   onClose?: (info: WsCloseInfo) => void;
   onStateChange?: (state: WsState) => void;
@@ -280,7 +280,7 @@ export function createRpcWebSocket<In, Out>(
       hasOpenedOnce = true;
       attempt = 0;
       setState("open");
-      config.onOpen?.({ reconnected });
+      config.onOpen?.({ reconnected, ws: api });
     });
 
     ws.addEventListener("message", (event: MessageEvent) => {
@@ -322,7 +322,7 @@ export function createRpcWebSocket<In, Out>(
     });
   };
 
-  return {
+  const api: RpcWebSocket<In, Out> = {
     connect() {
       intentionalClose = false;
       hasOpenedOnce = false;
@@ -367,4 +367,5 @@ export function createRpcWebSocket<In, Out>(
     subscribe: (cb) => messageSubs.add(cb),
     subscribeState: (cb) => stateSubs.add(cb),
   };
+  return api;
 }

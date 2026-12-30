@@ -59,9 +59,15 @@ final class WsResultBox: @unchecked Sendable {
 
 final class AccountErrStore: GappStore<[String], AccountRpcEvent, Never> {
     var sendCount = 0
+    var cancelCount = 0
 
     override func reduceSendRpc(_ state: [String], _ send: GappRpcSend) -> [String] {
         sendCount += 1
+        return state
+    }
+
+    override func reduceCancelRpc(_ state: [String], _ send: GappRpcSend) -> [String] {
+        cancelCount += 1
         return state
     }
 
@@ -298,8 +304,12 @@ struct E2EClient {
             }
             let errsAfterCancel = await MainActor.run { errStore.state }
             expect(errsAfterCancel.isEmpty, "cancelled RPC must not reach GappStore, got \(errsAfterCancel)")
-            let sendsRecorded = await MainActor.run { errStore.sendCount }
+            let (sendsRecorded, cancelsRecorded, stillLoading) = await MainActor.run {
+                (errStore.sendCount, errStore.cancelCount, errStore.isLoading("Slow"))
+            }
             expect(sendsRecorded >= 4, "expected AccountErrStore to observe Account sends, got \(sendsRecorded)")
+            expect(cancelsRecorded == 1, "expected reduceCancelRpc to fire on cancel, got \(cancelsRecorded)")
+            expect(!stillLoading, "expected isLoading('Slow') == false after cancel")
 
             // C. Invalid protobuf bytes -> 400 VALIDATION_ERROR
             var invalidProtoStatus = 0
@@ -320,32 +330,37 @@ struct E2EClient {
             func requireIdentifiable<T: Identifiable>(_ item: T) -> T.ID { item.id }
             expect(requireIdentifiable(saved1.deck) == "d-1", "Identifiable id mismatch")
 
-            // D. Generated streaming RPCs (bidi Connect + server-streaming Watch with empty 0-byte request)
+            // D. Generated streaming RPCs (factory-style bidi Connect + server-streaming Watch -> GappStore)
             #if !canImport(FoundationNetworking)
-            let ws = match.connect(reconnect: false)
             let wsBox = WsResultBox()
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                ws.connect(
+                let ws = match.connect(
+                    reconnect: false,
+                    onOpen: { socket, _ in
+                        Task {
+                            try? await socket.send(.with { $0.pingTs = 12345 })
+                            try? await socket.send(.with { $0.playCardID = "brass_bolt" })
+                        }
+                    },
                     onMessage: { msg in
                         let count = wsBox.append(msg)
                         if count == 3 {
-                            ws.close()
                             cont.resume()
-                        }
-                    },
-                    onOpen: { _ in
-                        Task {
-                            try? await ws.send(.with { $0.pingTs = 12345 })
-                            try? await ws.send(.with { $0.playCardID = "brass_bolt" })
                         }
                     },
                     onError: { err in
                         if wsBox.count() < 3 {
-                            ws.close()
                             cont.resume(throwing: err)
                         }
                     }
                 )
+                ws.connect()
+                Task {
+                    while wsBox.count() < 3 {
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    ws.close()
+                }
             }
             let wsEvents = wsBox.all()
             expect(wsEvents.count == 3, "expected 3 WS events")

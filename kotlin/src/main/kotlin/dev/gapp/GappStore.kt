@@ -35,25 +35,44 @@ object RawGappRpcEventParser : GappRpcEventParser<GappRpcEvent> {
 interface GappStoreListener {
     fun handleSendRpc(send: GappRpcSend)
     fun handleRpc(event: GappRpcEvent)
+    fun handleCancelRpc(send: GappRpcSend)
+    fun handleDropRpc(send: GappRpcSend)
 }
+
+private fun shortMethodName(method: String): String =
+    method.substringAfterLast('/')
 
 /**
  * Reactive RPC-driven store matching `@gapp/client`'s `Store` model.
- * Exposes a thread-safe [StateFlow] ready for Jetpack Compose, Compose Desktop, or plain Kotlin coroutines.
+ * Exposes thread-safe [state] and per-method in-flight [loading] [StateFlow]s ready for Compose or coroutines.
  */
 open class GappStore<State, Event, Action>(
     initialState: State,
     private val parser: GappRpcEventParser<Event>,
 ) : GappStoreListener {
     private val _state = MutableStateFlow(initialState)
+    private val pendingLock = Any()
+    private val pendingCounts = HashMap<String, Int>()
+    private val _loading = MutableStateFlow<Set<String>>(emptySet())
 
     val state: StateFlow<State> = _state.asStateFlow()
 
+    /** Set of currently in-flight short RPC method names on this store. */
+    val loading: StateFlow<Set<String>> = _loading.asStateFlow()
+
     val currentState: State get() = _state.value
+
+    /** Returns true while any RPC (or a specific RPC method) on this store is in flight. */
+    fun isLoading(method: String? = null): Boolean {
+        val active = _loading.value
+        return if (method == null) active.isNotEmpty() else shortMethodName(method) in active
+    }
 
     open fun reduceSendRpc(state: State, send: GappRpcSend): State = state
 
     open fun reduceRpc(state: State, event: Event): State = state
+
+    open fun reduceCancelRpc(state: State, send: GappRpcSend): State = state
 
     open fun reduceAction(state: State, action: Action): State = state
 
@@ -61,13 +80,39 @@ open class GappStore<State, Event, Action>(
         _state.update { reduceAction(it, action) }
     }
 
+    private fun adjustPending(method: String, delta: Int) {
+        val key = shortMethodName(method)
+        synchronized(pendingLock) {
+            val prev = pendingCounts[key] ?: 0
+            val next = (prev + delta).coerceAtLeast(0)
+            if (prev == next) return
+            if (next == 0) pendingCounts.remove(key) else pendingCounts[key] = next
+            if ((prev > 0) != (next > 0)) {
+                _loading.value = pendingCounts.keys.toSet()
+            }
+        }
+    }
+
     override fun handleSendRpc(send: GappRpcSend) {
         if (!parser.handles(send.method)) return
+        adjustPending(send.method, 1)
         _state.update { reduceSendRpc(it, send) }
     }
 
     override fun handleRpc(event: GappRpcEvent) {
         val typed = parser.parse(event) ?: return
+        adjustPending(event.method, -1)
         _state.update { reduceRpc(it, typed) }
+    }
+
+    override fun handleCancelRpc(send: GappRpcSend) {
+        if (!parser.handles(send.method)) return
+        adjustPending(send.method, -1)
+        _state.update { reduceCancelRpc(it, send) }
+    }
+
+    override fun handleDropRpc(send: GappRpcSend) {
+        if (!parser.handles(send.method)) return
+        adjustPending(send.method, -1)
     }
 }

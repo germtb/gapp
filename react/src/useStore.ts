@@ -72,3 +72,12 @@ export function useStore<State, Selection = State>(
 
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }
+
+/** Subscribes to whether any RPC (or a specific RPC method) on `store` is currently in flight. */
+export function useIsLoading(
+  store: Store<any, any, any, any>,
+  method?: string,
+): boolean {
+  const getSnapshot = () => store.isLoading(method);
+  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+}

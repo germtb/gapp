@@ -5,6 +5,8 @@ type RegisteredStore = {
   applyRpc(event: any): void;
   applyRpcBatch(events: any[]): void;
   applySendRpc(event: any): void;
+  applyCancelRpc?(event: any): void;
+  applyDropRpc?(event: any): void;
 };
 
 function splitQualifiedMethod(raw: string): {
@@ -65,6 +67,18 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   dispatchSendRpc(event: RpcReq): void {
     for (const store of this.stores) {
       store.applySendRpc(event);
+    }
+  }
+
+  dispatchCancelRpc(event: RpcReq): void {
+    for (const store of this.stores) {
+      store.applyCancelRpc?.(event);
+    }
+  }
+
+  dispatchDropRpc(event: RpcReq): void {
+    for (const store of this.stores) {
+      store.applyDropRpc?.(event);
     }
   }
 

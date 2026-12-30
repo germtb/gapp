@@ -11,12 +11,19 @@ gapp provides the same reactive, RPC-driven store model on every platform — Ty
 
 Register a store with `client.register(store)` and it automatically observes every RPC executed on that client — unary calls, route loads, preloads, and incoming [WebSocket](/docs/websockets) stream frames — keeping every screen in sync without manual callback plumbing.
 
-## Lifecycle
+## Lifecycle and automatic loading
 
-Every store implements up to three pure reducers:
+Every store tracks in-flight RPC counts automatically per method — handling concurrent calls, errors, timeouts, stale `latestOnly` drops, and manual cancellation without hand-written `loading` booleans:
 
-- **`reduceSendRpc(state, send)`** — runs immediately before a matching unary RPC starts (e.g. set `loading = true`).
-- **`reduceRpc(state, event)`** — runs when a matching unary RPC settles or a streaming RPC receives a protobuf frame, with a generated `<Service>RpcEvent` union (explicit caller cancellations are filtered out; timeouts and server errors are delivered).
+- **Web**: `taskStore.isLoading()` / `taskStore.isLoading("CreateTask")` (or `useIsLoading(taskStore, "CreateTask")` in React).
+- **Swift**: `taskStore.isLoading()` / `taskStore.isLoading("CreateTask")` (tracked directly by SwiftUI `Observation`).
+- **Kotlin**: `val loading by taskStore.loading.collectAsState()` (`Set<String>` of active method names) or `taskStore.isLoading("CreateTask")`.
+
+For custom state updates, stores provide four optional pure reducers:
+
+- **`reduceRpc(state, event)`** — runs when a matching unary RPC settles or a streaming RPC receives a protobuf frame, with a generated `<Service>RpcEvent` union (caller cancellations are filtered out; timeouts and server errors are delivered).
+- **`reduceSendRpc(state, send)`** — runs immediately before a matching unary RPC starts.
+- **`reduceCancelRpc(state, send)`** — runs if a caller explicitly cancels an in-flight RPC.
 - **`reduceAction(state, action)`** — handles local UI state transitions triggered via `store.dispatch(action)`.
 
 Call `client.unregister(store)` when tearing down screen-scoped stores. Pass `latestOnly: true` in per-call options on rapid queries (such as search-as-you-type) to drop stale out-of-order responses before they reach stores.
@@ -25,7 +32,7 @@ Call `client.unregister(store)` when tearing down screen-scoped stores. Pass `la
 
 ### Web
 
-`gapp codegen` emits a `<Service>RpcEvent` union in `generated/preload.ts` covering both unary and streaming RPCs on each service:
+`gapp codegen` emits a `<Service>RpcEvent` union in `generated/preload.ts` covering both unary and streaming RPCs on each service. The optional second argument to `Store` is type-checked against that union's literal service name so typos fail at compile time:
 
 ```ts
 import { Store } from "@gapp/client";
@@ -33,60 +40,46 @@ import { client } from "../client";
 import type { TasksRpcEvent } from "../generated/preload";
 import type { Task } from "../generated/tasks";
 
-type TaskState = { tasks: Task[]; loading: boolean };
+type TaskState = { tasks: Task[] };
 
 class TaskStore extends Store<TaskState, TasksRpcEvent> {
-  reduceSendRpc(state: TaskState): TaskState {
-    return { ...state, loading: true };
-  }
-
   reduceRpc(state: TaskState, event: TasksRpcEvent): TaskState {
-    if (!event.result.ok) return { ...state, loading: false };
+    if (!event.result.ok) return state;
     switch (event.method) {
       case "ListTasks":
-        return { tasks: event.result.value.tasks, loading: false };
+        return { tasks: event.result.value.tasks };
       case "CreateTask": {
         const created = event.result.value.task;
-        return {
-          loading: false,
-          tasks: created ? [created, ...state.tasks] : state.tasks,
-        };
+        return { tasks: created ? [created, ...state.tasks] : state.tasks };
       }
       default:
-        return { ...state, loading: false };
+        return state;
     }
   }
 }
 
 export const taskStore = client.register(
-  new TaskStore({ tasks: [], loading: false }, "app.tasks.Tasks"),
+  new TaskStore({ tasks: [] }, "app.tasks.Tasks"),
 );
-// Passing the service name filters out unrelated services (omit it for a multi-service store).
-// In React: const { tasks, loading } = useStore(taskStore);
+// In React:
+// const { tasks } = useStore(taskStore);
+// const creating = useIsLoading(taskStore, "CreateTask");
 ```
 
 ### Swift
 
-`gapp codegen` emits a typed `<Service>RpcEvent` enum per service. `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so SwiftUI views track `taskStore.state` directly and unrelated service RPCs never trigger redraws:
+`gapp codegen` emits a typed `<Service>RpcEvent` enum per service. `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so SwiftUI views track `taskStore.state` and `taskStore.isLoading()` directly:
 
 ```swift
 import Gapp
 
 struct TaskState {
     var tasks: [App_Tasks_Task] = []
-    var loading = false
 }
 
 final class TaskStore: GappStore<TaskState, TasksRpcEvent, Never> {
-    override func reduceSendRpc(_ state: TaskState, _ send: GappRpcSend) -> TaskState {
-        var next = state
-        next.loading = true
-        return next
-    }
-
     override func reduceRpc(_ state: TaskState, _ event: TasksRpcEvent) -> TaskState {
         var next = state
-        next.loading = false
         switch event {
         case .listTasks(_, .success(let res)):
             next.tasks = res.tasks
@@ -100,43 +93,42 @@ final class TaskStore: GappStore<TaskState, TasksRpcEvent, Never> {
 }
 
 let taskStore = client.register(TaskStore(initialState: TaskState()))
-// In SwiftUI: ForEach(taskStore.state.tasks) { ... }
+// In SwiftUI:
+// ForEach(taskStore.state.tasks) { ... }
+// if taskStore.isLoading("CreateTask") { ProgressView() }
 ```
 
 ### Kotlin
 
-`gapp codegen` emits a `sealed interface <Service>RpcEvent` with a `GappRpcEventParser` companion. `GappStore` exposes a thread-safe `StateFlow<State>` ready for Jetpack Compose, Compose Desktop, or plain coroutines:
+`gapp codegen` emits a `sealed interface <Service>RpcEvent` with a `GappRpcEventParser` companion. `GappStore` exposes thread-safe `state` and `loading` `StateFlow`s ready for Jetpack Compose, Compose Desktop, or plain coroutines:
 
 ```kotlin
-import dev.gapp.GappRpcSend
 import dev.gapp.GappStore
 
-data class TaskState(val tasks: List<Task> = emptyList(), val loading: Boolean = false)
+data class TaskState(val tasks: List<Task> = emptyList())
 
 class TaskStore : GappStore<TaskState, TasksRpcEvent, Nothing>(
     initialState = TaskState(),
     parser = TasksRpcEvent,
 ) {
-    override fun reduceSendRpc(state: TaskState, send: GappRpcSend) =
-        state.copy(loading = true)
-
     override fun reduceRpc(state: TaskState, event: TasksRpcEvent): TaskState = when (event) {
         is TasksRpcEvent.ListTasks -> event.result.fold(
-            onSuccess = { state.copy(tasks = it.tasksList, loading = false) },
-            onFailure = { state.copy(loading = false) },
+            onSuccess = { state.copy(tasks = it.tasksList) },
+            onFailure = { state },
         )
         is TasksRpcEvent.CreateTask -> event.result.fold(
             onSuccess = {
-                val tasks = if (it.hasTask()) listOf(it.task) + state.tasks else state.tasks
-                state.copy(tasks = tasks, loading = false)
+                if (it.hasTask()) state.copy(tasks = listOf(it.task) + state.tasks) else state
             },
-            onFailure = { state.copy(loading = false) },
+            onFailure = { state },
         )
     }
 }
 
 val taskStore = client.register(TaskStore())
-// In Compose: val state by taskStore.state.collectAsState()
+// In Compose:
+// val state by taskStore.state.collectAsState()
+// val loading by taskStore.loading.collectAsState()
 ```
 
 For multi-service stores on Swift or Kotlin, pass raw `GappRpcEvent` as the `Event` type (`RawGappRpcEventParser` in Kotlin).

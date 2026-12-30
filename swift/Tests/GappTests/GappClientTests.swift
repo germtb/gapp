@@ -168,16 +168,14 @@ final class GappWebSocketTests: XCTestCase {
                 }
             },
             handshakeTimeoutMs: 50,
-            reconnect: false
-        )
-        ws.connect(
-            onMessage: { _ in },
+            reconnect: false,
             onStateChange: { st in
                 _ = states.append(st)
                 if st == .closed { closedExp.fulfill() }
             },
             onError: { err in _ = errs.append(err) }
         )
+        ws.connect()
         await fulfillment(of: [closedExp], timeout: 1.5)
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.20)
         XCTAssertEqual(ws.state, .closed)
@@ -205,15 +203,13 @@ final class GappWebSocketTests: XCTestCase {
                 reconnect: true,
                 maxReconnectAttempts: 3,
                 backoffMs: 50,
-                onUnauthorized: { err in _ = unauthErrors.append(err) }
-            )
-            ws.connect(
-                onMessage: { _ in },
-                onOpen: { r in _ = opened.append(r) },
+                onOpen: { _, r in _ = opened.append(r) },
                 onStateChange: { st in
                     if st == .closed { closedExp.fulfill() }
-                }
+                },
+                onUnauthorized: { err in _ = unauthErrors.append(err) }
             )
+            ws.connect()
             await fulfillment(of: [closedExp], timeout: 3.0)
             XCTAssertTrue(opened.all().isEmpty, "unauthenticated WS must never open")
             XCTAssertEqual(unauthErrors.all().first?.code, .unauthenticated)
@@ -236,29 +232,28 @@ final class GappWebSocketTests: XCTestCase {
                 maxReconnectAttempts: 5,
                 backoffMs: 50,
                 maxBackoffMs: 150,
-                jitter: 0.5
-            )
-            ws.connect(
+                jitter: 0.5,
+                onOpen: { socket, reconnected in
+                    _ = openFlags.append(reconnected)
+                    Task {
+                        if !reconnected {
+                            // First connection: echo then ask server to drop socket abruptly
+                            try? await socket.send(.with { $0.value = "hello-1" })
+                            try? await socket.send(.with { $0.value = "drop-now" })
+                        } else {
+                            // Reconnected session: prove new frames deliver cleanly
+                            try? await socket.send(.with { $0.value = "after-reconnect" })
+                        }
+                    }
+                },
                 onMessage: { msg in
                     _ = received.append(msg.value)
                     if msg.value == "echo:after-reconnect" {
                         reconnectedExp.fulfill()
                     }
-                },
-                onOpen: { reconnected in
-                    _ = openFlags.append(reconnected)
-                    Task {
-                        if !reconnected {
-                            // First connection: echo then ask server to drop socket abruptly
-                            try? await ws.send(.with { $0.value = "hello-1" })
-                            try? await ws.send(.with { $0.value = "drop-now" })
-                        } else {
-                            // Reconnected session: prove new frames deliver cleanly
-                            try? await ws.send(.with { $0.value = "after-reconnect" })
-                        }
-                    }
                 }
             )
+            ws.connect()
             await fulfillment(of: [reconnectedExp], timeout: 5.0)
             ws.close()
             XCTAssertEqual(ws.state, .closed)
@@ -276,35 +271,32 @@ final class GappWebSocketTests: XCTestCase {
 
         // 3. Rapid connect / close / connect sequences suppress all stale callbacks
         do {
-            let staleHits = LockedList<String>()
+            let openCount = LockedList<Bool>()
             let finalExp = expectation(description: "final generation received reply")
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
                 tokenProvider: { "valid-tok" },
-                reconnect: false
-            )
-
-            for i in 0 ..< 4 {
-                ws.connect(
-                    onMessage: { msg in _ = staleHits.append("stale-\(i):\(msg.value)") },
-                    onOpen: { _ in _ = staleHits.append("stale-open-\(i)") }
-                )
-                ws.close()
-            }
-
-            ws.connect(
+                reconnect: false,
+                onOpen: { socket, _ in
+                    _ = openCount.append(true)
+                    Task { try? await socket.send(.with { $0.value = "final-gen" }) }
+                },
                 onMessage: { msg in
                     if msg.value == "echo:final-gen" {
                         finalExp.fulfill()
                     }
-                },
-                onOpen: { _ in
-                    Task { try? await ws.send(.with { $0.value = "final-gen" }) }
                 }
             )
+
+            for _ in 0 ..< 4 {
+                ws.connect()
+                ws.close()
+            }
+
+            ws.connect()
             await fulfillment(of: [finalExp], timeout: 4.0)
             ws.close()
-            XCTAssertTrue(staleHits.all().isEmpty, "stale callbacks leaked: \(staleHits.all())")
+            XCTAssertEqual(openCount.all().count, 1, "stale connect generations leaked: \(openCount.all().count)")
         }
     }
 }

@@ -103,7 +103,7 @@ const sub = client.streams.Chat.Watch({ roomId: "lobby" });
 sub.connect();
 
 const ws = client.streams.Chat.Connect({
-  onOpen: ({ reconnected }) => {
+  onOpen: ({ ws, reconnected }) => {
     if (reconnected) ws.send({ resync: {} });
   },
 });
@@ -122,10 +122,10 @@ let chat = ChatClient(client: client)
 let sub = chat.watch(.with { $0.roomID = "lobby" })
 sub.connect()
 
-let ws = chat.connect()
-ws.connect(onOpen: { reconnected in
+let ws = chat.connect(onOpen: { ws, reconnected in
     if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
 })
+ws.connect()
 ws.probe() // wake reconnect immediately on foreground resume or network switch
 
 // On teardown / logout:
@@ -141,10 +141,10 @@ val chat = ChatClient(client)
 val sub = chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())
 sub.connect()
 
-val ws = chat.connect()
-ws.connect(onOpen = { reconnected ->
+val ws = chat.connect(onOpen = { ws, reconnected ->
     if (reconnected) ws.send(resyncEvent)
 })
+ws.connect()
 ws.probe() // wake reconnect immediately on foreground resume or network switch
 
 // On teardown / logout:
@@ -152,7 +152,7 @@ ws.close()
 sub.close()
 ```
 
-`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional callbacks across all clients.
+`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional factory options across all clients.
 
 ## Reliability, auth, and tuning
 

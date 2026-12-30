@@ -1,4 +1,4 @@
-export { useStore, shallowEqual } from "./useStore";
+export { useStore, useIsLoading, shallowEqual } from "./useStore";
 export { useCurrentRoute } from "./useCurrentRoute";
 export { useIsNavigating } from "./useIsNavigating";
 export {

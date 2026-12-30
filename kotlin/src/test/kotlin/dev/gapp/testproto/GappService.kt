@@ -7,6 +7,7 @@ import dev.gapp.GappClient
 import dev.gapp.GappRpcEvent
 import dev.gapp.GappRpcEventParser
 import dev.gapp.GappWebSocket
+import dev.gapp.GappWebSocketState
 
 sealed interface EchoRpcEvent {
     data class Say(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
@@ -83,6 +84,11 @@ class EchoClient(val client: GappClient) {
         backoffMs: Long = 500L,
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
+        onOpen: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Boolean) -> Unit)? = null,
+        onMessage: ((dev.gapp.testproto.EchoMsg) -> Unit)? = null,
+        onClose: ((Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocketState) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Connect",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -93,6 +99,11 @@ class EchoClient(val client: GappClient) {
         backoffMs = backoffMs,
         maxBackoffMs = maxBackoffMs,
         jitter = jitter,
+        onOpen = onOpen,
+        onMessage = onMessage,
+        onClose = onClose,
+        onStateChange = onStateChange,
+        onError = onError,
     )
 
     fun watch(
@@ -104,6 +115,11 @@ class EchoClient(val client: GappClient) {
         backoffMs: Long = 500L,
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
+        onOpen: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Boolean) -> Unit)? = null,
+        onMessage: ((dev.gapp.testproto.EchoMsg) -> Unit)? = null,
+        onClose: ((Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocketState) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Watch",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -115,6 +131,11 @@ class EchoClient(val client: GappClient) {
         backoffMs = backoffMs,
         maxBackoffMs = maxBackoffMs,
         jitter = jitter,
+        onOpen = onOpen,
+        onMessage = onMessage,
+        onClose = onClose,
+        onStateChange = onStateChange,
+        onError = onError,
     )
 
 }

@@ -99,6 +99,7 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 	}
 	if hasStreams {
 		b.WriteString("import dev.gapp.GappWebSocket\n")
+		b.WriteString("import dev.gapp.GappWebSocketState\n")
 	}
 
 	for _, svc := range services {
@@ -157,13 +158,13 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 				))
 			} else if m.bidi {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n    )\n\n",
-					m.kotlinName, m.outType, m.inType, qualified, m.outType,
+					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((%s) -> Unit)? = null,\n        onClose: ((Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocketState) -> Unit)? = null,\n        onError: ((Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
+					m.kotlinName, m.outType, m.inType, m.outType, m.outType, m.inType, qualified, m.outType,
 				))
 			} else {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n    )\n\n",
-					m.kotlinName, m.inType, m.inType, m.outType, m.inType, qualified, m.outType,
+					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((%s) -> Unit)? = null,\n        onClose: ((Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocketState) -> Unit)? = null,\n        onError: ((Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
+					m.kotlinName, m.inType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, qualified, m.outType,
 				))
 			}
 		}

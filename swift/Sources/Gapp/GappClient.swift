@@ -113,9 +113,9 @@ public final class GappClient: @unchecked Sendable {
         options: GappCallOptions = .init()
     ) async throws -> Resp {
         let seq = nextMethodSeq(method)
+        let send = GappRpcSend(method: method, request: request)
         let sendStores = snapshotStores()
         if !sendStores.isEmpty {
-            let send = GappRpcSend(method: method, request: request)
             await MainActor.run {
                 for store in sendStores {
                     store.handleSendRpc(send)
@@ -127,13 +127,19 @@ public final class GappClient: @unchecked Sendable {
             let reqData = try request.serializedData()
             let respData = try await callRaw(method, body: reqData, options: options)
             let resp = try Resp(serializedBytes: respData)
-            if !options.latestOnly || isLatestSeq(method, seq: seq) {
-                let recvStores = snapshotStores()
-                if !recvStores.isEmpty {
+            let recvStores = snapshotStores()
+            if !recvStores.isEmpty {
+                if !options.latestOnly || isLatestSeq(method, seq: seq) {
                     let event = GappRpcEvent(method: method, request: request, result: .success(resp))
                     await MainActor.run {
                         for store in recvStores {
                             store.handleRpc(event)
+                        }
+                    }
+                } else {
+                    await MainActor.run {
+                        for store in recvStores {
+                            store.handleDropRpc(send)
                         }
                     }
                 }
@@ -141,13 +147,25 @@ public final class GappClient: @unchecked Sendable {
             return resp
         } catch {
             let isCancelled = (error is CancellationError) || ((error as? URLError)?.code == .cancelled)
-            if !isCancelled && (!options.latestOnly || isLatestSeq(method, seq: seq)) {
-                let recvStores = snapshotStores()
-                if !recvStores.isEmpty {
+            let recvStores = snapshotStores()
+            if !recvStores.isEmpty {
+                if isCancelled {
+                    await MainActor.run {
+                        for store in recvStores {
+                            store.handleCancelRpc(send)
+                        }
+                    }
+                } else if !options.latestOnly || isLatestSeq(method, seq: seq) {
                     let event = GappRpcEvent(method: method, request: request, result: .failure(error))
                     await MainActor.run {
                         for store in recvStores {
                             store.handleRpc(event)
+                        }
+                    }
+                } else {
+                    await MainActor.run {
+                        for store in recvStores {
+                            store.handleDropRpc(send)
                         }
                     }
                 }
@@ -320,7 +338,12 @@ public final class GappClient: @unchecked Sendable {
         maxReconnectAttempts: Int? = nil,
         backoffMs: Int = 500,
         maxBackoffMs: Int = 15_000,
-        jitter: Double = 0.5
+        jitter: Double = 0.5,
+        onOpen: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)? = nil,
+        onMessage: (@Sendable (In) -> Void)? = nil,
+        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
+        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
+        onError: (@Sendable (Error) -> Void)? = nil
     ) -> GappWebSocket<In, Out> {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
         if comps.scheme == "https" {
@@ -348,6 +371,11 @@ public final class GappClient: @unchecked Sendable {
             maxBackoffMs: maxBackoffMs,
             jitter: jitter,
             session: session,
+            onOpen: onOpen,
+            onMessage: onMessage,
+            onClose: onClose,
+            onStateChange: onStateChange,
+            onError: onError,
             onUnauthorized: onUnauthorized,
             onStoreMessage: { [weak self] msg in
                 self?.emitStreamMessage(cleanMethod, request: initialMessage, message: msg)

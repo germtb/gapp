@@ -52,6 +52,11 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private val shouldReconnect: ((Int) -> Boolean)? = null,
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val onOpen: ((GappWebSocket<In, Out>, Boolean) -> Unit)? = null,
+    private val onMessage: ((In) -> Unit)? = null,
+    private val onClose: ((Int, String) -> Unit)? = null,
+    private val onStateChange: ((GappWebSocketState) -> Unit)? = null,
+    private val onError: ((Throwable) -> Unit)? = null,
     private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
     private val onStoreMessage: ((In) -> Unit)? = null,
 ) {
@@ -72,13 +77,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     var state: GappWebSocketState = GappWebSocketState.CLOSED
         private set
 
-    fun connect(
-        onMessage: ((In) -> Unit)? = null,
-        onOpen: ((reconnected: Boolean) -> Unit)? = null,
-        onClose: ((code: Int, reason: String) -> Unit)? = null,
-        onStateChange: ((GappWebSocketState) -> Unit)? = null,
-        onError: ((Throwable) -> Unit)? = null,
-    ) {
+    fun connect() {
         val gen: Long
         val prevSocket: WebSocket?
         val prevJob: Job?
@@ -173,7 +172,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                     attempt = 0
                     transition(GappWebSocketState.OPEN, gen, onStateChange)
                     initialMessage?.let { ws.send(it.toByteArray().toByteString()) }
-                    onOpen?.invoke(reconnected)
+                    onOpen?.invoke(this@GappWebSocket, reconnected)
 
                     val (closeCode, closeReason, cleanClose) = closedSignal.await()
                     synchronized(lock) { if (socket === ws) socket = null }

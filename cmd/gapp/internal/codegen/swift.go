@@ -232,22 +232,22 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			} else if m.bidi {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
-					vis, m.swiftName, m.outType, m.inType,
+					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (%s) -> Void)? = nil,\n        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.outType, m.inType, m.outType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter)\n",
+					"        return client.webSocket(%q, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter, onOpen: onOpen, onMessage: onMessage, onClose: onClose, onStateChange: onStateChange, onError: onError)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")
 			} else {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
-					vis, m.swiftName, m.inType, m.outType, m.inType,
+					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (%s) -> Void)? = nil,\n        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, initialMessage: request, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter)\n",
+					"        return client.webSocket(%q, initialMessage: request, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter, onOpen: onOpen, onMessage: onMessage, onClose: onClose, onStateChange: onStateChange, onError: onError)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")
