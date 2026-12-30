@@ -140,6 +140,7 @@ class GappClient(
             maxBackoffMs = maxBackoffMs,
             jitter = jitter,
             httpClient = httpClient,
+            onUnauthorized = onUnauthorized,
             onStoreMessage = { msg -> emitStreamMessage(cleanMethod, initialMessage, msg) },
         )
     }

@@ -192,9 +192,11 @@ class GappClientTest {
         if (baseUrl.isNullOrBlank()) return@runBlocking
         val serverName = System.getenv("GAPP_TEST_SERVER_NAME")?.ifBlank { null } ?: "go"
 
+        var wsUnauthorized = 0
         val client = GappClient(
             baseUrl = baseUrl,
             tokenProvider = { "valid-tok" },
+            onUnauthorized = { wsUnauthorized++ },
         )
         val api = EchoClient(client)
 
@@ -233,6 +235,7 @@ class GappClientTest {
         assertEquals(4401, withTimeout(5_000) { gotClosed.await() })
         delay(50)
         assertEquals(GappWebSocketState.CLOSED, ws.state)
+        assertEquals(1, wsUnauthorized)
         ws.close()
 
         // 3. Live server-streaming WebSocket -> GappStore dispatch automatically (no onMessage callback!)

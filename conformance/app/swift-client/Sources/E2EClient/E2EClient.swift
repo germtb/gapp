@@ -100,7 +100,7 @@ struct E2EClient {
             baseURL: baseURL,
             timeoutMs: 5_000,
             tokenProvider: { box.getToken() },
-            onUnauthorized: { box.incUnauth() }
+            onUnauthorized: { _ in box.incUnauth() }
         )
 
         let account = AccountClient(client: client)

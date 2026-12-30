@@ -83,7 +83,10 @@ export function createRpcProxy<T extends object>(
     } else {
       activeCalls.set(seqKey, { latest: seq, count: 1 });
     }
-    const dropStale = shouldDropStale(prop, callOpts?.suppressStale);
+    const dropStale = shouldDropStale(
+      prop,
+      callOpts?.callOptions?.latestOnly ?? callOpts?.suppressStale,
+    );
 
     const effectiveSignal = mergeAbortSignals(
       callOpts?.signal,

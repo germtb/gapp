@@ -88,7 +88,7 @@ final class GappClientTests: XCTestCase {
         let client = GappClient(
             baseURL: baseURL,
             defaultHeaders: { ["X-User": "swift-ios"] },
-            onUnauthorized: { await unauthFlag.mark() }
+            onUnauthorized: { _ in await unauthFlag.mark() }
         )
 
         // 1. Typed protobuf round-trip: POST /rpc/Echo
@@ -107,7 +107,7 @@ final class GappClientTests: XCTestCase {
         // 3. Unauthenticated RPC triggers GappRpcError(.unauthenticated) + onUnauthorized hook
         let unauthClient = GappClient(
             baseURL: baseURL,
-            onUnauthorized: { await unauthFlag.mark() }
+            onUnauthorized: { _ in await unauthFlag.mark() }
         )
         do {
             let _: Google_Protobuf_StringValue = try await unauthClient.call(
@@ -193,9 +193,10 @@ final class GappWebSocketTests: XCTestCase {
             throw XCTSkip("GAPP_TEST_WS_URL not set")
         }
 
-        // 1. Failed authentication -> terminal closed, never opens
+        // 1. Failed authentication -> terminal closed, never opens, fires onUnauthorized
         do {
             let opened = LockedList<Bool>()
+            let unauthErrors = LockedList<GappRpcError>()
             let closedExp = expectation(description: "unauth closed")
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
@@ -203,7 +204,8 @@ final class GappWebSocketTests: XCTestCase {
                 handshakeTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 3,
-                backoffMs: 50
+                backoffMs: 50,
+                onUnauthorized: { err in _ = unauthErrors.append(err) }
             )
             ws.connect(
                 onMessage: { _ in },
@@ -214,6 +216,7 @@ final class GappWebSocketTests: XCTestCase {
             )
             await fulfillment(of: [closedExp], timeout: 3.0)
             XCTAssertTrue(opened.all().isEmpty, "unauthenticated WS must never open")
+            XCTAssertEqual(unauthErrors.all().first?.code, .unauthenticated)
             ws.close()
         }
 

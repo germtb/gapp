@@ -32,6 +32,7 @@ public final class GappWebSocket<
     private let headersProvider: (@Sendable () async throws -> [String: String])?
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
     private let initialMessage: Out?
+    private let onUnauthorized: (@Sendable (GappRpcError) async -> Void)?
     private let onStoreMessage: (@Sendable (In) -> Void)?
 
     private struct State {
@@ -72,6 +73,7 @@ public final class GappWebSocket<
         jitter: Double = 0.5,
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared,
+        onUnauthorized: (@Sendable (GappRpcError) async -> Void)? = nil,
         onStoreMessage: (@Sendable (In) -> Void)? = nil
     ) {
         self.url = url
@@ -88,6 +90,7 @@ public final class GappWebSocket<
         self.jitter = min(1.0, max(0.0, jitter))
         self.shouldReconnectClose = shouldReconnect
         self.session = session
+        self.onUnauthorized = onUnauthorized
         self.onStoreMessage = onStoreMessage
     }
 
@@ -160,6 +163,14 @@ public final class GappWebSocket<
                 } catch {
                     let failure = error as? HandshakeFailure
                     if self.isCurrent(gen) { onError?(failure?.underlying ?? error) }
+                    if failure?.httpStatus == 401, self.isCurrent(gen), let onUnauthorized = self.onUnauthorized {
+                        let err = GappRpcError(
+                            code: .unauthenticated,
+                            message: (failure?.underlying ?? error).localizedDescription,
+                            httpStatus: 401
+                        )
+                        await onUnauthorized(err)
+                    }
                     if failure?.httpStatus == 401 || failure?.httpStatus == 403 || !self.canRetry(attempt: attempt, gen: gen) {
                         break
                     }
@@ -214,6 +225,14 @@ public final class GappWebSocket<
                                 receivedClose = true
                                 let reason = ws.closeReason.flatMap { String(data: $0, encoding: .utf8) }
                                 onClose?(code, reason)
+                                if code.rawValue == 4401, let onUnauthorized = self.onUnauthorized {
+                                    let err = GappRpcError(
+                                        code: .unauthenticated,
+                                        message: reason?.isEmpty == false ? reason! : "WebSocket unauthorized",
+                                        httpStatus: 401
+                                    )
+                                    await onUnauthorized(err)
+                                }
                             } else {
                                 onError?(error)
                             }

@@ -34,7 +34,7 @@ public final class GappClient: @unchecked Sendable {
     private let session: URLSession
     private let tokenProvider: (@Sendable () async -> String?)?
     private let defaultHeaders: (@Sendable () async -> [String: String])?
-    private let onUnauthorized: (@Sendable () async -> Void)?
+    private let onUnauthorized: (@Sendable (GappRpcError) async -> Void)?
 
     private let storeLock = NSLock()
     private var stores: [any GappStoreProtocol] = []
@@ -47,7 +47,7 @@ public final class GappClient: @unchecked Sendable {
         session: URLSession? = nil,
         tokenProvider: (@Sendable () async -> String?)? = nil,
         defaultHeaders: (@Sendable () async -> [String: String])? = nil,
-        onUnauthorized: (@Sendable () async -> Void)? = nil
+        onUnauthorized: (@Sendable (GappRpcError) async -> Void)? = nil
     ) {
         self.baseURL = baseURL
         self.rpcPath = rpcPath
@@ -215,7 +215,7 @@ public final class GappClient: @unchecked Sendable {
         guard (200 ..< 300).contains(http.statusCode) else {
             let rpcErr = parseError(data: data, response: http)
             if !options.skipAuth && (http.statusCode == 401 || rpcErr.is(.unauthenticated)), let onUnauthorized {
-                await onUnauthorized()
+                await onUnauthorized(rpcErr)
             }
             throw rpcErr
         }
@@ -348,6 +348,7 @@ public final class GappClient: @unchecked Sendable {
             maxBackoffMs: maxBackoffMs,
             jitter: jitter,
             session: session,
+            onUnauthorized: onUnauthorized,
             onStoreMessage: { [weak self] msg in
                 self?.emitStreamMessage(cleanMethod, request: initialMessage, message: msg)
             }

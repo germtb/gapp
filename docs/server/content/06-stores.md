@@ -58,7 +58,10 @@ class TaskStore extends Store<TaskState, TasksRpcEvent> {
   }
 }
 
-export const taskStore = client.register(new TaskStore({ tasks: [], loading: false }));
+export const taskStore = client.register(
+  new TaskStore({ tasks: [], loading: false }, "app.tasks.Tasks"),
+);
+// Passing the service name filters out unrelated services (omit it for a multi-service store).
 // In React: const { tasks, loading } = useStore(taskStore);
 ```
 

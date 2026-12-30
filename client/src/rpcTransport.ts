@@ -12,6 +12,8 @@ export type RpcCallOptions = FetchInitPassthrough & {
   signal?: AbortSignal;
   /** Skip transport-level auth (`authToken` and default `Authorization` header) and suppress `onUnauthorized`. */
   skipAuth?: boolean;
+  /** Drop stale out-of-order responses for the same method before dispatching to stores. */
+  latestOnly?: boolean;
   /** Additional per-call HTTP headers merged on top of transport-level headers. */
   headers?: Record<string, string>;
 };
@@ -166,6 +168,7 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
         timeoutMs: callTimeoutMs,
         signal: callerSignal,
         skipAuth: callSkipAuth,
+        latestOnly: _latestOnly,
         headers: callHeaders,
         credentials: callCredentials,
         [RPC_SILENT]: silentFlag,

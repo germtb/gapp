@@ -52,6 +52,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private val shouldReconnect: ((Int) -> Boolean)? = null,
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
     private val onStoreMessage: ((In) -> Unit)? = null,
 ) {
     // Shares the caller's connection/dispatcher pool while applying WebSocket ping keepalive
@@ -106,8 +107,9 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                 )
 
                 val openSignal = CompletableDeferred<WebSocket>()
-                val closedSignal = CompletableDeferred<Pair<Int?, Boolean>>()
+                val closedSignal = CompletableDeferred<Triple<Int?, String, Boolean>>()
                 var retryable = true
+                var unauthorizedReason: String? = null
 
                 try {
                     // Single end-to-end handshake budget covering token/headers + HTTP 101 upgrade
@@ -137,19 +139,22 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
 
                             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                                 if (isCurrent(gen)) onClose?.invoke(code, reason)
-                                closedSignal.complete(code to true)
+                                closedSignal.complete(Triple(code, reason, true))
                             }
 
                             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                                 val httpCode = response?.code
-                                if (httpCode == 401 || httpCode == 403) {
+                                if (httpCode == 401) {
+                                    retryable = false
+                                    unauthorizedReason = response.message.ifEmpty { t.message ?: "WebSocket unauthorized" }
+                                } else if (httpCode == 403) {
                                     retryable = false
                                 }
                                 if (!openSignal.isCompleted) {
                                     openSignal.completeExceptionally(t)
                                 } else {
                                     if (isCurrent(gen)) onError?.invoke(t)
-                                    closedSignal.complete(null to false)
+                                    closedSignal.complete(Triple(null, "", false))
                                 }
                             }
                         })
@@ -170,9 +175,20 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                     initialMessage?.let { ws.send(it.toByteArray().toByteString()) }
                     onOpen?.invoke(reconnected)
 
-                    val (closeCode, cleanClose) = closedSignal.await()
+                    val (closeCode, closeReason, cleanClose) = closedSignal.await()
                     synchronized(lock) { if (socket === ws) socket = null }
                     if (!isCurrent(gen)) break
+
+                    if (cleanClose && closeCode == 4401) {
+                        onUnauthorized?.invoke(
+                            GappRpcException(
+                                code = GappErrorCode.UNAUTHENTICATED,
+                                rawCode = "UNAUTHENTICATED",
+                                message = closeReason.ifEmpty { "WebSocket unauthorized" },
+                                httpStatus = 401,
+                            ),
+                        )
+                    }
 
                     val allowReconnect = if (cleanClose && closeCode != null) {
                         shouldReconnect?.invoke(closeCode) ?: isDefaultRetryable(closeCode)
@@ -189,7 +205,19 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                             socket = null
                         }
                     }
-                    if (isCurrent(gen)) onError?.invoke(e)
+                    if (isCurrent(gen)) {
+                        onError?.invoke(e)
+                        unauthorizedReason?.let { msg ->
+                            onUnauthorized?.invoke(
+                                GappRpcException(
+                                    code = GappErrorCode.UNAUTHENTICATED,
+                                    rawCode = "UNAUTHENTICATED",
+                                    message = msg,
+                                    httpStatus = 401,
+                                ),
+                            )
+                        }
+                    }
                     if (!retryable || !canRetry(attempt)) break
                 }
 

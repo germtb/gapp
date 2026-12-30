@@ -33,7 +33,7 @@ let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
     timeoutMs: 15_000,
     tokenProvider: { KeychainStore.loadToken() },
-    onUnauthorized: { await signOut() }
+    onUnauthorized: { _ in await signOut() }
 )
 let tasks = TasksClient(client: client)
 ```

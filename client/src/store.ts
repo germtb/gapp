@@ -12,11 +12,24 @@ export abstract class Store<
   Action = never,
   RpcRequest = unknown,
 > {
+  readonly service?: string;
   protected state: State;
   private listeners = createCallbackSet<State>();
 
-  constructor(initialState: State) {
+  constructor(initialState: State, service?: string) {
     this.state = initialState;
+    if (service !== undefined) {
+      this.service = service;
+    }
+  }
+
+  private matchesService(event: unknown): boolean {
+    if (!this.service) return true;
+    if (typeof event !== "object" || event === null) return false;
+    const e = event as { service?: string; fullMethod?: string };
+    if (e.service !== undefined) return e.service === this.service;
+    if (e.fullMethod !== undefined) return e.fullMethod.startsWith(this.service + "/");
+    return false;
   }
 
   getState = (): State => this.state;
@@ -37,20 +50,26 @@ export abstract class Store<
 
   /** @internal */
   applyRpc(event: RpcResult): void {
+    if (!this.matchesService(event)) return;
     this.setState(this.reduceRpc(this.state, event));
   }
 
   /** @internal */
   applyRpcBatch(events: RpcResult[]): void {
     let next = this.state;
+    let matched = false;
     for (let i = 0; i < events.length; i++) {
-      next = this.reduceRpc(next, events[i]!);
+      const ev = events[i]!;
+      if (!this.matchesService(ev)) continue;
+      matched = true;
+      next = this.reduceRpc(next, ev);
     }
-    this.setState(next);
+    if (matched) this.setState(next);
   }
 
   /** @internal */
   applySendRpc(event: RpcRequest): void {
+    if (!this.matchesService(event)) return;
     this.setState(this.reduceSendRpc(this.state, event));
   }
 

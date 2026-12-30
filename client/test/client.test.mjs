@@ -2076,3 +2076,90 @@ test("createRpcTransport forwards RequestInit options (keepalive, cache, mode) w
   assert.equal(seenInit.method, "POST");
   assert.equal(Object.getOwnPropertySymbols(seenInit).length, 0);
 });
+
+test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnauthorized", async () => {
+  const registry = new StoreRegistry();
+  const seen = [];
+  class ScopedStore extends Store {
+    reduceSendRpc(state, ev) {
+      seen.push("send:" + ev.fullMethod);
+      return state;
+    }
+    reduceRpc(state, ev) {
+      if (ev.result.ok) {
+        seen.push("ok:" + ev.fullMethod + ":" + ev.result.value);
+        return { last: ev.result.value };
+      }
+      return state;
+    }
+  }
+  const store = registry.register(new ScopedStore({ last: "" }, "app.Tasks"));
+
+  // Unrelated service live + hydrated RPCs are ignored by service-scoped Store
+  let resolveSlow;
+  const tasksRpc = createRpcProxy(
+    {
+      service: "app.Tasks",
+      Search: (req) =>
+        req.q === "slow"
+          ? new Promise((r) => {
+              resolveSlow = () => r("slow");
+            })
+          : Promise.resolve(req.q),
+    },
+    { registry },
+  );
+  const accountRpc = createRpcProxy(
+    { service: "app.Account", GetMe: async () => "alice" },
+    { registry },
+  );
+
+  registry.hydrate([
+    { method: "app.Account/GetMe", request: {}, response: "alice" },
+    { method: "app.Tasks/Search", request: { q: "init" }, response: "init" },
+  ]);
+  await accountRpc.GetMe({});
+  assert.equal(store.getState().last, "init");
+  assert.deepEqual(seen, ["ok:app.Tasks/Search:init"]);
+
+  // Per-call latestOnly drops stale slow response from overwriting newer fast response
+  const pSlow = tasksRpc.Search({ q: "slow" }, { latestOnly: true });
+  await tasksRpc.Search({ q: "fast" }, { latestOnly: true });
+  resolveSlow();
+  await pSlow;
+  assert.equal(store.getState().last, "fast");
+
+  // WebSocket 4401 close triggers onUnauthorized
+  let unauthErr = null;
+  class Close4401Ws {
+    constructor() {
+      this.listeners = new Map();
+      queueMicrotask(() => {
+        this.emit("open", {});
+        this.emit("close", { code: 4401, reason: "expired", wasClean: true });
+      });
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    emit(type, ev) {
+      this.listeners.get(type)?.(ev);
+    }
+    send() {}
+    close() {}
+  }
+  const ws = createRpcWebSocket({
+    url: "ws://example/ws/test",
+    encode: (x) => x,
+    decode: (b) => b,
+    WebSocket: Close4401Ws,
+    onUnauthorized: (err) => {
+      unauthErr = err;
+    },
+  });
+  ws.connect();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(unauthErr?.code, "UNAUTHENTICATED");
+  assert.equal(unauthErr?.message, "expired");
+  assert.equal(ws.state(), "closed");
+});

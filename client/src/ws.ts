@@ -1,4 +1,5 @@
 import { createCallbackSet } from "./callbackSet";
+import { RpcError } from "./rpcError";
 
 export type WsState = "connecting" | "open" | "reconnecting" | "closed";
 
@@ -41,6 +42,8 @@ export type RpcWebSocketConfig<In, Out> = {
   onClose?: (info: WsCloseInfo) => void;
   onStateChange?: (state: WsState) => void;
   onError?: (error: Error) => void;
+  /** Invoked when the server closes the socket with unauthorized code `4401`. */
+  onUnauthorized?: (error: RpcError) => void | Promise<void>;
   /** Optional WebSocket constructor override (defaults to globalThis.WebSocket). */
   WebSocket?: typeof globalThis.WebSocket;
 };
@@ -310,6 +313,11 @@ export function createRpcWebSocket<In, Out>(
         wasClean: Boolean(ev?.wasClean),
       };
       config.onClose?.(closeInfo);
+      if (closeInfo.code === 4401) {
+        void config.onUnauthorized?.(
+          new RpcError("UNAUTHENTICATED", closeInfo.reason || "WebSocket unauthorized", 401),
+        );
+      }
       scheduleReconnectOrClose(seq, closeInfo);
     });
   };
