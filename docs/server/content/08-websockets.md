@@ -98,11 +98,9 @@ Generated stream methods hide URL derivation, protobuf `encode`/`decode`, auth i
 ### Web
 
 ```ts
-// Browsers send HttpOnly cookies automatically; Bearer authToken is inherited from createClient() if configured.
 const sub = client.streams.Chat.Watch({ roomId: "lobby" });
 sub.connect();
 
-// Bidirectional stream with optional reconnect hook:
 const ws = client.streams.Chat.Connect({
   onOpen: ({ reconnected }) => {
     if (reconnected) ws.send({ resync: {} });
@@ -160,8 +158,7 @@ Every client ships with built-in exponential backoff (`initial * 2^attempt`, cap
 | Max backoff delay | `15s` | `maxReconnectDelayMs` | `maxReconnectDelay` | `maxReconnectDelayMs` |
 | Keepalive pings | `15s` client / `25s` server | Server pings | `pingInterval` / `pingTimeout` | `pingIntervalMs` |
 
-- **Equal jitter is always on**: Each reconnect delay is randomized in `[0.5 * cap, cap]` (`cap = min(maxDelay, initialDelay * 2^attempt)`), avoiding thundering-herd reconnect spikes after a server restart.
-- **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` never trigger reconnect.
-- **No tokens in URLs**: Browsers send `HttpOnly` cookies automatically (or `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]` if `authToken` is configured); Swift and Kotlin send `Authorization: Bearer <token>`.
-- **Pre-upgrade auth & CSWSH protection**: Auth runs before HTTP `101` upgrade, paired with same-origin `Origin` checks and configurable `MaxMessageBytes`.
-- **Framework owns transport; app owns recovery**: Clients never blindly replay client-sent mutations after reconnect — send an explicit resync frame in `onOpen` when `reconnected` is `true`.
+- **Equal jitter**: Each reconnect delay is randomized in `[0.5 * cap, cap]` (`cap = min(maxDelay, initialDelay * 2^attempt)`).
+- **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` stop reconnecting.
+- **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients.
+- **Reconnecting**: Server-streaming methods automatically resend their initial request on reconnect. For bidirectional streams, send any resync message in `onOpen` when `reconnected` is `true`.

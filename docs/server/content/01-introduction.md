@@ -21,12 +21,12 @@ Shipping one product across web, mobile, and desktop usually forces an awkward c
 
 gapp takes the middle path: **keep native UI and navigation on every platform, unify the domain RPC core beneath it.**
 
-Design small, composable domain RPCs once in `.proto`. Web clients compose and batch them into one parallel `/__preload` round-trip (no screen-specific BFF endpoints needed), while native clients compose the exact same RPCs directly inside idiomatic SwiftUI `@Observable` / `NavigationStack` or Android ViewModels.
+Design small, composable domain RPCs once in `.proto`. Web clients batch them into one parallel `/__preload` round-trip, while Swift and Kotlin clients call the exact same RPCs through `GappStore`.
 
 ## What gapp gives you
 
 1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. Any language with a Protobuf compiler can implement a gapp server or client via the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol), alongside first-party SDKs under **Servers**, **Web**, and **Native**.
-2. **Typed binary WebSockets**: Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth (never `?token=` in URLs), handshake and heartbeat deadlines, and jittered reconnects.
+2. **Typed binary WebSockets**: Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth, handshake and heartbeat deadlines, and jittered reconnects.
 3. **Fast web cold loads**: For web clients, your gapp server serves built Vite assets directly and overlaps binary route preloading (`/__preload`) with JS download — with optional frame-0 inline hydration (`preload: "inline"`) and buffered hover prefetching.
 4. **Minimal, inspectable footprint**: One server handles RPCs, WebSockets, and static assets directly (~12–25 MB RSS on compiled backends), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
 

@@ -140,7 +140,7 @@ let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
 ## Testing handlers & stores
 
 - **Server handlers**: Handlers are plain typed Go methods or Rust `async fn`s — call them directly in unit tests with a synthetic context (`gapp.WithAuthToken(ctx, user)` in Go; `RpcContext` in Rust) or through `Dispatcher` with `httptest` / `tower::ServiceExt::oneshot`.
-- **Web stores & router**: Call `createClient(mockTransport)` in each test — every client instance owns a fresh, isolated store registry and transport with zero shared globals:
+- **Web stores & router**: Call `createClient(mockTransport)` in each test — each client instance is isolated with its own store registry and transport:
 
 ```ts
 const testClient = createClient({

@@ -7,7 +7,7 @@ description: Unified typed RPC clients across TypeScript, Swift, and Kotlin — 
 
 # Clients
 
-Every gapp client — TypeScript (`createClient`), Swift (`GappClient`), and Kotlin (`GappClient`) — shares the same explicit, non-global connection model: one client owns your base URL, auth token provider, default headers, timeouts, and store registrations.
+Every gapp client — Web (`createClient`), Swift (`GappClient`), and Kotlin (`GappClient`) — follows the same model: each client instance holds your base URL, auth token provider, default headers, timeouts, and store registrations.
 
 ## Creating a client
 

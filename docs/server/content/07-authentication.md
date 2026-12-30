@@ -7,14 +7,14 @@ description: Keep gapp auth-agnostic while authenticating native clients via Bea
 
 # Authentication
 
-gapp deliberately does **not** bundle an opinionated user database or login system. Instead, it gives you thin middleware and session-transport primitives that plug into any auth backend (custom sessions, JWTs, OAuth, or [siauth](https://github.com/germtb/siauth)).
+gapp is auth-agnostic: plug in any session backend, JWT verifier, OAuth flow, or [siauth](https://github.com/germtb/siauth) using thin middleware and cookie helpers.
 
 ## Multi-client session pattern
 
 One `Login` RPC serves every client platform cleanly using the right credential transport for each:
 
 - **Native (iOS / macOS / Android / Desktop)**: Read the session token from the protobuf response, store it in Keychain / Keystore, and attach `Authorization: Bearer <token>` on RPCs and WebSocket upgrades.
-- **Web**: Set an `HttpOnly; SameSite=Lax; Secure; Path=/` cookie from the same `Login` RPC. The browser sends it automatically on `GET /`, `POST /rpc/*`, `/__preload`, and WebSocket upgrades — with zero `localStorage` XSS exposure.
+- **Web**: Set an `HttpOnly; SameSite=Lax; Secure; Path=/` cookie from the same `Login` RPC. The browser sends it on `GET /`, `POST /rpc/*`, `/__preload`, and WebSocket upgrades.
 
 ## One auth middleware on the server
 
