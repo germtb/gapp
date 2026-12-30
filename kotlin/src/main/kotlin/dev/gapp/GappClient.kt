@@ -115,9 +115,8 @@ class GappClient(
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        backoffInitialMs: Long = 500L,
-        backoffMaxMs: Long = 15_000L,
-        backoffFactor: Double = 2.0,
+        backoffMs: Long = 500L,
+        maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
     ): GappWebSocket<In, Out> {
         val trimmed = baseUrl.trimEnd('/')
@@ -137,9 +136,8 @@ class GappClient(
             pingIntervalMs = pingIntervalMs,
             reconnect = reconnect,
             maxReconnectAttempts = maxReconnectAttempts,
-            backoffInitialMs = backoffInitialMs,
-            backoffMaxMs = backoffMaxMs,
-            backoffFactor = backoffFactor,
+            backoffMs = backoffMs,
+            maxBackoffMs = maxBackoffMs,
             jitter = jitter,
             httpClient = httpClient,
             onStoreMessage = { msg -> emitStreamMessage(cleanMethod, initialMessage, msg) },

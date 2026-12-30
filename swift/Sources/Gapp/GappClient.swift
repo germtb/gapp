@@ -318,9 +318,8 @@ public final class GappClient: @unchecked Sendable {
         pingTimeoutMs: Int = 4_000,
         reconnect: Bool = true,
         maxReconnectAttempts: Int? = nil,
-        backoffInitialMs: Int = 500,
-        backoffMaxMs: Int = 15_000,
-        backoffFactor: Double = 2.0,
+        backoffMs: Int = 500,
+        maxBackoffMs: Int = 15_000,
         jitter: Double = 0.5
     ) -> GappWebSocket<In, Out> {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
@@ -345,9 +344,8 @@ public final class GappClient: @unchecked Sendable {
             pingTimeoutMs: pingTimeoutMs,
             reconnect: reconnect,
             maxReconnectAttempts: maxReconnectAttempts,
-            backoffInitialMs: backoffInitialMs,
-            backoffMaxMs: backoffMaxMs,
-            backoffFactor: backoffFactor,
+            backoffMs: backoffMs,
+            maxBackoffMs: maxBackoffMs,
             jitter: jitter,
             session: session,
             onStoreMessage: { [weak self] msg in

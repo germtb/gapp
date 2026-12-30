@@ -232,22 +232,22 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			} else if m.bidi {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffInitialMs: Int = 500,\n        backoffMaxMs: Int = 15_000,\n        backoffFactor: Double = 2.0,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
+					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
 					vis, m.swiftName, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffInitialMs: backoffInitialMs, backoffMaxMs: backoffMaxMs, backoffFactor: backoffFactor, jitter: jitter)\n",
+					"        return client.webSocket(%q, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")
 			} else {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffInitialMs: Int = 500,\n        backoffMaxMs: Int = 15_000,\n        backoffFactor: Double = 2.0,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
+					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5\n    ) -> GappWebSocket<%s, %s> {\n",
 					vis, m.swiftName, m.inType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, initialMessage: request, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffInitialMs: backoffInitialMs, backoffMaxMs: backoffMaxMs, backoffFactor: backoffFactor, jitter: jitter)\n",
+					"        return client.webSocket(%q, initialMessage: request, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")

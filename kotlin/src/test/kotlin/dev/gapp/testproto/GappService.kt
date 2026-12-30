@@ -80,9 +80,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        backoffInitialMs: Long = 500L,
-        backoffMaxMs: Long = 15_000L,
-        backoffFactor: Double = 2.0,
+        backoffMs: Long = 500L,
+        maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Connect",
@@ -91,9 +90,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
-        backoffInitialMs = backoffInitialMs,
-        backoffMaxMs = backoffMaxMs,
-        backoffFactor = backoffFactor,
+        backoffMs = backoffMs,
+        maxBackoffMs = maxBackoffMs,
         jitter = jitter,
     )
 
@@ -103,9 +101,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        backoffInitialMs: Long = 500L,
-        backoffMaxMs: Long = 15_000L,
-        backoffFactor: Double = 2.0,
+        backoffMs: Long = 500L,
+        maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Watch",
@@ -115,9 +112,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
-        backoffInitialMs = backoffInitialMs,
-        backoffMaxMs = backoffMaxMs,
-        backoffFactor = backoffFactor,
+        backoffMs = backoffMs,
+        maxBackoffMs = maxBackoffMs,
         jitter = jitter,
     )
 

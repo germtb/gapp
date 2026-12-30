@@ -23,9 +23,8 @@ public final class GappWebSocket<
     public let pingTimeoutMs: Int
     public let reconnect: Bool
     public let maxReconnectAttempts: Int?
-    public let backoffInitialMs: Int
-    public let backoffMaxMs: Int
-    public let backoffFactor: Double
+    public let backoffMs: Int
+    public let maxBackoffMs: Int
     public let jitter: Double
 
     private let session: URLSession
@@ -68,9 +67,8 @@ public final class GappWebSocket<
         pingTimeoutMs: Int = 4_000,
         reconnect: Bool = true,
         maxReconnectAttempts: Int? = nil,
-        backoffInitialMs: Int = 500,
-        backoffMaxMs: Int = 15_000,
-        backoffFactor: Double = 2.0,
+        backoffMs: Int = 500,
+        maxBackoffMs: Int = 15_000,
         jitter: Double = 0.5,
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared,
@@ -85,9 +83,8 @@ public final class GappWebSocket<
         self.pingTimeoutMs = pingTimeoutMs
         self.reconnect = reconnect
         self.maxReconnectAttempts = maxReconnectAttempts
-        self.backoffInitialMs = backoffInitialMs
-        self.backoffMaxMs = backoffMaxMs
-        self.backoffFactor = max(1.0, backoffFactor)
+        self.backoffMs = backoffMs
+        self.maxBackoffMs = maxBackoffMs
         self.jitter = min(1.0, max(0.0, jitter))
         self.shouldReconnectClose = shouldReconnect
         self.session = session
@@ -299,7 +296,16 @@ public final class GappWebSocket<
     }
 
     private func sleepBackoff(attempt: Int) async {
-        let capMs = min(Double(backoffMaxMs), Double(backoffInitialMs) * pow(backoffFactor, Double(attempt)))
+        var a = 1.0
+        var b = 2.0
+        let base = Double(max(1, backoffMs))
+        let maxCap = Double(max(1, maxBackoffMs))
+        for _ in 0 ..< attempt where a * base < maxCap {
+            let next = a + b
+            a = b
+            b = next
+        }
+        let capMs = min(maxCap, a * base)
         let delayMs = max(1.0, capMs * (1.0 - jitter + Double.random(in: 0.0 ... 1.0) * jitter))
         try? await Task.sleep(nanoseconds: UInt64(delayMs * 1_000_000))
     }

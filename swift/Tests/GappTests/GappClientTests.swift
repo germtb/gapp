@@ -203,7 +203,7 @@ final class GappWebSocketTests: XCTestCase {
                 handshakeTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 3,
-                backoffInitialMs: 50
+                backoffMs: 50
             )
             ws.connect(
                 onMessage: { _ in },
@@ -231,9 +231,8 @@ final class GappWebSocketTests: XCTestCase {
                 pingTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 5,
-                backoffInitialMs: 50,
-                backoffMaxMs: 150,
-                backoffFactor: 2.0,
+                backoffMs: 50,
+                maxBackoffMs: 150,
                 jitter: 0.5
             )
             ws.connect(

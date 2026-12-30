@@ -27,12 +27,10 @@ export type RpcWebSocketConfig<In, Out> = {
   reconnect?: boolean;
   /** Maximum consecutive reconnect attempts before entering closed state (default: Infinity). */
   maxReconnectAttempts?: number;
-  /** Initial reconnect backoff delay in ms (default: 500). */
-  backoffInitialMs?: number;
-  /** Maximum reconnect backoff delay cap in ms (default: 15000). */
-  backoffMaxMs?: number;
-  /** Exponential backoff multiplier per attempt (default: 2). */
-  backoffFactor?: number;
+  /** Base step in ms for Fibonacci reconnect backoff (default: 500). */
+  backoffMs?: number;
+  /** Maximum reconnect backoff cap in ms (default: 15000). */
+  maxBackoffMs?: number;
   /** Randomization fraction in [0, 1] applied to backoff delay: `cap * (1 - jitter + rand * jitter)` (default: 0.5). */
   jitter?: number;
   /** Override whether a close event is retryable (defaults to non-terminal WebSocket close codes). */
@@ -101,7 +99,18 @@ function toError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
 
-/** Creates a typed binary-protobuf WebSocket client with full lifecycle, generation isolation, and jittered reconnect. */
+function fibonacciBackoffMs(attempt: number, baseMs: number, maxMs: number): number {
+  let a = 1;
+  let b = 2;
+  for (let i = 0; i < attempt && a * baseMs < maxMs; i++) {
+    const next = a + b;
+    a = b;
+    b = next;
+  }
+  return Math.min(maxMs, a * baseMs);
+}
+
+/** Creates a typed binary-protobuf WebSocket client with full lifecycle, generation isolation, and jittered Fibonacci reconnect. */
 export function createRpcWebSocket<In, Out>(
   config: RpcWebSocketConfig<In, Out>,
 ): RpcWebSocket<In, Out> {
@@ -110,9 +119,8 @@ export function createRpcWebSocket<In, Out>(
   const handshakeTimeoutMs = config.handshakeTimeoutMs ?? 10_000;
   const reconnectEnabled = config.reconnect ?? true;
   const maxAttempts = config.maxReconnectAttempts ?? Infinity;
-  const backoffInitialMs = config.backoffInitialMs ?? 500;
-  const backoffMaxMs = config.backoffMaxMs ?? 15_000;
-  const backoffFactor = Math.max(1, config.backoffFactor ?? 2);
+  const backoffMs = config.backoffMs ?? 500;
+  const maxBackoffMs = config.maxBackoffMs ?? 15_000;
   const jitter = Math.min(1, Math.max(0, config.jitter ?? 0.5));
   const WsCtor = config.WebSocket ?? globalThis.WebSocket;
 
@@ -186,7 +194,7 @@ export function createRpcWebSocket<In, Out>(
       return;
     }
     setState("reconnecting");
-    const cap = Math.min(backoffMaxMs, backoffInitialMs * Math.pow(backoffFactor, attempt++));
+    const cap = fibonacciBackoffMs(attempt++, backoffMs, maxBackoffMs);
     const delay = Math.max(1, Math.round(cap * (1 - jitter + Math.random() * jitter)));
     retryTimer = setTimeout(() => {
       retryTimer = null;

@@ -21,7 +21,6 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.random.Random
 
 /** Connection state of [GappWebSocket]. */
@@ -47,9 +46,8 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     val pingIntervalMs: Long = 15_000L,
     val reconnect: Boolean = true,
     val maxReconnectAttempts: Int? = null,
-    val backoffInitialMs: Long = 500L,
-    val backoffMaxMs: Long = 15_000L,
-    val backoffFactor: Double = 2.0,
+    val backoffMs: Long = 500L,
+    val maxBackoffMs: Long = 15_000L,
     val jitter: Double = 0.5,
     private val shouldReconnect: ((Int) -> Boolean)? = null,
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
@@ -296,12 +294,19 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     }
 
     private fun backoffMs(attempt: Int): Long {
-        val factor = backoffFactor.coerceAtLeast(1.0)
+        val base = backoffMs.coerceAtLeast(1L).toDouble()
+        val maxCap = maxBackoffMs.coerceAtLeast(1L).toDouble()
+        var a = 1.0
+        var b = 2.0
+        var i = 0
+        while (i < attempt && a * base < maxCap) {
+            val next = a + b
+            a = b
+            b = next
+            i++
+        }
+        val cap = min(maxCap, a * base)
         val j = jitter.coerceIn(0.0, 1.0)
-        val cap = min(
-            backoffMaxMs.toDouble(),
-            backoffInitialMs.toDouble() * factor.pow(attempt.toDouble()),
-        )
         val mult = 1.0 - j + Random.nextDouble() * j
         return (cap * mult).toLong().coerceAtLeast(1L)
     }

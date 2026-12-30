@@ -147,16 +147,15 @@ ws.probe()
 
 ## Reliability, auth, and tuning
 
-Every client uses the exact same option names and millisecond units for handshake deadlines, keepalive pings, exponential backoff, and jitter:
+Every client uses the exact same option names and millisecond units for handshake deadlines, keepalive pings, Fibonacci reconnect backoff (`1, 2, 3, 5, 8, 13, 21 × backoffMs`), and jitter:
 
 | Option | Default | Description |
 |---|---|---|
 | `handshakeTimeoutMs` | `10_000` | End-to-end deadline covering async auth + HTTP `101` upgrade |
 | `reconnect` | `true` | Automatically reconnect on retryable disconnects |
 | `maxReconnectAttempts` | Unlimited | Max consecutive reconnect attempts before closing |
-| `backoffInitialMs` | `500` | Initial reconnect delay in milliseconds |
-| `backoffMaxMs` | `15_000` | Maximum reconnect delay cap in milliseconds |
-| `backoffFactor` | `2.0` | Exponential multiplier per attempt (`backoffInitialMs * backoffFactor^attempt`) |
+| `backoffMs` | `500` | Base step in milliseconds for Fibonacci backoff (`500, 1000, 1500, 2500, 4000, 6500...`) |
+| `maxBackoffMs` | `15_000` | Maximum reconnect delay cap in milliseconds |
 | `jitter` | `0.5` | Randomization fraction in `[0, 1]`: `cap * (1 - jitter + rand * jitter)` (`0` = none, `0.5` = equal, `1` = full) |
 | `pingIntervalMs` | `15_000` | Client keepalive ping interval on Swift & Kotlin (servers also ping every `25s`) |
 
