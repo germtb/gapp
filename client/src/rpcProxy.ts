@@ -239,9 +239,10 @@ export function createRpcProxy<T extends object>(
             request,
             callOptions ? { callOptions } : undefined,
           );
-        (callFn as unknown as Record<symbol, string>)[GAPP_METHOD] = detectedService
+        (callFn as unknown as Record<symbol, unknown>)[GAPP_METHOD] = detectedService
           ? `${detectedService}/${prop}`
           : prop;
+        (callFn as unknown as Record<symbol, unknown>)[GAPP_REGISTRY] = registry;
         fn = callFn;
         wrapped.set(prop, fn);
       }

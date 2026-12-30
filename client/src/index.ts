@@ -17,7 +17,13 @@ export {
   type RpcRequestFromService,
   type RpcResultFromService,
 } from "./rpcTypes";
-export { createRpcProxy, GAPP_SERVICE, GAPP_METHOD, type RpcProxyOptions } from "./rpcProxy";
+export {
+  createRpcProxy,
+  GAPP_REGISTRY,
+  GAPP_SERVICE,
+  GAPP_METHOD,
+  type RpcProxyOptions,
+} from "./rpcProxy";
 export {
   createRpcTransport,
   type RpcCallOptions,

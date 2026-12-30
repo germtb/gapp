@@ -110,8 +110,8 @@ import { useIsLoading } from "@gapp/react";
 import { client } from "../client";
 
 function SaveButton() {
-  const saving = useIsLoading(client, client.rpc.Tasks.CreateTask);
-  const anyTaskCall = useIsLoading(client, client.rpc.Tasks);
+  const saving = useIsLoading(client.rpc.Tasks.CreateTask);
+  const anyTaskCall = useIsLoading(client.rpc.Tasks);
   const anythingLoading = useIsLoading(client);
 
   return <button disabled={saving}>{saving ? "Saving..." : "Save"}</button>;

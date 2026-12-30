@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore } from "react";
-import type { LoadingTarget, Store } from "@gapp/client";
+import { GAPP_REGISTRY, type LoadingTarget, type Store, type StoreRegistry } from "@gapp/client";
 
 // Shallow equality comparator for derived object/array selectors (prevents redundant re-renders).
 export function shallowEqual<T>(a: T, b: T): boolean {
@@ -73,16 +73,42 @@ export function useStore<State, Selection = State>(
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }
 
-type LoadingSource<M extends string = string> = {
-  isLoading(target?: LoadingTarget<M>): boolean;
+type LoadingClient = {
+  isLoading(target?: LoadingTarget): boolean;
   subscribeLoading(callback: () => void): () => void;
 };
 
-/** Subscribes to whether any RPC, a service (`client.rpc.Tasks`), or a specific method (`client.rpc.Tasks.CreateTask`) is in flight. */
-export function useIsLoading<M extends string = string>(
-  client: LoadingSource<M>,
-  target?: LoadingTarget<M>,
-): boolean {
-  const getSnapshot = () => client.isLoading(target);
-  return useSyncExternalStore(client.subscribeLoading, getSnapshot, getSnapshot);
+const noopSubscribe = () => () => {};
+
+/**
+ * Subscribes to whether a client, service, or RPC method is currently in flight:
+ * - `useIsLoading(client.rpc.Tasks.CreateTask)`
+ * - `useIsLoading(client.rpc.Tasks)`
+ * - `useIsLoading(client)`
+ */
+export function useIsLoading(target: LoadingClient | LoadingTarget): boolean {
+  const isClient =
+    typeof target === "object" &&
+    target !== null &&
+    "subscribeLoading" in target &&
+    typeof (target as LoadingClient).subscribeLoading === "function";
+
+  let subscribe: (cb: () => void) => () => void = noopSubscribe;
+  let getSnapshot = () => false;
+
+  if (isClient) {
+    const client = target as LoadingClient;
+    subscribe = client.subscribeLoading;
+    getSnapshot = () => client.isLoading();
+  } else {
+    const registry = (target as Record<symbol, unknown> | null | undefined)?.[
+      GAPP_REGISTRY
+    ] as StoreRegistry | undefined;
+    if (registry) {
+      subscribe = registry.subscribeLoading;
+      getSnapshot = () => registry.isLoading(target as LoadingTarget);
+    }
+  }
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
