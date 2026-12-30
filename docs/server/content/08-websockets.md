@@ -147,18 +147,21 @@ ws.probe()
 
 `onMessage` remains available as an optional callback on all clients for imperative side effects (sounds, scroll-to-bottom, analytics).
 
-## Reliability, auth, and tuning defaults
+## Reliability, auth, and tuning
 
-Every client ships with built-in transport defaults so you only pass overrides when tuning a specific stream:
+Every client ships with built-in exponential backoff (`initial * 2^attempt`, capped at `max`) with equal jitter (`[0.5 * cap, cap]`) to prevent reconnect storms, plus handshake deadlines and keepalive pings. Pass overrides only when tuning a specific stream:
 
-| Option | Default | Notes |
-|---|---|---|
-| Handshake deadline | `10s` (`10_000` ms) | Single end-to-end budget covering async auth + HTTP `101` upgrade |
-| Reconnect | `true` | Exponential backoff with jitter (`500ms` → `15s`) |
-| Max reconnect attempts | Unlimited (`Infinity` / `nil` / `null`) | Override with `maxReconnectAttempts` to bound retries |
-| Keepalive pings | `15s` client / `25s` server | Detects half-open cellular sockets; `ws.probe()` wakes immediately |
-| Terminal close codes | `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404` | Never retried (plus pre-upgrade HTTP `401`/`403`) |
+| Option | Default | Web (`StreamOptions`) | Swift | Kotlin |
+|---|---|---|---|---|
+| Handshake deadline | `10s` | `handshakeTimeoutMs` | `handshakeTimeout` | `handshakeTimeoutMs` |
+| Auto-reconnect | `true` | `reconnect` | `reconnect` | `reconnect` |
+| Max reconnect attempts | Unlimited | `maxReconnectAttempts` | `maxReconnectAttempts` | `maxReconnectAttempts` |
+| Initial backoff delay | `500ms` | `initialReconnectDelayMs` | `initialReconnectDelay` | `initialReconnectDelayMs` |
+| Max backoff delay | `15s` | `maxReconnectDelayMs` | `maxReconnectDelay` | `maxReconnectDelayMs` |
+| Keepalive pings | `15s` client / `25s` server | Server pings | `pingInterval` / `pingTimeout` | `pingIntervalMs` |
 
+- **Equal jitter is always on**: Each reconnect delay is randomized in `[0.5 * cap, cap]` (`cap = min(maxDelay, initialDelay * 2^attempt)`), avoiding thundering-herd reconnect spikes after a server restart.
+- **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` never trigger reconnect.
 - **No tokens in URLs**: Browsers send `HttpOnly` cookies automatically (or `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]` if `authToken` is configured); Swift and Kotlin send `Authorization: Bearer <token>`.
 - **Pre-upgrade auth & CSWSH protection**: Auth runs before HTTP `101` upgrade, paired with same-origin `Origin` checks and configurable `MaxMessageBytes`.
 - **Framework owns transport; app owns recovery**: Clients never blindly replay client-sent mutations after reconnect — send an explicit resync frame in `onOpen` when `reconnected` is `true`.

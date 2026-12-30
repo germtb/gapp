@@ -2,12 +2,12 @@
 slug: tutorial
 title: Tutorial
 section: Getting Started
-description: End-to-end 10-minute walkthrough — add an RPC in .proto, implement it on your server, wire Web (React), Swift, and Kotlin clients, and add auth.
+description: End-to-end 10-minute walkthrough — add an RPC in .proto, implement it on your server, wire Web, Swift, and Kotlin clients, and ship.
 ---
 
 # Build a Multi-Client Feature in 10 Minutes
 
-This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **React**, **Swift**, and **Kotlin** — ending with auth and deployment.
+This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **Web**, **Swift**, and **Kotlin** — ending with authentication and deployment.
 
 ## 1. Scaffold the project
 
@@ -17,7 +17,7 @@ cd tasks
 gapp run --port 8080
 ```
 
-*(Pass `--server rust` if you prefer Rust — the `.proto`, web, and iOS steps below are identical.)*
+*(Pass `--server rust` if you prefer Rust — the `.proto` and client steps below are identical.)*
 
 `gapp run` watches `proto/`, `client/src/routes/`, and `gapp.json`, running `gapp codegen` automatically on every save.
 
@@ -42,17 +42,18 @@ message ToggleItemResponse {
 ```
 
 Save the file. `gapp run` compiles `service.proto` and updates:
-- `server/generated/` — Go `AppServiceServer` interface (or `server/src/generated/` Rust trait)
-- `client/src/generated/` — `createClient()` with `client.rpc.AppService.ToggleItem(...)` + typed `Store` events
-- `ios/Sources/App/Generated/` — `AppServiceClient.toggleItem(...)` + SwiftProtobuf messages
-- `kotlin/src/main/kotlin/generated/` — `AppServiceClient.toggleItem(...)` (messages compiled by Gradle's protobuf plugin)
+- `server/generated/` (Go) or `server/src/generated/` (Rust) — server interface/trait + registration
+- `client/src/generated/` — `createClient()` with `client.rpc.AppService.ToggleItem(...)` + `AppServiceRpcEvent`
+- `ios/Sources/App/Generated/` — `AppServiceClient.toggleItem(...)` + `AppServiceRpcEvent` + SwiftProtobuf models
+- `kotlin/src/main/kotlin/generated/` — `AppServiceClient.toggleItem(...)` + `AppServiceRpcEvent` (messages compiled by Gradle)
 
 ## 3. Implement the handler on the server
 
 Add `ToggleItem` to your server implementation (if the item isn't found, return a typed `NOT_FOUND` error):
 
+### Go
+
 ```go
-// server/main.go
 func (s *App) ToggleItem(ctx context.Context, req *pb.ToggleItemRequest) (*pb.ToggleItemResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,17 +67,37 @@ func (s *App) ToggleItem(ctx context.Context, req *pb.ToggleItemRequest) (*pb.To
 }
 ```
 
+### Rust
+
+```rust
+async fn toggle_item(
+    &self,
+    _ctx: RpcContext,
+    req: pb::ToggleItemRequest,
+) -> Result<pb::ToggleItemResponse, RpcError> {
+    let mut items = self.items.lock().unwrap();
+    let Some(item) = items.iter_mut().find(|it| it.id == req.id) else {
+        return Err(RpcError::not_found("item not found"));
+    };
+    item.completed = !item.completed;
+    Ok(pb::ToggleItemResponse { item: Some(item.clone()) })
+}
+```
+
 Test it immediately from the terminal without touching any UI:
 
 ```bash
 gapp call http://localhost:8080 tasks.AppService/ToggleItem '{"id":"1"}'
 ```
 
-## 4. Wire the React web client
+## 4. Wire the clients
 
-Update `client/src/stores/ItemStore.ts` to handle `"ToggleItem"` responses:
+Handle `ToggleItem` in `ItemStore` and invoke the generated RPC from your UI — because every registered store observes all RPC responses automatically, clicking an item updates every view with zero extra plumbing:
 
-```ts
+### Web
+
+```tsx
+// client/src/stores/ItemStore.ts — inside reduceRpc
 if (event.method === "ToggleItem" && event.result.ok && event.result.value.item) {
   const updated = event.result.value.item;
   return {
@@ -84,11 +105,8 @@ if (event.method === "ToggleItem" && event.result.ok && event.result.value.item)
     items: state.items.map((it) => (it.id === updated.id ? updated : it)),
   };
 }
-```
 
-Call `client.rpc.AppService.ToggleItem` from `client/src/routes/HomeRoute.tsx`:
-
-```tsx
+// client/src/routes/HomeRoute.tsx
 <li
   key={item.id}
   onClick={() => void client.rpc.AppService.ToggleItem({ id: item.id })}
@@ -98,55 +116,45 @@ Call `client.rpc.AppService.ToggleItem` from `client/src/routes/HomeRoute.tsx`:
 </li>
 ```
 
-Because `ItemStore` listens to all RPC responses automatically, clicking an item updates the list with zero extra state plumbing.
-
-## 5. Wire the Swift & Kotlin clients
-
-### Swift (iOS / macOS)
-
-Open `ios/Package.swift` in Xcode and add `toggleItem` to `ios/Sources/App/AppModel.swift`:
+### Swift
 
 ```swift
-func toggleItem(id: String) async {
-    do {
-        let res = try await api.toggleItem(.with { $0.id = id })
-        if res.hasItem, let idx = items.firstIndex(where: { $0.id == res.item.id }) {
-            items[idx] = res.item
-        }
-    } catch {
-        errorMessage = error.localizedDescription
+// ios/Sources/App/AppModel.swift — inside ItemStore.reduceRpc
+case .toggleItem(_, .success(let res)):
+    if res.hasItem, let idx = next.items.firstIndex(where: { $0.id == res.item.id }) {
+        next.items[idx] = res.item
     }
-}
-```
 
-And tap any row in `ios/Sources/App/ContentView.swift`:
-
-```swift
-ForEach(model.items) { item in
+// ios/Sources/App/ContentView.swift
+ForEach(model.itemStore.state.items) { item in
     Button {
-        Task { await model.toggleItem(id: item.id) }
+        Task { _ = try? await model.api.toggleItem(.with { $0.id = item.id }) }
     } label: {
         Label(item.title, systemImage: item.completed ? "checkmark.circle.fill" : "circle")
     }
 }
 ```
 
-### Kotlin (Android / Compose Desktop / JVM)
-
-Call the exact same generated `toggleItem` suspend method from your ViewModel or coroutine scope:
+### Kotlin
 
 ```kotlin
-suspend fun toggleItem(id: String) {
-    val res = api.toggleItem(ToggleItemRequest.newBuilder().setId(id).build())
-    if (res.hasItem()) {
-        items = items.map { if (it.id == res.item.id) res.item else it }
-    }
-}
+// kotlin/src/main/kotlin/App.kt — inside ItemStore.reduceRpc
+is AppServiceRpcEvent.ToggleItem -> event.result.fold(
+    onSuccess = { res ->
+        if (res.hasItem()) {
+            state.copy(items = state.items.map { if (it.id == res.item.id) res.item else it })
+        } else state
+    },
+    onFailure = { state },
+)
+
+// Trigger from any coroutine / Compose onClick:
+api.toggleItem(ToggleItemRequest.newBuilder().setId(item.id).build())
 ```
 
 All three clients now call the exact same binary protobuf `tasks.AppService/ToggleItem` endpoint with native UI on each platform.
 
-## 6. Add auth & ship
+## 5. Add auth and ship
 
-- **Auth**: Attach `AuthMiddleware` on `Dispatcher` checking `Authorization: Bearer` (iOS Keychain) and `Cookie` (web `HttpOnly` cookie), and call `gapp.SetCookie` from your `Login` RPC — see [Authentication](/docs/authentication).
-- **Deploy**: Run `gapp build -o dist` or build the generated `Dockerfile` and place Caddy in front for automatic HTTPS — see [Deployment](/docs/deployment).
+- **Authentication**: Share one token-extraction helper across `Dispatcher` and `WsConfig` checking `Authorization: Bearer` (native) and `HttpOnly` cookies (web) — see [Authentication](/docs/authentication).
+- **Deployment**: Run `gapp build -o dist` or build the generated `Dockerfile` and place Caddy in front for automatic HTTPS — see [Deployment](/docs/deployment).

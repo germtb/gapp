@@ -31,11 +31,20 @@ await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": file.type }, 
 
 ### Direct multipart route alongside `Dispatcher`
 
-Because gapp servers are standard `net/http` (Go) or `axum::Router` (Rust), mount a dedicated streaming upload handler right beside `/rpc/`:
+Because gapp servers compose with standard `net/http` (Go) or `axum::Router` (Rust), mount a dedicated streaming upload handler right beside `/rpc/`:
+
+### Go
 
 ```go
 mux.Handle("/rpc/", d)
 mux.HandleFunc("POST /upload", handleMultipartUpload) // streams io.Reader straight to disk/S3
+```
+
+### Rust
+
+```rust
+let upload_routes = Router::new().route("/upload", post(handle_multipart_upload));
+let router = GappApp::new(dispatcher).merge(upload_routes).into_router();
 ```
 
 ## Form validation with `RpcError.details`
@@ -49,6 +58,16 @@ if strings.TrimSpace(req.Title) == "" {
 	return nil, gapp.ErrValidation("invalid task").WithDetails(map[string]string{
 		"title": "Title is required",
 	})
+}
+```
+
+### Rust
+
+```rust
+if req.title.trim().is_empty() {
+    return Err(
+        RpcError::validation("invalid task").with_details([("title", "Title is required")]),
+    );
 }
 ```
 
@@ -90,14 +109,33 @@ try {
 
 ## Optimistic UI updates
 
-For instant feel on toggles or likes, apply the change locally and reconcile or roll back when the RPC settles:
+For instant feel on toggles or likes, dispatch a local store action before calling the RPC, then reconcile or roll back when the RPC settles:
 
-- **Web (`Store`)**: Dispatch a local action (`taskStore.dispatch({ type: "toggleOptimistic", id })`) before calling `rpc.Tasks.ToggleItem({ id })`; in `reduceRpc`, replace with the server's item on `ok` or revert on `!ok`.
-- **SwiftUI (`@Observable`) & Kotlin (`StateFlow` / Compose)**: Flip `completed` locally on the UI thread, await `toggleItem(...)`, and revert in `catch` if the RPC throws.
+- Call `taskStore.dispatch(toggleOptimistic(id))` on Web (`Store`), Swift (`GappStore`), or Kotlin (`GappStore`) before invoking `ToggleItem`.
+- In `reduceRpc`, replace the item with the server response on success, or revert on failure.
 
 ## CORS for split origins
 
-When your web app and gapp server live on different origins (e.g. `app.example.com` → `api.example.com`), wrap `/rpc/` with CORS middleware allowing your origin, `Content-Type`, `Authorization`, and `Access-Control-Allow-Credentials: true`, and pass `transport: { url: "https://api.example.com/rpc" }` to `createRouter`.
+When your web app and gapp server live on different origins (e.g. `app.example.com` → `api.example.com`), enable built-in CORS on `Dispatcher` (defaults allow `Content-Type, Authorization, X-Request-ID, Gapp-Timeout-Ms` with `Access-Control-Max-Age: 600`) and pass `url: "https://api.example.com/rpc"` to `createClient()`:
+
+### Go
+
+```go
+d := gapp.NewDispatcher(gapp.WithCORS(gapp.CORSConfig{
+	AllowedOrigins: []string{"https://app.example.com"},
+	ExposedHeaders: []string{"X-Request-ID"},
+}))
+```
+
+### Rust
+
+```rust
+let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
+    allowed_origins: vec!["https://app.example.com".into()],
+    exposed_headers: vec!["X-Request-ID".into()],
+    ..Default::default()
+});
+```
 
 ## Testing handlers & stores
 
