@@ -31,7 +31,7 @@ final class GappClientTests: XCTestCase {
         }
         let client = GappClient(
             baseURL: URL(string: "http://127.0.0.1:1")!,
-            tokenProvider: callbackProvider
+            authToken: callbackProvider
         )
         let start = Date()
         do {
@@ -87,7 +87,7 @@ final class GappClientTests: XCTestCase {
 
         let client = GappClient(
             baseURL: baseURL,
-            defaultHeaders: { ["X-User": "swift-ios"] },
+            headers: { ["X-User": "swift-ios"] },
             onUnauthorized: { _ in await unauthFlag.mark() }
         )
 
@@ -160,7 +160,7 @@ final class GappWebSocketTests: XCTestCase {
         let start = Date()
         let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
             url: URL(string: "ws://127.0.0.1:1/ws")!,
-            tokenProvider: {
+            authToken: {
                 await withCheckedContinuation { continuation in
                     DispatchQueue.global().asyncAfter(deadline: .now() + 0.40) {
                         continuation.resume(returning: "late-token")
@@ -198,7 +198,7 @@ final class GappWebSocketTests: XCTestCase {
             let closedExp = expectation(description: "unauth closed")
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
-                tokenProvider: { "bad-token" },
+                authToken: { "bad-token" },
                 handshakeTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 3,
@@ -224,7 +224,7 @@ final class GappWebSocketTests: XCTestCase {
 
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
-                tokenProvider: { "valid-tok" },
+                authToken: { "valid-tok" },
                 handshakeTimeoutMs: 3_000,
                 pingIntervalMs: 10_000,
                 pingTimeoutMs: 2_000,
@@ -275,7 +275,7 @@ final class GappWebSocketTests: XCTestCase {
             let finalExp = expectation(description: "final generation received reply")
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
-                tokenProvider: { "valid-tok" },
+                authToken: { "valid-tok" },
                 reconnect: false,
                 onOpen: { socket, _ in
                     _ = openCount.append(true)

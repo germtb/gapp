@@ -19,7 +19,7 @@ description: Install the gapp CLI, scaffold a server with web and iOS clients, a
 ## Install the CLI
 
 ```bash
-go install github.com/germtb/gapp/cmd/gapp@v0.9.0
+go install github.com/germtb/gapp/cmd/gapp@v0.10.0
 ```
 
 ## Scaffold a project
@@ -55,7 +55,7 @@ gapp run --port 8080
 `gapp run` launches coordinated dev loops:
 1. File watchers on `proto/`, web client route directories, and `gapp.json` that automatically run `gapp codegen`.
 2. Your gapp server with automatic rebuilds on server changes.
-3. Vite dev server with HMR (when a web client is present), proxying `/rpc` and `/__preload` to your gapp server.
+3. Vite dev server with HMR (when a web client is present), proxying `/rpc`, `/ws`, and `/__preload` to your gapp server.
 
 If you scaffolded native clients, open `ios/Package.swift` in Xcode (or `swift build` in `ios/`) or open `kotlin/` in IntelliJ / Android Studio — both connect straight to `http://localhost:8080`.
 

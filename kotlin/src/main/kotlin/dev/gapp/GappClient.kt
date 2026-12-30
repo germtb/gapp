@@ -47,8 +47,8 @@ class GappClient(
     val baseUrl: String,
     val rpcPath: String = "/rpc",
     val timeoutMs: Long = 30_000L,
-    private val tokenProvider: (suspend () -> String?)? = null,
-    private val defaultHeaders: (suspend () -> Map<String, String>)? = null,
+    private val authToken: (suspend () -> String?)? = null,
+    private val headers: (suspend () -> Map<String, String>)? = null,
     private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
     val httpClient: OkHttpClient = defaultHttpClient,
 ) {
@@ -187,8 +187,8 @@ class GappClient(
         return GappWebSocket(
             url = "$wsBase/ws/$cleanMethod",
             parser = parser,
-            tokenProvider = tokenProvider,
-            headersProvider = defaultHeaders,
+            authToken = authToken,
+            headers = headers,
             initialMessage = initialMessage,
             handshakeTimeoutMs = handshakeTimeoutMs,
             pingIntervalMs = pingIntervalMs,
@@ -222,14 +222,14 @@ class GappClient(
             .header("Content-Type", "application/x-protobuf")
 
         var hasTimeoutHeader = false
-        defaultHeaders?.invoke()?.forEach { (k, v) ->
+        headers?.invoke()?.forEach { (k, v) ->
             if (!options.skipAuth || !k.equals("Authorization", ignoreCase = true)) {
                 if (k.equals("Gapp-Timeout-Ms", ignoreCase = true)) hasTimeoutHeader = true
                 reqBuilder.header(k, v)
             }
         }
         if (!options.skipAuth) {
-            val token = tokenProvider?.invoke()
+            val token = authToken?.invoke()
             if (!token.isNullOrEmpty()) {
                 reqBuilder.header("Authorization", "Bearer $token")
             }

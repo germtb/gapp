@@ -39,8 +39,8 @@ enum class GappWebSocketState {
 class GappWebSocket<In : MessageLite, Out : MessageLite>(
     val url: String,
     private val parser: Parser<In>,
-    private val tokenProvider: (suspend () -> String?)? = null,
-    private val headersProvider: (suspend () -> Map<String, String>)? = null,
+    private val authToken: (suspend () -> String?)? = null,
+    private val headers: (suspend () -> Map<String, String>)? = null,
     private val initialMessage: Out? = null,
     val handshakeTimeoutMs: Long = 10_000L,
     val pingIntervalMs: Long = 15_000L,
@@ -273,8 +273,8 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
         val b = Request.Builder()
             .url(url)
             .header("Sec-WebSocket-Protocol", "gapp")
-        headersProvider?.invoke()?.forEach { (k, v) -> b.header(k, v) }
-        val tok = tokenProvider?.invoke()
+        headers?.invoke()?.forEach { (k, v) -> b.header(k, v) }
+        val tok = authToken?.invoke()
         if (!tok.isNullOrEmpty()) {
             b.header("Authorization", "Bearer $tok")
         }

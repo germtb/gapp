@@ -105,7 +105,8 @@ func (s *TasksApp) CreateTask(ctx context.Context, req *pb.CreateTaskRequest) (*
 	}
 	task, err := s.db.CreateTask(ctx, user.ID, req.Title)
 	if err != nil {
-		return nil, gapp.ErrInternal(err.Error())
+		slog.Error("create task failed", "err", err)
+		return nil, gapp.ErrInternal("failed to create task")
 	}
 	return &pb.CreateTaskResponse{Task: task}, nil
 }
@@ -120,12 +121,17 @@ async fn create_task(
     req: pb::CreateTaskRequest,
 ) -> Result<pb::CreateTaskResponse, RpcError> {
     let user = gapp::require_auth::<User>(&ctx)?;
-    let task = self.db.create_task(&user.id, &req.title).await.map_err(RpcError::internal)?;
+    let task = self.db.create_task(&user.id, &req.title).await.map_err(|err| {
+        tracing::error!(?err, "create task failed");
+        RpcError::internal("failed to create task")
+    })?;
     Ok(pb::CreateTaskResponse { task: Some(task) })
 }
 ```
 
 ## Returning tokens and cookies from a handler
+
+For strict `HttpOnly` isolation on the web, only return `token` in the protobuf body when a native client requests it (for example via a `bool issue_bearer_token` field on `Credentials`), while always setting the `HttpOnly` cookie for browsers:
 
 ### Go
 
@@ -143,7 +149,11 @@ func (s *AccountApp) Login(ctx context.Context, req *pb.Credentials) (*pb.Sessio
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
 	})
-	return &pb.Session{Token: token, User: user}, nil
+	resp := &pb.Session{User: user}
+	if req.IssueBearerToken {
+		resp.Token = token
+	}
+	return resp, nil
 }
 ```
 
@@ -155,7 +165,10 @@ async fn login(&self, ctx: RpcContext, req: Credentials) -> Result<Session, RpcE
     ctx.set_cookie(format!(
         "session={token}; Path=/; HttpOnly; Secure; SameSite=Lax"
     ));
-    Ok(Session { token, user: Some(user) })
+    Ok(Session {
+        token: if req.issue_bearer_token { token } else { String::new() },
+        user: Some(user),
+    })
 }
 ```
 

@@ -2,6 +2,14 @@
 
 All notable changes to `gapp` are documented here.
 
+## v0.10.0
+
+- Short `<Service>/<Method>` wire addressing across unary HTTP (`/rpc/<Service>/<Method>`), WebSockets (`/ws/<Service>/<Method>`), preload frames, routes, logs, and `gapp call` (with fail-fast duplicate service name validation in `gapp codegen`).
+- Unified stream-to-store dispatch across Web, Swift, and Kotlin: incoming WebSocket frames flow into `Store` / `GappStore.reduceRpc` via generated `<Service>RpcEvent`, factory-style stream callbacks (`onOpen` receives the socket + `reconnected`), zero-arg `ws.connect()`, and `401`/`4401` triggering `client`'s `onUnauthorized`.
+- Zero-string per-RPC loading tracking on `Client`: `client.isLoading(...)` + single-arg `useIsLoading(client.rpc.Tasks.CreateTask)` (React), `tasks.isLoading(.createTask)` (Swift `Observation`), `TasksClient.Method.CreateTask in client.loading` (Kotlin `StateFlow`), plus `Store.reduceCancelRpc` and zero-string Web store scoping (`new TaskStore(initial, client.rpc.Tasks)`).
+- Identical option names and millisecond units across Web, Swift, and Kotlin (`timeoutMs`, `authToken`, `headers`, `onUnauthorized(error)`, `latestOnly`, `handshakeTimeoutMs`, `backoffMs`, `maxBackoffMs`, `jitter`) with Fibonacci reconnect backoff.
+- Docs reorganized into single-noun sections with synced **Web | Swift | Kotlin** and **Go | Rust** segmented code tabs.
+
 ## v0.9.0
 
 - Pure web client factory API: `createClient()`, `createRouter(routes, { client })`, `hydrate(client, router)`, and static `Store` + `client.register(store)` (eliminates global `configure()` and implicit singletons).

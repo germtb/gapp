@@ -105,7 +105,7 @@ struct E2EClient {
         let client = GappClient(
             baseURL: baseURL,
             timeoutMs: 5_000,
-            tokenProvider: { box.getToken() },
+            authToken: { box.getToken() },
             onUnauthorized: { _ in box.incUnauth() }
         )
 

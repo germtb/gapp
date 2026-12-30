@@ -152,7 +152,7 @@ ws.close()
 sub.close()
 ```
 
-`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional factory options across all clients.
+`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional factory options across all clients. Decoded protobuf frames dispatch to registered stores (`reduceRpc`), while transport and decode errors are delivered to `onError`.
 
 ## Reliability, auth, and tuning
 
@@ -169,5 +169,5 @@ Every client uses the exact same option names and millisecond units for handshak
 | `pingIntervalMs` | `15_000` | Client keepalive ping interval on Swift & Kotlin (servers also ping every `25s`) |
 
 - **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` stop reconnecting.
-- **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients. Pre-upgrade HTTP `401` rejections (Swift and Kotlin) and `4401` close frames (Web, Swift, and Kotlin) invoke your client's `onUnauthorized` hook automatically.
+- **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients. Pre-upgrade HTTP `401` rejections (Swift and Kotlin) and `4401` close frames (Web, Swift, and Kotlin) invoke your client's `onUnauthorized` hook automatically. Because browser `WebSocket` APIs hide failed-upgrade HTTP status codes behind close code `1006`, close active browser sockets on logout (or set `maxReconnectAttempts`) and use close code `4401` when revoking an active session.
 - **Reconnecting**: Server-streaming methods automatically resend their initial request on reconnect. For bidirectional streams, send any resync message in `onOpen` when `reconnected` is `true`.

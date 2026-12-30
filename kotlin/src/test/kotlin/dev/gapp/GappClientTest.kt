@@ -73,7 +73,7 @@ class GappClientTest {
             var unauthorizedCalls = 0
             val client = GappClient(
                 baseUrl = "http://127.0.0.1:${server.address.port}",
-                tokenProvider = { "tok-abc" },
+                authToken = { "tok-abc" },
                 onUnauthorized = { unauthorizedCalls++ },
             )
             val api = EchoClient(client)
@@ -104,10 +104,10 @@ class GappClientTest {
             assertEquals(1, unauthorizedCalls)
             assertEquals("", gotAuth)
 
-            // 4. End-to-end deadline covers slow tokenProvider
+            // 4. End-to-end deadline covers slow authToken
             val slowClient = GappClient(
                 baseUrl = "http://127.0.0.1:${server.address.port}",
-                tokenProvider = {
+                authToken = {
                     delay(500)
                     "late"
                 },
@@ -205,7 +205,7 @@ class GappClientTest {
         var wsUnauthorized = 0
         val client = GappClient(
             baseUrl = baseUrl,
-            tokenProvider = { "valid-tok" },
+            authToken = { "valid-tok" },
             onUnauthorized = { wsUnauthorized++ },
         )
         val api = EchoClient(client)

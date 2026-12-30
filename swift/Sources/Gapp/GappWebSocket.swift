@@ -28,7 +28,7 @@ public final class GappWebSocket<
     public let jitter: Double
 
     private let session: URLSession
-    private let tokenProvider: (@Sendable () async throws -> String?)?
+    private let authToken: (@Sendable () async throws -> String?)?
     private let headersProvider: (@Sendable () async throws -> [String: String])?
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
     private let initialMessage: Out?
@@ -65,7 +65,7 @@ public final class GappWebSocket<
 
     public init(
         url: URL,
-        tokenProvider: (@Sendable () async throws -> String?)? = nil,
+        authToken: (@Sendable () async throws -> String?)? = nil,
         headers: (@Sendable () async throws -> [String: String])? = nil,
         initialMessage: Out? = nil,
         handshakeTimeoutMs: Int = 10_000,
@@ -87,7 +87,7 @@ public final class GappWebSocket<
         onStoreMessage: (@Sendable (In) -> Void)? = nil
     ) {
         self.url = url
-        self.tokenProvider = tokenProvider
+        self.authToken = authToken
         self.headersProvider = headers
         self.initialMessage = initialMessage
         self.handshakeTimeoutMs = handshakeTimeoutMs
@@ -145,8 +145,8 @@ public final class GappWebSocket<
                             }
                         }
                         try Task.checkCancellation()
-                        if let tokenProvider = self.tokenProvider,
-                           let token = try await tokenProvider(), !token.isEmpty
+                        if let authToken = self.authToken,
+                           let token = try await authToken(), !token.isEmpty
                         {
                             r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                         }

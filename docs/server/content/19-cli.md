@@ -10,7 +10,7 @@ description: Command reference for the protoc-free gapp CLI — init, add client
 Install the single-binary `gapp` CLI (zero `protoc` dependency):
 
 ```bash
-go install github.com/germtb/gapp/cmd/gapp@v0.9.0
+go install github.com/germtb/gapp/cmd/gapp@v0.10.0
 ```
 
 ## Commands

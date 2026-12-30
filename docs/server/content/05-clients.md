@@ -32,7 +32,7 @@ import Gapp
 let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
     timeoutMs: 15_000,
-    tokenProvider: { KeychainStore.loadToken() },
+    authToken: { KeychainStore.loadToken() },
     onUnauthorized: { _ in await signOut() }
 )
 let tasks = TasksClient(client: client)
@@ -46,7 +46,7 @@ import dev.gapp.GappClient
 val client = GappClient(
     baseUrl = "https://api.example.com",
     timeoutMs = 15_000L,
-    tokenProvider = { tokenStore.loadToken() },
+    authToken = { tokenStore.loadToken() },
     onUnauthorized = { signOut() },
 )
 val tasks = TasksClient(client)
@@ -162,7 +162,7 @@ fun SaveButton(client: GappClient, tasks: TasksClient) {
 
 ## Deadlines, cancellation, and errors
 
-- **Single end-to-end deadline**: Timeouts cover async `tokenProvider` / `headers()`, network I/O, and response decoding — settling immediately on timeout or cancellation.
+- **Single end-to-end deadline**: Timeouts cover async `authToken` / `headers`, network I/O, and response decoding — settling immediately on timeout or cancellation.
 - **Server deadline propagation**: Clients with an active timeout send `Gapp-Timeout-Ms` so servers cancel slow work if the client's budget expires (without overriding explicit caller headers).
 - **Cancellation vs timeouts**: Explicit caller cancellation (`AbortError`, `CancellationError`, `CancellationException`) is suppressed from [Stores](/docs/stores); timeouts (`TimeoutError`, `URLError.timedOut`, `TimeoutCancellationException`) and structured server errors (`RpcError`, `GappRpcError`, `GappRpcException`) propagate to stores so loading states recover cleanly.
 - **Typed error codes**: All clients decode structured JSON error envelopes (`VALIDATION_ERROR`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `ALREADY_EXISTS`, `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`) with optional `details` maps. See [Wire Protocol](/docs/wire-protocol).

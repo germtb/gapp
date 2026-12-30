@@ -39,8 +39,8 @@ public final class GappClient: @unchecked Sendable {
     public let timeoutMs: Int
 
     private let session: URLSession
-    private let tokenProvider: (@Sendable () async -> String?)?
-    private let defaultHeaders: (@Sendable () async -> [String: String])?
+    private let authToken: (@Sendable () async -> String?)?
+    private let headers: (@Sendable () async -> [String: String])?
     private let onUnauthorized: (@Sendable (GappRpcError) async -> Void)?
 
     private let storeLock = NSLock()
@@ -53,8 +53,8 @@ public final class GappClient: @unchecked Sendable {
         rpcPath: String = "/rpc",
         timeoutMs: Int = 30_000,
         session: URLSession? = nil,
-        tokenProvider: (@Sendable () async -> String?)? = nil,
-        defaultHeaders: (@Sendable () async -> [String: String])? = nil,
+        authToken: (@Sendable () async -> String?)? = nil,
+        headers: (@Sendable () async -> [String: String])? = nil,
         onUnauthorized: (@Sendable (GappRpcError) async -> Void)? = nil
     ) {
         self.baseURL = baseURL
@@ -69,8 +69,8 @@ public final class GappClient: @unchecked Sendable {
             }
             self.session = URLSession(configuration: cfg)
         }
-        self.tokenProvider = tokenProvider
-        self.defaultHeaders = defaultHeaders
+        self.authToken = authToken
+        self.headers = headers
         self.onUnauthorized = onUnauthorized
     }
 
@@ -219,7 +219,7 @@ public final class GappClient: @unchecked Sendable {
     }
 
     /// Sends raw serialized protobuf bytes to an RPC method and returns raw response bytes.
-    /// The timeout covers the entire call, including async `defaultHeaders` and `tokenProvider`.
+    /// The timeout covers the entire call, including async `headers` and `authToken`.
     public func callRaw(
         _ method: String,
         body: Data = Data(),
@@ -239,16 +239,16 @@ public final class GappClient: @unchecked Sendable {
             }
             req.httpBody = body
 
-            if let defaultHeaders = self.defaultHeaders {
-                for (k, v) in await defaultHeaders() {
+            if let headers = self.headers {
+                for (k, v) in await headers() {
                     if options.skipAuth && k.lowercased() == "authorization" { continue }
                     req.setValue(v, forHTTPHeaderField: k)
                 }
             }
             try Task.checkCancellation()
 
-            if !options.skipAuth, let tokenProvider = self.tokenProvider,
-               let token = await tokenProvider(), !token.isEmpty
+            if !options.skipAuth, let authToken = self.authToken,
+               let token = await authToken(), !token.isEmpty
             {
                 req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             }
@@ -403,8 +403,8 @@ public final class GappClient: @unchecked Sendable {
         }
         return GappWebSocket<In, Out>(
             url: url,
-            tokenProvider: tokenProvider,
-            headers: defaultHeaders,
+            authToken: authToken,
+            headers: headers,
             initialMessage: initialMessage,
             handshakeTimeoutMs: handshakeTimeoutMs,
             pingIntervalMs: pingIntervalMs,

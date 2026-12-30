@@ -11,7 +11,7 @@ The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **An
 
 ## Installation
 
-Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.9.0`:
+Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.10.0`:
 
 ```kotlin
 repositories {
@@ -20,7 +20,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.germtb:gapp:v0.9.0")
+    implementation("com.github.germtb:gapp:v0.10.0")
 }
 ```
 
@@ -55,4 +55,4 @@ In [`gapp.json`](/docs/configuration):
 
 - **Compose and Coroutines**: `GappStore` exposes a thread-safe `StateFlow<State>` ready for `collectAsState()` in Jetpack Compose and Compose Desktop.
 - **Lazy shared `OkHttpClient`**: `GappClient.defaultHttpClient` is initialized lazily and shared across clients by default, or inject your own `httpClient`.
-- **Foreground reconnect**: Generated streaming methods return a `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `tokenProvider`, and headers — call `ws.probe()` on foreground resume or network switch to wake backoff immediately.
+- **Foreground reconnect**: Generated streaming methods return a `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `authToken`, and `headers` — call `ws.probe()` on foreground resume or network switch to wake backoff immediately.

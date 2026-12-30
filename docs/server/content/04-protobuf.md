@@ -7,7 +7,7 @@ description: Author .proto services and run gapp codegen to generate typed serve
 
 # Protobuf
 
-All API contracts live in `proto/*.proto`. gapp embeds `protocompile` (no `protoc` install needed) and supports multi-file schemas, cross-package imports, nested packages, `proto2`, `proto3`, `oneof`, `map`, `optional`, and `repeated` fields.
+All API contracts live in `proto/*.proto`. gapp embeds `protocompile` (no `protoc` install needed) and supports multi-file schemas, cross-package message imports, `proto2`, `proto3`, `oneof`, `map`, `optional`, and `repeated` fields (service names must be unique across your `.proto` files).
 
 ## Defining a service
 

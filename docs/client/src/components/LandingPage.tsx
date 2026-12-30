@@ -69,7 +69,8 @@ message CreateTaskResponse { Task task = 1; }`,
 	}
 	tasks, err := a.db.ListTasks(ctx, user.ID, req.Completed)
 	if err != nil {
-		return nil, gapp.ErrInternal(err.Error())
+		slog.Error("list tasks failed", "err", err)
+		return nil, gapp.ErrInternal("failed to list tasks")
 	}
 	return &pb.ListTasksResponse{Tasks: tasks}, nil
 }`,
@@ -96,7 +97,7 @@ createRoot(document.getElementById("root")!).render(<App router={router} />);`,
     filename: "ios/App/ApiClient.swift",
     code: `let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
-    tokenProvider: { KeychainStore.loadToken() }
+    authToken: { KeychainStore.loadToken() }
 )
 let tasks = TasksClient(client: client)
 
@@ -112,7 +113,7 @@ let res = try await tasks.createTask(
     filename: "kotlin/src/main/kotlin/ApiClient.kt",
     code: `val client = GappClient(
     baseUrl = "https://api.example.com",
-    tokenProvider = { tokenStore.loadToken() },
+    authToken = { tokenStore.loadToken() },
 )
 val tasks = TasksClient(client)
 
@@ -160,7 +161,7 @@ export function LandingPage() {
   const [activeTab, setActiveTab] = useState<string>("proto");
   const [copiedInstall, setCopiedInstall] = useState(false);
 
-  const installCmd = "go install github.com/germtb/gapp/cmd/gapp@v0.9.0";
+  const installCmd = "go install github.com/germtb/gapp/cmd/gapp@v0.10.0";
   const currentTab = SHOWCASE_TABS.find((t) => t.id === activeTab) ?? SHOWCASE_TABS[0];
 
   const handleCopyInstall = () => {
@@ -175,7 +176,7 @@ export function LandingPage() {
       <Column gap="large" jss={{ minWidth: 0 }}>
         <Row align="center" gap="small" wrap>
           <Badge size="small" tone="info">
-            v0.9.0
+            v0.10.0
           </Badge>
           <Badge size="small" tone="neutral">
             Unified App Framework
@@ -239,7 +240,7 @@ export function LandingPage() {
               fontWeight: 500,
             }}
           >
-            {copiedInstall ? "Copied CLI install" : "go install gapp@v0.9.0"}
+            {copiedInstall ? "Copied CLI install" : "go install gapp@v0.10.0"}
           </Button>
         </Row>
       </Column>
