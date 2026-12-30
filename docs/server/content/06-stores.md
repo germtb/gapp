@@ -158,17 +158,21 @@ message RoomEvent {
 class ChatStore extends Store<ChatState, ChatRpcEvent> {
   reduceRpc(state: ChatState, ev: ChatRpcEvent): ChatState {
     if (!ev.result.ok) return state;
-    if (ev.method === "ListMessages") {
-      return { ...state, messages: ev.result.value.messages };
-    }
-    if (ev.method === "Watch") {
-      const msg = ev.result.value;
-      if (msg.posted) return { ...state, messages: [...state.messages, msg.posted] };
-      if (msg.deletedId) {
-        return { ...state, messages: state.messages.filter((m) => m.id !== msg.deletedId) };
+    switch (ev.method) {
+      case "ListMessages":
+        return { ...state, messages: ev.result.value.messages };
+      case "Watch": {
+        const msg = ev.result.value;
+        if (msg.posted) {
+          return { ...state, messages: [...state.messages, msg.posted] };
+        } else if (msg.deletedId) {
+          return { ...state, messages: state.messages.filter((m) => m.id !== msg.deletedId) };
+        }
+        return state;
       }
+      default:
+        return state;
     }
-    return state;
   }
 }
 ```
