@@ -47,8 +47,10 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     val pingIntervalMs: Long = 15_000L,
     val reconnect: Boolean = true,
     val maxReconnectAttempts: Int? = null,
-    val initialReconnectDelayMs: Long = 500L,
-    val maxReconnectDelayMs: Long = 15_000L,
+    val backoffInitialMs: Long = 500L,
+    val backoffMaxMs: Long = 15_000L,
+    val backoffFactor: Double = 2.0,
+    val jitter: Double = 0.5,
     private val shouldReconnect: ((Int) -> Boolean)? = null,
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -294,12 +296,14 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     }
 
     private fun backoffMs(attempt: Int): Long {
-        val base = min(
-            maxReconnectDelayMs.toDouble(),
-            initialReconnectDelayMs.toDouble() * 2.0.pow(attempt.toDouble()),
+        val factor = backoffFactor.coerceAtLeast(1.0)
+        val j = jitter.coerceIn(0.0, 1.0)
+        val cap = min(
+            backoffMaxMs.toDouble(),
+            backoffInitialMs.toDouble() * factor.pow(attempt.toDouble()),
         )
-        val jitter = 0.5 + Random.nextDouble() * 0.5
-        return (base * jitter).toLong().coerceAtLeast(1L)
+        val mult = 1.0 - j + Random.nextDouble() * j
+        return (cap * mult).toLong().coerceAtLeast(1L)
     }
 
     private suspend fun <T> withTimeoutOrRun(ms: Long, block: suspend () -> T): T =

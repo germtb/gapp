@@ -35,7 +35,7 @@ data class GappCallOptions(
 class GappClient(
     val baseUrl: String,
     val rpcPath: String = "/rpc",
-    val defaultTimeoutMs: Long = 30_000L,
+    val timeoutMs: Long = 30_000L,
     private val tokenProvider: (suspend () -> String?)? = null,
     private val defaultHeaders: (suspend () -> Map<String, String>)? = null,
     private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
@@ -74,7 +74,7 @@ class GappClient(
             }
         }
 
-        val timeout = options.timeoutMs ?: defaultTimeoutMs
+        val timeout = options.timeoutMs ?: timeoutMs
         val startedAtNs = if (timeout > 0L) System.nanoTime() else 0L
         val run: suspend () -> Resp = { executeCall(method, request, parser, options, timeout, startedAtNs) }
         return try {
@@ -115,8 +115,10 @@ class GappClient(
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        initialReconnectDelayMs: Long = 500L,
-        maxReconnectDelayMs: Long = 15_000L,
+        backoffInitialMs: Long = 500L,
+        backoffMaxMs: Long = 15_000L,
+        backoffFactor: Double = 2.0,
+        jitter: Double = 0.5,
     ): GappWebSocket<In, Out> {
         val trimmed = baseUrl.trimEnd('/')
         val wsBase = when {
@@ -135,8 +137,10 @@ class GappClient(
             pingIntervalMs = pingIntervalMs,
             reconnect = reconnect,
             maxReconnectAttempts = maxReconnectAttempts,
-            initialReconnectDelayMs = initialReconnectDelayMs,
-            maxReconnectDelayMs = maxReconnectDelayMs,
+            backoffInitialMs = backoffInitialMs,
+            backoffMaxMs = backoffMaxMs,
+            backoffFactor = backoffFactor,
+            jitter = jitter,
             httpClient = httpClient,
             onStoreMessage = { msg -> emitStreamMessage(cleanMethod, initialMessage, msg) },
         )

@@ -98,7 +98,7 @@ struct E2EClient {
         let box = TokenBox()
         let client = GappClient(
             baseURL: baseURL,
-            defaultTimeout: 5,
+            timeoutMs: 5_000,
             tokenProvider: { box.getToken() },
             onUnauthorized: { box.incUnauth() }
         )
@@ -126,7 +126,7 @@ struct E2EClient {
             // 1. Bootstrap guest account with per-call timeout & skipAuth + X-Request-ID
             let boot = try await account.bootstrap(
                 .with { $0.deviceLabel = "e2e-swift" },
-                options: .init(timeout: 4, skipAuth: true, headers: ["X-Request-ID": "e2e-boot-swift"])
+                options: .init(timeoutMs: 4_000, skipAuth: true, headers: ["X-Request-ID": "e2e-boot-swift"])
             )
             expect(boot.isGuest, "expected guest session")
             expect(!boot.token.isEmpty, "expected non-empty token")
@@ -271,7 +271,7 @@ struct E2EClient {
             // A. Per-call timeout fails with transport error (NOT GappRpcError) and reaches registered GappStore!
             await MainActor.run { errStore.state = [] }
             do {
-                _ = try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeout: 0.08))
+                _ = try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeoutMs: 80))
                 fail("expected timeout error")
             } catch is GappRpcError {
                 fail("timeout must surface as transport error, not GappRpcError")
@@ -284,7 +284,7 @@ struct E2EClient {
             // B. Task cancellation cancels in-flight RPC cleanly and is suppressed from GappStore!
             await MainActor.run { errStore.state = [] }
             let slowTask = Task {
-                try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeout: 5))
+                try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeoutMs: 5_000))
             }
             try await Task.sleep(nanoseconds: 30_000_000)
             slowTask.cancel()

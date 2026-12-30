@@ -27,8 +27,14 @@ export type RpcWebSocketConfig<In, Out> = {
   reconnect?: boolean;
   /** Maximum consecutive reconnect attempts before entering closed state (default: Infinity). */
   maxReconnectAttempts?: number;
-  initialReconnectDelayMs?: number; // default: 500
-  maxReconnectDelayMs?: number; // default: 15000
+  /** Initial reconnect backoff delay in ms (default: 500). */
+  backoffInitialMs?: number;
+  /** Maximum reconnect backoff delay cap in ms (default: 15000). */
+  backoffMaxMs?: number;
+  /** Exponential backoff multiplier per attempt (default: 2). */
+  backoffFactor?: number;
+  /** Randomization fraction in [0, 1] applied to backoff delay: `cap * (1 - jitter + rand * jitter)` (default: 0.5). */
+  jitter?: number;
   /** Override whether a close event is retryable (defaults to non-terminal WebSocket close codes). */
   shouldReconnect?: (info: WsCloseInfo) => boolean;
   /** Invoked each time the socket opens (`reconnected: true` after recovering from a disconnect). */
@@ -104,8 +110,10 @@ export function createRpcWebSocket<In, Out>(
   const handshakeTimeoutMs = config.handshakeTimeoutMs ?? 10_000;
   const reconnectEnabled = config.reconnect ?? true;
   const maxAttempts = config.maxReconnectAttempts ?? Infinity;
-  const initialDelay = config.initialReconnectDelayMs ?? 500;
-  const maxDelay = config.maxReconnectDelayMs ?? 15_000;
+  const backoffInitialMs = config.backoffInitialMs ?? 500;
+  const backoffMaxMs = config.backoffMaxMs ?? 15_000;
+  const backoffFactor = Math.max(1, config.backoffFactor ?? 2);
+  const jitter = Math.min(1, Math.max(0, config.jitter ?? 0.5));
   const WsCtor = config.WebSocket ?? globalThis.WebSocket;
 
   const messageSubs = createCallbackSet<In>();
@@ -178,9 +186,8 @@ export function createRpcWebSocket<In, Out>(
       return;
     }
     setState("reconnecting");
-    const cap = Math.min(maxDelay, initialDelay * Math.pow(2, attempt++));
-    // Equal jitter in [cap/2, cap] prevents synchronized reconnect storms
-    const delay = Math.max(1, Math.round(cap * (0.5 + Math.random() * 0.5)));
+    const cap = Math.min(backoffMaxMs, backoffInitialMs * Math.pow(backoffFactor, attempt++));
+    const delay = Math.max(1, Math.round(cap * (1 - jitter + Math.random() * jitter)));
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (isCurrent(seq)) {

@@ -18,13 +18,15 @@ public final class GappWebSocket<
     Out: SwiftProtobuf.Message & Sendable
 >: @unchecked Sendable {
     public let url: URL
-    public let handshakeTimeout: TimeInterval
-    public let pingInterval: TimeInterval
-    public let pingTimeout: TimeInterval
+    public let handshakeTimeoutMs: Int
+    public let pingIntervalMs: Int
+    public let pingTimeoutMs: Int
     public let reconnect: Bool
     public let maxReconnectAttempts: Int?
-    public let initialReconnectDelay: TimeInterval
-    public let maxReconnectDelay: TimeInterval
+    public let backoffInitialMs: Int
+    public let backoffMaxMs: Int
+    public let backoffFactor: Double
+    public let jitter: Double
 
     private let session: URLSession
     private let tokenProvider: (@Sendable () async throws -> String?)?
@@ -61,13 +63,15 @@ public final class GappWebSocket<
         tokenProvider: (@Sendable () async throws -> String?)? = nil,
         headers: (@Sendable () async throws -> [String: String])? = nil,
         initialMessage: Out? = nil,
-        handshakeTimeout: TimeInterval = 10,
-        pingInterval: TimeInterval = 15,
-        pingTimeout: TimeInterval = 4,
+        handshakeTimeoutMs: Int = 10_000,
+        pingIntervalMs: Int = 15_000,
+        pingTimeoutMs: Int = 4_000,
         reconnect: Bool = true,
         maxReconnectAttempts: Int? = nil,
-        initialReconnectDelay: TimeInterval = 0.5,
-        maxReconnectDelay: TimeInterval = 15,
+        backoffInitialMs: Int = 500,
+        backoffMaxMs: Int = 15_000,
+        backoffFactor: Double = 2.0,
+        jitter: Double = 0.5,
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared,
         onStoreMessage: (@Sendable (In) -> Void)? = nil
@@ -76,13 +80,15 @@ public final class GappWebSocket<
         self.tokenProvider = tokenProvider
         self.headersProvider = headers
         self.initialMessage = initialMessage
-        self.handshakeTimeout = handshakeTimeout
-        self.pingInterval = pingInterval
-        self.pingTimeout = pingTimeout
+        self.handshakeTimeoutMs = handshakeTimeoutMs
+        self.pingIntervalMs = pingIntervalMs
+        self.pingTimeoutMs = pingTimeoutMs
         self.reconnect = reconnect
         self.maxReconnectAttempts = maxReconnectAttempts
-        self.initialReconnectDelay = initialReconnectDelay
-        self.maxReconnectDelay = maxReconnectDelay
+        self.backoffInitialMs = backoffInitialMs
+        self.backoffMaxMs = backoffMaxMs
+        self.backoffFactor = max(1.0, backoffFactor)
+        self.jitter = min(1.0, max(0.0, jitter))
         self.shouldReconnectClose = shouldReconnect
         self.session = session
         self.onStoreMessage = onStoreMessage
@@ -115,7 +121,7 @@ public final class GappWebSocket<
             while !Task.isCancelled && self.isCurrent(gen) {
                 let ws: URLSessionWebSocketTask
                 do {
-                    ws = try await gappWithDeadline(self.handshakeTimeout) {
+                    ws = try await gappWithDeadline(TimeInterval(self.handshakeTimeoutMs) / 1000.0) {
                         try Task.checkCancellation()
                         var r = URLRequest(url: self.url)
                         r.setValue("gapp", forHTTPHeaderField: "Sec-WebSocket-Protocol")
@@ -252,13 +258,13 @@ public final class GappWebSocket<
         try await ws.send(.data(try message.serializedData()))
     }
 
-    /// Probes the active connection with a `pingTimeout` deadline (useful on foreground resume or network change).
+    /// Probes the active connection with a `pingTimeoutMs` deadline (useful on foreground resume or network change).
     public func probe() {
         guard let ws = withLock({ $0.task }) else { return }
-        let timeout = pingTimeout > 0 ? pingTimeout : 4
+        let timeoutSec = TimeInterval(pingTimeoutMs > 0 ? pingTimeoutMs : 4_000) / 1000.0
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.sendPingWithDeadline(ws, timeout: timeout) }
+            do { try await self.sendPingWithDeadline(ws, timeout: timeoutSec) }
             catch { ws.cancel(with: .goingAway, reason: nil) }
         }
     }
@@ -293,9 +299,9 @@ public final class GappWebSocket<
     }
 
     private func sleepBackoff(attempt: Int) async {
-        let cap = min(maxReconnectDelay, initialReconnectDelay * pow(2.0, Double(attempt)))
-        let jittered = max(0.01, cap * (0.5 + Double.random(in: 0.0 ... 0.5)))
-        try? await Task.sleep(nanoseconds: UInt64(jittered * 1_000_000_000))
+        let capMs = min(Double(backoffMaxMs), Double(backoffInitialMs) * pow(backoffFactor, Double(attempt)))
+        let delayMs = max(1.0, capMs * (1.0 - jitter + Double.random(in: 0.0 ... 1.0) * jitter))
+        try? await Task.sleep(nanoseconds: UInt64(delayMs * 1_000_000))
     }
 
     private static func isDefaultRetryable(_ code: URLSessionWebSocketTask.CloseCode) -> Bool {
@@ -305,14 +311,14 @@ public final class GappWebSocket<
     }
 
     private func startPinging(_ ws: URLSessionWebSocketTask, gen: UInt64) {
-        guard pingInterval > 0 else { return }
-        let intervalNs = UInt64(pingInterval * 1_000_000_000)
-        let deadline = pingTimeout > 0 ? pingTimeout : 4
+        guard pingIntervalMs > 0 else { return }
+        let intervalNs = UInt64(pingIntervalMs) * 1_000_000
+        let deadlineSec = TimeInterval(pingTimeoutMs > 0 ? pingTimeoutMs : 4_000) / 1000.0
         let p = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: intervalNs)
                 guard let self, !Task.isCancelled, self.isCurrent(gen) else { break }
-                do { try await self.sendPingWithDeadline(ws, timeout: deadline) }
+                do { try await self.sendPingWithDeadline(ws, timeout: deadlineSec) }
                 catch { ws.cancel(with: .goingAway, reason: nil); break }
             }
         }

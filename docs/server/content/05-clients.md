@@ -31,7 +31,7 @@ import Gapp
 
 let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
-    defaultTimeout: 15,
+    timeoutMs: 15_000,
     tokenProvider: { KeychainStore.loadToken() },
     onUnauthorized: { await signOut() }
 )
@@ -45,7 +45,7 @@ import dev.gapp.GappClient
 
 val client = GappClient(
     baseUrl = "https://api.example.com",
-    defaultTimeoutMs = 15_000L,
+    timeoutMs = 15_000L,
     tokenProvider = { tokenStore.loadToken() },
     onUnauthorized = { signOut() },
 )
@@ -54,19 +54,20 @@ val tasks = TasksClient(client)
 
 ## Per-call options
 
-Every generated unary RPC accepts per-call overrides across all clients:
+Every generated unary RPC accepts the exact same per-call options across Web (`RpcCallOptions`), Swift (`GappCallOptions`), and Kotlin (`GappCallOptions`):
 
-| Option | TypeScript (`RpcCallOptions`) | Swift (`GappCallOptions`) | Kotlin (`GappCallOptions`) |
-|---|---|---|---|
-| Timeout override | `timeoutMs` (`0` disables) | `timeout` (seconds, `0` disables) | `timeoutMs` (`0L` disables) |
-| Skip auth & `onUnauthorized` | `skipAuth` | `skipAuth` | `skipAuth` |
-| Extra headers | `headers` | `headers` | `headers` |
-| Drop stale store updates | `latestOnly` | `latestOnly` | `latestOnly` |
-| Cancellation | `signal: AbortSignal` | Swift `Task.cancel()` | Coroutine `Job.cancel()` |
+| Option | Default | Description |
+|---|---|---|
+| `timeoutMs` | `30_000` | Per-call deadline in milliseconds (`0` disables) |
+| `skipAuth` | `false` | Skip auth headers and suppress `onUnauthorized` |
+| `headers` | `{}` | Extra request headers merged onto client defaults |
+| `latestOnly` | `false` | Drop stale out-of-order responses before dispatching to stores |
+
+Cancellation uses each platform's native primitive: `signal: AbortSignal` (Web), `Task.cancel()` (Swift), or `Job.cancel()` (Kotlin).
 
 ### Web
 
-TypeScript also forwards standard `fetch` `RequestInit` options such as `keepalive`, `cache`, or `priority`:
+Web also forwards standard `fetch` `RequestInit` options such as `keepalive`, `cache`, or `priority`:
 
 ```ts
 await client.rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4_000 });
@@ -83,7 +84,7 @@ await client.rpc.Tasks.ListTasks(
 ```swift
 let boot = try await account.bootstrap(
     .with { $0.deviceLabel = "ios" },
-    options: .init(timeout: 4)
+    options: .init(timeoutMs: 4_000)
 )
 let session = try await account.login(
     .with { $0.username = user; $0.password = pass },

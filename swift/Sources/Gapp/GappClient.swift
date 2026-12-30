@@ -6,19 +6,19 @@ import SwiftProtobuf
 
 /// Per-call overrides for `GappClient.call` (e.g. shorter bootstrap timeout or skipping auth on login).
 public struct GappCallOptions: Sendable {
-    public var timeout: TimeInterval?
+    public var timeoutMs: Int?
     public var skipAuth: Bool
     public var headers: [String: String]
     /// When true, suppresses dispatching stale out-of-order responses for the same method to registered stores.
     public var latestOnly: Bool
 
     public init(
-        timeout: TimeInterval? = nil,
+        timeoutMs: Int? = nil,
         skipAuth: Bool = false,
         headers: [String: String] = [:],
         latestOnly: Bool = false
     ) {
-        self.timeout = timeout
+        self.timeoutMs = timeoutMs
         self.skipAuth = skipAuth
         self.headers = headers
         self.latestOnly = latestOnly
@@ -29,7 +29,7 @@ public struct GappCallOptions: Sendable {
 public final class GappClient: @unchecked Sendable {
     public let baseURL: URL
     public let rpcPath: String
-    public let defaultTimeout: TimeInterval
+    public let timeoutMs: Int
 
     private let session: URLSession
     private let tokenProvider: (@Sendable () async -> String?)?
@@ -43,7 +43,7 @@ public final class GappClient: @unchecked Sendable {
     public init(
         baseURL: URL,
         rpcPath: String = "/rpc",
-        defaultTimeout: TimeInterval = 15,
+        timeoutMs: Int = 30_000,
         session: URLSession? = nil,
         tokenProvider: (@Sendable () async -> String?)? = nil,
         defaultHeaders: (@Sendable () async -> [String: String])? = nil,
@@ -51,12 +51,14 @@ public final class GappClient: @unchecked Sendable {
     ) {
         self.baseURL = baseURL
         self.rpcPath = rpcPath
-        self.defaultTimeout = defaultTimeout
+        self.timeoutMs = timeoutMs
         if let session {
             self.session = session
         } else {
             let cfg = URLSessionConfiguration.default
-            cfg.timeoutIntervalForRequest = defaultTimeout
+            if timeoutMs > 0 {
+                cfg.timeoutIntervalForRequest = TimeInterval(timeoutMs) / 1000.0
+            }
             self.session = URLSession(configuration: cfg)
         }
         self.tokenProvider = tokenProvider
@@ -161,8 +163,9 @@ public final class GappClient: @unchecked Sendable {
         body: Data = Data(),
         options: GappCallOptions = .init()
     ) async throws -> Data {
-        let effectiveTimeout = options.timeout ?? defaultTimeout
-        let startedAt = effectiveTimeout > 0 ? Date() : nil
+        let effectiveTimeoutMs = options.timeoutMs ?? timeoutMs
+        let effectiveTimeout = effectiveTimeoutMs > 0 ? TimeInterval(effectiveTimeoutMs) / 1000.0 : 0
+        let startedAt = effectiveTimeoutMs > 0 ? Date() : nil
         let endpoint = makeEndpointURL(method: method)
 
         let (data, response): (Data, URLResponse) = try await gappWithDeadline(effectiveTimeout) {
@@ -193,7 +196,7 @@ public final class GappClient: @unchecked Sendable {
                 req.setValue(v, forHTTPHeaderField: k)
             }
             req.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
-            if let startedAt, effectiveTimeout > 0, req.value(forHTTPHeaderField: "Gapp-Timeout-Ms") == nil {
+            if let startedAt, effectiveTimeoutMs > 0, req.value(forHTTPHeaderField: "Gapp-Timeout-Ms") == nil {
                 let remainingMs = max(1, Int(ceil((effectiveTimeout - Date().timeIntervalSince(startedAt)) * 1000)))
                 req.setValue(String(remainingMs + 50), forHTTPHeaderField: "Gapp-Timeout-Ms")
             }
@@ -310,13 +313,15 @@ public final class GappClient: @unchecked Sendable {
     >(
         _ qualifiedMethod: String,
         initialMessage: Out? = nil,
-        handshakeTimeout: TimeInterval = 10,
-        pingInterval: TimeInterval = 15,
-        pingTimeout: TimeInterval = 4,
+        handshakeTimeoutMs: Int = 10_000,
+        pingIntervalMs: Int = 15_000,
+        pingTimeoutMs: Int = 4_000,
         reconnect: Bool = true,
         maxReconnectAttempts: Int? = nil,
-        initialReconnectDelay: TimeInterval = 0.5,
-        maxReconnectDelay: TimeInterval = 15
+        backoffInitialMs: Int = 500,
+        backoffMaxMs: Int = 15_000,
+        backoffFactor: Double = 2.0,
+        jitter: Double = 0.5
     ) -> GappWebSocket<In, Out> {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
         if comps.scheme == "https" {
@@ -335,13 +340,15 @@ public final class GappClient: @unchecked Sendable {
             tokenProvider: tokenProvider,
             headers: defaultHeaders,
             initialMessage: initialMessage,
-            handshakeTimeout: handshakeTimeout,
-            pingInterval: pingInterval,
-            pingTimeout: pingTimeout,
+            handshakeTimeoutMs: handshakeTimeoutMs,
+            pingIntervalMs: pingIntervalMs,
+            pingTimeoutMs: pingTimeoutMs,
             reconnect: reconnect,
             maxReconnectAttempts: maxReconnectAttempts,
-            initialReconnectDelay: initialReconnectDelay,
-            maxReconnectDelay: maxReconnectDelay,
+            backoffInitialMs: backoffInitialMs,
+            backoffMaxMs: backoffMaxMs,
+            backoffFactor: backoffFactor,
+            jitter: jitter,
             session: session,
             onStoreMessage: { [weak self] msg in
                 self?.emitStreamMessage(cleanMethod, request: initialMessage, message: msg)

@@ -102,7 +102,7 @@ let tasks = TasksClient(client: client)
 
 let res = try await tasks.createTask(
     .with { $0.title = "Ship Swift client" },
-    options: .init(timeout: 4)
+    options: .init(timeoutMs: 4_000)
 )`,
   },
   {

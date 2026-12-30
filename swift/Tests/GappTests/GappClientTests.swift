@@ -38,7 +38,7 @@ final class GappClientTests: XCTestCase {
             let _: Google_Protobuf_StringValue = try await client.call(
                 "Echo",
                 request: Google_Protobuf_StringValue(),
-                options: .init(timeout: 0.05)
+                options: .init(timeoutMs: 50)
             )
             XCTFail("expected timeout")
         } catch let urlErr as URLError {
@@ -54,7 +54,7 @@ final class GappClientTests: XCTestCase {
             let _: Google_Protobuf_StringValue = try await client.call(
                 "Echo",
                 request: Google_Protobuf_StringValue(),
-                options: .init(timeout: 5)
+                options: .init(timeoutMs: 5_000)
             )
         }
         try await Task.sleep(nanoseconds: 25_000_000)
@@ -167,7 +167,7 @@ final class GappWebSocketTests: XCTestCase {
                     }
                 }
             },
-            handshakeTimeout: 0.05,
+            handshakeTimeoutMs: 50,
             reconnect: false
         )
         ws.connect(
@@ -200,10 +200,10 @@ final class GappWebSocketTests: XCTestCase {
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
                 tokenProvider: { "bad-token" },
-                handshakeTimeout: 2,
+                handshakeTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 3,
-                initialReconnectDelay: 0.05
+                backoffInitialMs: 50
             )
             ws.connect(
                 onMessage: { _ in },
@@ -226,13 +226,15 @@ final class GappWebSocketTests: XCTestCase {
             let ws = GappWebSocket<Google_Protobuf_StringValue, Google_Protobuf_StringValue>(
                 url: wsURL,
                 tokenProvider: { "valid-tok" },
-                handshakeTimeout: 3,
-                pingInterval: 10,
-                pingTimeout: 2,
+                handshakeTimeoutMs: 3_000,
+                pingIntervalMs: 10_000,
+                pingTimeoutMs: 2_000,
                 reconnect: true,
                 maxReconnectAttempts: 5,
-                initialReconnectDelay: 0.05,
-                maxReconnectDelay: 0.15
+                backoffInitialMs: 50,
+                backoffMaxMs: 150,
+                backoffFactor: 2.0,
+                jitter: 0.5
             )
             ws.connect(
                 onMessage: { msg in

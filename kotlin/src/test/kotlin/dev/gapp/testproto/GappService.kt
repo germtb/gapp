@@ -80,8 +80,10 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        initialReconnectDelayMs: Long = 500L,
-        maxReconnectDelayMs: Long = 15_000L,
+        backoffInitialMs: Long = 500L,
+        backoffMaxMs: Long = 15_000L,
+        backoffFactor: Double = 2.0,
+        jitter: Double = 0.5,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Connect",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -89,8 +91,10 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
-        initialReconnectDelayMs = initialReconnectDelayMs,
-        maxReconnectDelayMs = maxReconnectDelayMs,
+        backoffInitialMs = backoffInitialMs,
+        backoffMaxMs = backoffMaxMs,
+        backoffFactor = backoffFactor,
+        jitter = jitter,
     )
 
     fun watch(
@@ -99,8 +103,10 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
-        initialReconnectDelayMs: Long = 500L,
-        maxReconnectDelayMs: Long = 15_000L,
+        backoffInitialMs: Long = 500L,
+        backoffMaxMs: Long = 15_000L,
+        backoffFactor: Double = 2.0,
+        jitter: Double = 0.5,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Watch",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -109,8 +115,10 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
-        initialReconnectDelayMs = initialReconnectDelayMs,
-        maxReconnectDelayMs = maxReconnectDelayMs,
+        backoffInitialMs = backoffInitialMs,
+        backoffMaxMs = backoffMaxMs,
+        backoffFactor = backoffFactor,
+        jitter = jitter,
     )
 
 }

@@ -147,18 +147,19 @@ ws.probe()
 
 ## Reliability, auth, and tuning
 
-Every client ships with built-in exponential backoff (`initial * 2^attempt`, capped at `max`) with equal jitter (`[0.5 * cap, cap]`) to prevent reconnect storms, plus handshake deadlines and keepalive pings. Pass overrides only when tuning a specific stream:
+Every client uses the exact same option names and millisecond units for handshake deadlines, keepalive pings, exponential backoff, and jitter:
 
-| Option | Default | Web (`StreamOptions`) | Swift | Kotlin |
-|---|---|---|---|---|
-| Handshake deadline | `10s` | `handshakeTimeoutMs` | `handshakeTimeout` | `handshakeTimeoutMs` |
-| Auto-reconnect | `true` | `reconnect` | `reconnect` | `reconnect` |
-| Max reconnect attempts | Unlimited | `maxReconnectAttempts` | `maxReconnectAttempts` | `maxReconnectAttempts` |
-| Initial backoff delay | `500ms` | `initialReconnectDelayMs` | `initialReconnectDelay` | `initialReconnectDelayMs` |
-| Max backoff delay | `15s` | `maxReconnectDelayMs` | `maxReconnectDelay` | `maxReconnectDelayMs` |
-| Keepalive pings | `15s` client / `25s` server | Server pings | `pingInterval` / `pingTimeout` | `pingIntervalMs` |
+| Option | Default | Description |
+|---|---|---|
+| `handshakeTimeoutMs` | `10_000` | End-to-end deadline covering async auth + HTTP `101` upgrade |
+| `reconnect` | `true` | Automatically reconnect on retryable disconnects |
+| `maxReconnectAttempts` | Unlimited | Max consecutive reconnect attempts before closing |
+| `backoffInitialMs` | `500` | Initial reconnect delay in milliseconds |
+| `backoffMaxMs` | `15_000` | Maximum reconnect delay cap in milliseconds |
+| `backoffFactor` | `2.0` | Exponential multiplier per attempt (`backoffInitialMs * backoffFactor^attempt`) |
+| `jitter` | `0.5` | Randomization fraction in `[0, 1]`: `cap * (1 - jitter + rand * jitter)` (`0` = none, `0.5` = equal, `1` = full) |
+| `pingIntervalMs` | `15_000` | Client keepalive ping interval on Swift & Kotlin (servers also ping every `25s`) |
 
-- **Equal jitter**: Each reconnect delay is randomized in `[0.5 * cap, cap]` (`cap = min(maxDelay, initialDelay * 2^attempt)`).
 - **Terminal close codes**: `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404`, and pre-upgrade HTTP `401`/`403` stop reconnecting.
 - **Authentication**: Runs before HTTP `101` upgrade alongside same-origin `Origin` checks and `MaxMessageBytes`. Uses cookies or `Sec-WebSocket-Protocol: gapp.auth.<token>` in browsers, and `Authorization: Bearer <token>` on native clients.
 - **Reconnecting**: Server-streaming methods automatically resend their initial request on reconnect. For bidirectional streams, send any resync message in `onOpen` when `reconnected` is `true`.
