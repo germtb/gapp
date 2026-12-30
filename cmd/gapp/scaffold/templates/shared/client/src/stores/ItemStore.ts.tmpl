@@ -10,13 +10,17 @@ type ItemEvent = RpcResultFromService<AppService>;
 
 class ItemStore extends Store<ItemState, ItemEvent> {
   reduceRpc(state: ItemState, event: ItemEvent): ItemState {
-    if (event.method === "GetItems" && event.result.ok) {
-      return { ...state, items: event.result.value.items };
+    if (!event.result.ok) return state;
+    switch (event.method) {
+      case "GetItems":
+        return { ...state, items: event.result.value.items };
+      case "CreateItem":
+        return event.result.value.item
+          ? { ...state, items: [...state.items, event.result.value.item] }
+          : state;
+      default:
+        return state;
     }
-    if (event.method === "CreateItem" && event.result.ok && event.result.value.item) {
-      return { ...state, items: [...state.items, event.result.value.item] };
-    }
-    return state;
   }
 }
 

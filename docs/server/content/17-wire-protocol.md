@@ -29,13 +29,13 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 - **Empty requests**: A 0-byte body decodes as the default empty protobuf message.
 - **Success (`200 OK`)**: `Content-Type: application/x-protobuf` with raw serialized protobuf response bytes (and any handler-added headers such as `Set-Cookie`).
 - **Error (`4xx` / `5xx`)**: `Content-Type: application/json`:
-  ```json
-  {
-    "code": "VALIDATION_ERROR",
-    "message": "title is required",
-    "details": { "field": "title" }
-  }
-  ```
+```json
+{
+  "code": "VALIDATION_ERROR",
+  "message": "title is required",
+  "details": { "field": "title" }
+}
+```
   - `details` is optional and maps `string -> string`.
   - Clients must tolerate unknown `code` values and non-JSON proxy error bodies (e.g. `502`/`504` HTML pages).
 

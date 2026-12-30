@@ -21,12 +21,40 @@ Return a short-lived S3 / R2 / GCS presigned upload URL from a typed RPC, then u
 rpc CreateUploadUrl(CreateUploadRequest) returns (CreateUploadResponse);
 ```
 
+### Web
+
 ```ts
-const { uploadUrl, assetKey } = await client.rpc.Media.CreateUploadUrl({
+const { uploadUrl } = await client.rpc.Media.CreateUploadUrl({
   filename: file.name,
   contentType: file.type,
 });
 await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+```
+
+### Swift
+
+```swift
+let res = try await media.createUploadURL(.with {
+    $0.filename = filename
+    $0.contentType = contentType
+})
+var req = URLRequest(url: URL(string: res.uploadURL)!)
+req.httpMethod = "PUT"
+req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+_ = try await URLSession.shared.upload(for: req, from: fileData)
+```
+
+### Kotlin
+
+```kotlin
+val res = media.createUploadUrl(
+    CreateUploadRequest.newBuilder().setFilename(filename).setContentType(contentType).build(),
+)
+val req = Request.Builder()
+    .url(res.uploadUrl)
+    .put(fileBytes.toRequestBody(contentType.toMediaType()))
+    .build()
+client.httpClient.newCall(req).execute().use { /* check it.isSuccessful */ }
 ```
 
 ### Direct multipart route alongside `Dispatcher`
@@ -146,6 +174,6 @@ let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
 const testClient = createClient({
   request: async () => TaskList.encode({ tasks: [] }).finish(),
 });
-const store = testClient.register(new TaskStore({ tasks: [] }));
+const store = testClient.register(new TaskStore({ tasks: [], loading: false }));
 const router = createRouter([tasksRoute], { client: testClient });
 ```

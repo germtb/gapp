@@ -33,24 +33,20 @@ import { client } from "../client";
 import type { TasksRpcEvent } from "../generated/preload";
 import type { Task } from "../generated/tasks";
 
-type State = { tasks: Task[]; loading: boolean };
+type TaskState = { tasks: Task[]; loading: boolean };
 
-class TaskStore extends Store<State, TasksRpcEvent> {
-  constructor() {
-    super({ tasks: [], loading: false });
-  }
-
-  reduceSendRpc(state: State): State {
+class TaskStore extends Store<TaskState, TasksRpcEvent> {
+  reduceSendRpc(state: TaskState): TaskState {
     return { ...state, loading: true };
   }
 
-  reduceRpc(state: State, ev: TasksRpcEvent): State {
-    if (!ev.result.ok) return { ...state, loading: false };
-    switch (ev.method) {
+  reduceRpc(state: TaskState, event: TasksRpcEvent): TaskState {
+    if (!event.result.ok) return { ...state, loading: false };
+    switch (event.method) {
       case "ListTasks":
-        return { tasks: ev.result.value.tasks, loading: false };
+        return { tasks: event.result.value.tasks, loading: false };
       case "CreateTask": {
-        const created = ev.result.value.task;
+        const created = event.result.value.task;
         return {
           loading: false,
           tasks: created ? [created, ...state.tasks] : state.tasks,
@@ -62,7 +58,7 @@ class TaskStore extends Store<State, TasksRpcEvent> {
   }
 }
 
-export const taskStore = client.register(new TaskStore());
+export const taskStore = client.register(new TaskStore({ tasks: [], loading: false }));
 // In React: const { tasks, loading } = useStore(taskStore);
 ```
 
@@ -127,7 +123,10 @@ class TaskStore : GappStore<TaskState, TasksRpcEvent, Nothing>(
             onFailure = { state.copy(loading = false) },
         )
         is TasksRpcEvent.CreateTask -> event.result.fold(
-            onSuccess = { state.copy(tasks = listOf(it.task) + state.tasks, loading = false) },
+            onSuccess = {
+                val tasks = if (it.hasTask()) listOf(it.task) + state.tasks else state.tasks
+                state.copy(tasks = tasks, loading = false)
+            },
             onFailure = { state.copy(loading = false) },
         )
     }
@@ -156,13 +155,13 @@ message RoomEvent {
 
 ```ts
 class ChatStore extends Store<ChatState, ChatRpcEvent> {
-  reduceRpc(state: ChatState, ev: ChatRpcEvent): ChatState {
-    if (!ev.result.ok) return state;
-    switch (ev.method) {
+  reduceRpc(state: ChatState, event: ChatRpcEvent): ChatState {
+    if (!event.result.ok) return state;
+    switch (event.method) {
       case "ListMessages":
-        return { ...state, messages: ev.result.value.messages };
+        return { ...state, messages: event.result.value.messages };
       case "Watch": {
-        const msg = ev.result.value;
+        const msg = event.result.value;
         if (msg.posted) {
           return { ...state, messages: [...state.messages, msg.posted] };
         } else if (msg.deletedId) {

@@ -117,13 +117,11 @@ let chat = ChatClient(client: client)
 let sub = chat.watch(.with { $0.roomID = "lobby" })
 sub.connect()
 
-// Bidirectional stream with optional reconnect hook:
 let ws = chat.connect()
 ws.connect(onOpen: { reconnected in
     if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
 })
-// Wake backoff immediately on foreground resume or network switch:
-ws.probe()
+ws.probe() // wake reconnect immediately on foreground resume or network switch
 ```
 
 ### Kotlin
@@ -134,13 +132,11 @@ val chat = ChatClient(client)
 val sub = chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())
 sub.connect()
 
-// Bidirectional stream with optional reconnect hook:
 val ws = chat.connect()
 ws.connect(onOpen = { reconnected ->
     if (reconnected) ws.send(resyncEvent)
 })
-// Wake backoff immediately on foreground resume or network switch:
-ws.probe()
+ws.probe() // wake reconnect immediately on foreground resume or network switch
 ```
 
 `onMessage` remains available as an optional callback on all clients for imperative side effects (sounds, scroll-to-bottom, analytics).

@@ -97,13 +97,12 @@ Handle `ToggleItem` in `ItemStore` and invoke the generated RPC from your UI —
 ### Web
 
 ```tsx
-// client/src/stores/ItemStore.ts — inside reduceRpc
-if (event.method === "ToggleItem" && event.result.ok && event.result.value.item) {
+// client/src/stores/ItemStore.ts — inside reduceRpc switch (event.method)
+case "ToggleItem": {
   const updated = event.result.value.item;
-  return {
-    ...state,
-    items: state.items.map((it) => (it.id === updated.id ? updated : it)),
-  };
+  return updated
+    ? { ...state, items: state.items.map((it) => (it.id === updated.id ? updated : it)) }
+    : state;
 }
 
 // client/src/routes/HomeRoute.tsx

@@ -33,7 +33,7 @@ d.use_middleware(async_auth_middleware(move |headers| {
         db.authenticate(tok).await.map_err(RpcError::internal)
     }
 }));
-generated::service::register_decks(&mut d, Arc::clone(&state));
+generated::service::register_tasks(&mut d, Arc::clone(&state));
 let dispatcher = d.into_shared();
 
 let preload = PreloadEngine::new(PreloadEngineConfig {
