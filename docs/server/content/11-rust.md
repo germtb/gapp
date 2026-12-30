@@ -5,9 +5,9 @@ section: Servers
 description: Composable Axum/Prost GappApp builder, async auth middleware, RpcEvent observability, and single-source gapp-build.
 ---
 
-# Rust Backend
+# Rust
 
-The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) implements the exact same wire protocol as Go, verified by differential fuzzing and cross-language conformance tests.
+The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) implements the gapp wire protocol, verified by differential fuzzing and cross-language conformance tests.
 
 ```rust
 use std::sync::Arc;
@@ -45,11 +45,11 @@ let preload = PreloadEngine::new(PreloadEngineConfig {
     ..Default::default()
 });
 
-let router = GappApp::new(dispatcher)
+let app = GappApp::new(dispatcher)
     .preload(preload)
     .mount_assets("/static", "public/static", CachePolicy::Immutable)
-    .health_path("/v1/health")
-    .ws("/v1/ws", ws_cfg, handle_ws)
+    .health_path("/v1/health");
+let router = generated::service::register_chat_streams(app, ws_cfg, Arc::clone(&state))
     .merge(extra_axum_routes)
     .into_router();
 ```

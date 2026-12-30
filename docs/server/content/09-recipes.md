@@ -7,11 +7,11 @@ description: Practical day-2 patterns for file uploads, field-level validation e
 
 # Recipes
 
-Practical patterns for common day-2 requirements without adding framework bloat.
+Practical patterns for common production requirements.
 
-## File uploads & downloads
+## File uploads
 
-Unary protobuf RPCs are intentionally bounded (default 4 MiB in memory) for fast, DoS-safe RPCs. For avatars, media, or large binaries, use one of two clean patterns:
+Unary protobuf RPCs have a 4 MiB default body limit. For avatars, media, or large binaries, use one of two patterns:
 
 ### Presigned object-storage URLs *(recommended)*
 
@@ -137,7 +137,7 @@ let mut d = Dispatcher::new().with_cors(gapp::CorsConfig {
 });
 ```
 
-## Testing handlers & stores
+## Testing
 
 - **Server handlers**: Handlers are plain typed Go methods or Rust `async fn`s — call them directly in unit tests with a synthetic context (`gapp.WithAuthToken(ctx, user)` in Go; `RpcContext` in Rust) or through `Dispatcher` with `httptest` / `tower::ServiceExt::oneshot`.
 - **Web stores & router**: Call `createClient(mockTransport)` in each test — each client instance is isolated with its own store registry and transport:

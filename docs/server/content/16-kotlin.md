@@ -7,7 +7,7 @@ description: Minimal Kotlin client (OkHttp + Coroutines + Protobuf Lite) via Jit
 
 # Kotlin
 
-The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **Android (API 26+)**, **Compose Desktop**, and **JVM 17+** using OkHttp 4, Kotlin Coroutines, and Google `protobuf-javalite` — with zero extra JSON or reflection dependencies.
+The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **Android (API 26+)**, **Compose Desktop**, and **JVM 17+** using OkHttp 4, Kotlin Coroutines, and Google `protobuf-javalite`.
 
 ## Installation
 
@@ -53,6 +53,6 @@ In [`gapp.json`](/docs/configuration):
 
 `GappClient` and `GappStore` follow the unified cross-platform API documented in [Clients](/docs/clients) and [Stores](/docs/stores):
 
-- **Compose & Coroutines**: `GappStore` exposes a thread-safe `StateFlow<State>` ready for `collectAsState()` in Jetpack Compose and Compose Desktop.
+- **Compose and Coroutines**: `GappStore` exposes a thread-safe `StateFlow<State>` ready for `collectAsState()` in Jetpack Compose and Compose Desktop.
 - **Lazy shared `OkHttpClient`**: `GappClient.defaultHttpClient` is initialized lazily and shared across clients by default, or inject your own `httpClient`.
-- **Foreground reconnect**: Generated streaming methods return a pre-wired `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `tokenProvider`, and headers — call `ws.probe()` on Android foreground resume or network switch to wake backoff immediately.
+- **Foreground reconnect**: Generated streaming methods return a `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `tokenProvider`, and headers — call `ws.probe()` on foreground resume or network switch to wake backoff immediately.

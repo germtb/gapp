@@ -67,7 +67,7 @@ Each batch consists of zero or more back-to-back length-prefixed frames (big-end
 - Failed preload RPCs are omitted from the batch (never fail the whole batch); the client invokes any missing route RPCs normally after hydration.
 - HTML pages carrying inline/linked preloads are served with `Cache-Control: no-cache, no-store, must-revalidate`.
 
-## Typed WebSockets & Streaming RPCs
+## WebSockets
 
 - **Canonical path**: Generated streaming RPCs (bidirectional and server-streaming) mount at `GET /ws/<package>.<Service>/<Method>`.
 - **Server-streaming handshake**: For `rpc Watch(Req) returns (stream Out)`, the client sends one serialized `Req` binary frame immediately after HTTP `101` open (and again on reconnect; 0-byte binary frame for an empty message), then receives `Out` binary frames.

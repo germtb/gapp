@@ -94,15 +94,14 @@ createRoot(document.getElementById("root")!).render(<App router={router} />);`,
     label: "Swift",
     lang: "swift",
     filename: "ios/App/ApiClient.swift",
-    code: `let rpc = GappClient(
+    code: `let client = GappClient(
     baseURL: URL(string: "https://api.example.com")!,
     tokenProvider: { KeychainStore.loadToken() }
 )
-let tasks = TasksClient(client: rpc)
+let tasks = TasksClient(client: client)
 
-// Task auto-conforms to SwiftUI Identifiable via its string id field
 let res = try await tasks.createTask(
-    .with { $0.title = "Ship iOS client" },
+    .with { $0.title = "Ship Swift client" },
     options: .init(timeout: 4)
 )`,
   },
@@ -111,13 +110,12 @@ let res = try await tasks.createTask(
     label: "Kotlin",
     lang: "kotlin",
     filename: "kotlin/src/main/kotlin/ApiClient.kt",
-    code: `val rpc = GappClient(
+    code: `val client = GappClient(
     baseUrl = "https://api.example.com",
     tokenProvider = { tokenStore.loadToken() },
 )
-val tasks = TasksClient(rpc)
+val tasks = TasksClient(client)
 
-// End-to-end coroutine deadline covering auth, headers, and HTTP I/O
 val res = tasks.createTask(
     CreateTaskRequest.newBuilder().setTitle("Ship Kotlin client").build(),
     options = GappCallOptions(timeoutMs = 4_000L),
@@ -135,7 +133,7 @@ const PILLARS = [
   {
     badge: "Real-Time",
     title: "Typed binary WebSockets",
-    body: "Full-duplex protobuf frames across server, browser, and native apps. Authenticates via headers, cookies, or subprotocols (never ?token= in URLs), with deadlines and jittered reconnect.",
+    body: "Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth, automatic Store dispatch, deadlines, and jittered reconnect.",
     href: "/docs/websockets",
   },
   {

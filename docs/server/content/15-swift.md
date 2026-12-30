@@ -37,7 +37,7 @@ gapp add client ios
 
 `GappClient` and `GappStore` follow the unified cross-platform API documented in [Clients](/docs/clients) and [Stores](/docs/stores):
 
-- **SwiftUI Observation**: `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so views read `taskStore.state` directly without `@ObservedObject` or `@StateObject`, and unrelated service RPCs never trigger redraws.
+- **SwiftUI Observation**: `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so views track `taskStore.state` directly and only redraw when that service's RPCs settle.
 - **Automatic `Identifiable`**: Generated `GappService.swift` conforms messages with scalar `id` fields to `Identifiable` (custom fields configurable via `identityFields` in `gapp.json`), respects `option swift_prefix`, and matches `protoc-gen-swift`'s `Visibility=Public|Internal|Package`.
-- **Non-cooperative deadlines**: Both `GappClient` and `GappWebSocket` enforce hard wall-clock deadlines even when `tokenProvider` or `defaultHeaders` awaits a non-cooperative `DispatchQueue` or callback continuation.
-- **Server-first WebSocket frames**: `GappWebSocket` uses a per-task `URLSessionWebSocketDelegate` for handshake completion so unsolicited binary frames pushed immediately after HTTP `101` never deadlock `URLSessionWebSocketTask`.
+- **Wall-clock deadlines**: Both `GappClient` and `GappWebSocket` enforce end-to-end deadlines across async `tokenProvider` / `defaultHeaders` callbacks and network I/O.
+- **Server-first WebSocket frames**: `GappWebSocket` handles unsolicited binary frames sent immediately after HTTP `101` open.

@@ -5,11 +5,11 @@ section: Web
 description: Lightweight @gapp/react bindings built on useSyncExternalStore for React 18 and 19.
 ---
 
-# React Client
+# React
 
 `@gapp/react` (~1.8 KB gzipped, React 18 & 19) binds `Router` and `Store` to React via `useSyncExternalStore`.
 
-## Available hooks & components
+## Hooks and components
 
 ```tsx
 import {

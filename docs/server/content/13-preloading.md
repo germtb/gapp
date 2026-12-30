@@ -7,7 +7,7 @@ description: Overlap route data fetching with JS download using binary /__preloa
 
 # Preloading
 
-Traditional SPAs suffer from a cold-load waterfall: download HTML → download & parse JS → boot app → fetch auth → fetch page data. gapp eliminates that waterfall without running JavaScript on the server.
+Traditional SPAs suffer from a cold-load waterfall: download HTML → download & parse JS → boot app → fetch auth → fetch page data. gapp eliminates that waterfall by running route RPCs during `GET /` and streaming binary protobuf responses alongside your JS bundle.
 
 ## Three preload modes
 
@@ -61,7 +61,7 @@ createRoot(document.getElementById("root")!).render(<App />);
 1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning — so the very first render already has frame-0 data.
 2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into your stores, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
 
-## HTML templates, SEO, timeouts & multi-replica notes
+## Configuration and production notes
 
 - `PreloadEngine` reads your built Vite `index.html` (`HtmlPath` / `html_path`, defaulting to `<public_dir>/index.html`) and injects only preload tags before `</head>`.
 - `HeadFunc` / `head_func` injects per-route `<title>`, `og:title`, `<meta name="description">`, `og:description`, `og:image`, and `<link rel="canonical">`.

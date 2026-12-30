@@ -56,14 +56,14 @@ Keep RPCs shaped around **domain capabilities** (`ListTasks`, `CreateTask`, `Get
 
 Run `gapp codegen` (or let `gapp run` trigger it automatically on save). For every target in [`gapp.json`](/docs/configuration), codegen emits:
 
-- **Server**: Typed service interfaces/traits, registration helpers, and (when web clients exist) server preload route tables.
-- **TypeScript clients**: Binary-only `ts-proto` service clients with per-call `RpcCallOptions`, plus typed `hydrate()` and `readInline()` helpers.
-- **Swift clients**: SwiftProtobuf message types, typed async `*Client` structs, streaming helpers, and automatic SwiftUI `Identifiable` conformance for messages with scalar `id` fields.
-- **Kotlin clients**: Typed `suspend` `*Client` classes and `GappWebSocket` stream methods backed by `protobuf-javalite`.
+- **Server**: Typed service interfaces/traits, unary and streaming registration helpers, and server preload route tables.
+- **TypeScript clients**: Binary `ts-proto` message and service bindings, `createClient()`, `createRouter()`, `hydrate()`, `readInline()`, and typed `<Service>RpcEvent` unions.
+- **Swift clients**: SwiftProtobuf message types, typed async `*Client` structs, `<Service>RpcEvent` enums, streaming helpers, and SwiftUI `Identifiable` conformance for messages with scalar `id` fields.
+- **Kotlin clients**: Typed `suspend` `*Client` classes, `<Service>RpcEvent` sealed interfaces, and `GappWebSocket` stream methods backed by `protobuf-javalite`.
 
-Files are only written when output bytes change, so compilers and dev servers never rebuild unnecessarily.
+Files are only written when output bytes change, avoiding unnecessary rebuilds.
 
-## Method identity & errors
+## Method names and errors
 
 - **Service-qualified names**: Every method is identified as `<package>.<Service>/<Method>` (e.g. `app.tasks.Tasks/CreateTask`), so separate services can safely reuse method names like `List` or `Get`. Generated clients handle transport addressing automatically; you only reference this string in logs, `gapp call`, or web preload declarations.
 - **Typed `RpcError`**: Handlers return structured `RpcError` values (validation errors with optional field-level `details`, auth/permission errors, not-found, conflicts, rate limits) that decode into typed errors on every client. See [Wire Protocol](/docs/wire-protocol) for the exact HTTP status and JSON error mapping.

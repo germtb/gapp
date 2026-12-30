@@ -7,7 +7,7 @@ description: Multi-client gapp.json reference for proto, server, and named clien
 
 # `gapp.json`
 
-Place an optional `gapp.json` at your repository root to configure your `proto` directory, your `server` target, and any number of named `clients` (web, admin, iOS, macOS, etc.). Omit `gapp.json` entirely if you use the default `proto/`, `server/`, `client/` layout.
+Place an optional `gapp.json` at your repository root to configure your `proto` directory, your `server` target, and any number of named `clients` (web, admin, Swift, Kotlin, etc.). Omit `gapp.json` if you use the default `proto/`, `server/`, `client/` layout.
 
 ```json
 {
@@ -92,4 +92,4 @@ Place an optional `gapp.json` at your repository root to configure your `proto` 
 | `options` | defaults | Extra/override protoc plugin options (`Visibility=Public` default for Swift) |
 | `identityFields` | `{}` | Swift: validated proto message → scalar field map for SwiftUI `Identifiable` |
 
-> **Note:** `gapp.json` is strictly project layout & codegen config (web preload routes stay typed in TypeScript under `clients.<name>.routes`). Unknown keys are rejected strictly at parse time.
+> **Note:** Unknown keys in `gapp.json` are rejected at parse time so typos fail fast.

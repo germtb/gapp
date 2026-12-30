@@ -9,15 +9,15 @@ description: Native UI on every platform, one protobuf core underneath — why g
 
 **gapp** is a **unified application framework** built on one thesis: **native UI on every platform, one protobuf core underneath.**
 
-Write each client in the UI toolkit that actually belongs on that platform — React or Vanilla JS on the web, SwiftUI on iOS & macOS, Compose on Android, or native desktop — while unifying your schema, transport, auth, WebSockets, and web preloading around a single `.proto` contract and a gapp server.
+Write each client in the UI toolkit that belongs on that platform — React or Vanilla JS on the web, SwiftUI on Apple platforms, Compose on Android and Desktop — while unifying your schema, transport, stores, auth, WebSockets, and web preloading around a single `.proto` contract and a gapp server.
 
 ## Why gapp
 
-Shipping one product across web, mobile, and desktop usually forces an awkward choice between three models:
+Shipping one product across web, mobile, and desktop usually forces a choice between three models:
 
-- **Web full-stack frameworks** (Next.js, Remix, tRPC) assume the browser is your only client and pull a Node.js SSR server into production. The moment you ship an iOS or Android app, your architecture splits in two.
+- **Web full-stack frameworks** (Next.js, Remix, tRPC) assume the browser is your only client. The moment you ship a mobile or desktop app, your architecture splits in two.
 - **Cross-platform UI frameworks** (Flutter, React Native) unify code by replacing native widgets, trading away platform feel and shipping heavy web bundles.
-- **Bare RPC libraries** (gRPC, ConnectRPC) stop at transport pipes, leaving every app to reinvent web cold-load preloading, reactive store updates, WebSocket reconnect lifecycles, and auth cookie plumbing.
+- **Bare RPC libraries** (gRPC, ConnectRPC) stop at transport pipes, leaving every app to build web cold-load preloading, reactive store updates, WebSocket reconnect lifecycles, and auth cookie plumbing.
 
 gapp takes the middle path: **keep native UI and navigation on every platform, unify the domain RPC core beneath it.**
 

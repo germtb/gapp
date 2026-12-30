@@ -7,7 +7,7 @@ description: Deploying a gapp server to Hetzner, Caddy, Fly.io, and behind load 
 
 # Deployment
 
-A gapp server serves unary RPCs, WebSockets, and your built Vite `public/` directory from a single compiled binary — no Node.js SSR runtime in production.
+A gapp server serves unary RPCs, WebSockets, and your built Vite `public/` directory from a single compiled binary.
 
 ## Single-binary Docker (Hetzner + Caddy)
 
@@ -37,16 +37,16 @@ fly launch
 fly deploy
 ```
 
-## Load balancing & Cloudflare
+## Load balancing
 
-Keep load balancing completely external (Cloudflare, Caddy, AWS ALB, Fly.io, nginx) — no sticky sessions required:
+Load balancing is completely external (Cloudflare, Caddy, AWS ALB, Fly.io, nginx) and requires no sticky sessions:
 
 - **Unary `/rpc/*`**: 100% stateless `POST` calls; round-robin freely across replicas.
 - **Preloads**: `preload: "inline"` is 100% stateless. With parallel `preload: true`, if `/__preload?id=...&path=...` lands on a different replica than the HTML request, that replica seamlessly falls back to executing `path` live.
 - **WebSockets `/ws/*`**: Standard L7 proxies pin each upgraded connection automatically. For cross-replica broadcasts, use Redis / NATS / Postgres `LISTEN` in your handler.
 - **Caching**: `/assets/*` sends `Cache-Control: public, max-age=31536000, immutable` (edge-cacheable). HTML and `/__preload` send `Cache-Control: no-store` so authenticated data is never cached across visitors. Ensure SSL/redirect rules don't `301`/`302` redirect `/rpc/*` requests.
 
-## Health checks & AI index
+## Health checks
 
 - Mount `/health` returning `200 {"status":"ok"}` for container and load-balancer checks.
 - Machine-readable docs index for AI agents is served at [`/llms.txt`](/llms.txt).
