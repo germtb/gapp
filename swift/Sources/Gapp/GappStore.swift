@@ -48,14 +48,6 @@ public protocol GappStoreProtocol: AnyObject, Sendable {
     @MainActor func handleSendRpc(_ send: GappRpcSend)
     @MainActor func handleRpc(_ event: GappRpcEvent)
     @MainActor func handleCancelRpc(_ send: GappRpcSend)
-    @MainActor func handleDropRpc(_ send: GappRpcSend)
-}
-
-private func shortMethodName(_ method: String) -> String {
-    if let idx = method.lastIndex(of: "/") {
-        return String(method[method.index(after: idx)...])
-    }
-    return method
 }
 
 /// Reactive RPC-driven store matching `@gapp/client`'s `Store` model, observable directly from SwiftUI views.
@@ -66,7 +58,6 @@ open class GappStore<State, Event: GappRpcEventConvertible, Action>: GappStorePr
     #endif
 
     private var _state: State
-    private var _pendingCounts: [String: Int] = [:]
 
     public var state: State {
         get {
@@ -84,33 +75,6 @@ open class GappStore<State, Event: GappRpcEventConvertible, Action>: GappStorePr
             _state = newValue
             #endif
         }
-    }
-
-    private var pendingCounts: [String: Int] {
-        get {
-            #if canImport(Observation)
-            _$observationRegistrar.access(self, keyPath: \.pendingCounts)
-            #endif
-            return _pendingCounts
-        }
-        set {
-            #if canImport(Observation)
-            _$observationRegistrar.withMutation(of: self, keyPath: \.pendingCounts) {
-                _pendingCounts = newValue
-            }
-            #else
-            _pendingCounts = newValue
-            #endif
-        }
-    }
-
-    /// Returns true while any RPC (or a specific RPC method) on this store is in flight.
-    public func isLoading(_ method: String? = nil) -> Bool {
-        let counts = pendingCounts
-        if let method {
-            return (counts[shortMethodName(method)] ?? 0) > 0
-        }
-        return !counts.isEmpty
     }
 
     public init(initialState: State) {
@@ -137,42 +101,19 @@ open class GappStore<State, Event: GappRpcEventConvertible, Action>: GappStorePr
         state = reduceAction(state, action)
     }
 
-    private func adjustPending(_ method: String, delta: Int) {
-        let key = shortMethodName(method)
-        let prev = _pendingCounts[key] ?? 0
-        let next = max(0, prev + delta)
-        guard prev != next else { return }
-        var updated = _pendingCounts
-        if next == 0 {
-            updated.removeValue(forKey: key)
-        } else {
-            updated[key] = next
-        }
-        pendingCounts = updated
-    }
-
     public func handleSendRpc(_ send: GappRpcSend) {
         guard Event.handles(method: send.method) else { return }
-        adjustPending(send.method, delta: 1)
         state = reduceSendRpc(state, send)
     }
 
     public func handleRpc(_ event: GappRpcEvent) {
         guard let typed = Event(gappEvent: event) else { return }
-        // Stream frames have no preceding send; decrement clamps cleanly at 0
-        adjustPending(event.method, delta: -1)
         state = reduceRpc(state, typed)
     }
 
     public func handleCancelRpc(_ send: GappRpcSend) {
         guard Event.handles(method: send.method) else { return }
-        adjustPending(send.method, delta: -1)
         state = reduceCancelRpc(state, send)
-    }
-
-    public func handleDropRpc(_ send: GappRpcSend) {
-        guard Event.handles(method: send.method) else { return }
-        adjustPending(send.method, delta: -1)
     }
 }
 

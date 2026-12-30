@@ -55,11 +55,7 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 			outPkg = kotlinJavaPackage(fd)
 		}
 		for _, svc := range fd.Service {
-			fullSvc := svc.GetName()
-			if pkg := fd.GetPackage(); pkg != "" {
-				fullSvc = pkg + "." + svc.GetName()
-			}
-			ks := kotlinService{name: svc.GetName(), fullService: fullSvc}
+			ks := kotlinService{name: svc.GetName(), fullService: svc.GetName()}
 			for _, m := range svc.Method {
 				if m.GetClientStreaming() && !m.GetServerStreaming() {
 					continue
@@ -88,14 +84,19 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 	b.WriteString("import dev.gapp.GappClient\n")
 	b.WriteString("import dev.gapp.GappRpcEvent\n")
 	b.WriteString("import dev.gapp.GappRpcEventParser\n")
+	hasUnary := false
 	hasStreams := false
 	for _, svc := range services {
 		for _, m := range svc.methods {
 			if m.streaming {
 				hasStreams = true
-				break
+			} else {
+				hasUnary = true
 			}
 		}
+	}
+	if hasUnary {
+		b.WriteString("import dev.gapp.GappMethod\n")
 	}
 	if hasStreams {
 		b.WriteString("import dev.gapp.GappWebSocket\n")
@@ -149,6 +150,25 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 		b.WriteString("}\n")
 
 		b.WriteString(fmt.Sprintf("\nclass %sClient(val client: GappClient) {\n", svc.name))
+		var unary []kotlinMethod
+		for _, m := range svc.methods {
+			if !m.streaming {
+				unary = append(unary, m)
+			}
+		}
+		if len(unary) > 0 {
+			b.WriteString("    enum class Method(override val wireName: String) : GappMethod {\n")
+			for i, m := range unary {
+				sep := ","
+				if i == len(unary)-1 {
+					sep = ";"
+				}
+				b.WriteString(fmt.Sprintf("        %s(%q)%s\n", m.protoName, svc.fullService+"/"+m.protoName, sep))
+			}
+			b.WriteString("    }\n\n")
+			b.WriteString("    fun isLoading(method: Method? = null): Boolean =\n")
+			b.WriteString(fmt.Sprintf("        if (method != null) client.isLoading(method) else client.isServiceLoading(%q)\n\n", svc.fullService))
+		}
 		for _, m := range svc.methods {
 			qualified := svc.fullService + "/" + m.protoName
 			if !m.streaming {

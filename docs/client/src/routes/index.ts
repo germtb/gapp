@@ -16,7 +16,7 @@ export const docRoute: Route<"/docs/:slug", DocsRouteMeta> = {
   factory: ({ slug }) => ({
     kind: "doc",
     slug,
-    rpcs: [{ method: "docs.Docs/GetDoc", params: { slug: ":slug" } }],
+    rpcs: [{ method: "Docs/GetDoc", params: { slug: ":slug" } }],
   }),
 };
 
@@ -25,5 +25,5 @@ export const router = createRouter<DocsRouteMeta>([homeRoute, docRoute], {
   // Docs content is embedded in the binary — cache fetched pages for instant revisits
   staleTimeMs: Infinity,
   // Tiny sidebar catalog embedded synchronously in <head> for frame-0 paint
-  globalRpcs: [{ method: "docs.Docs/ListDocs", preload: "inline" }],
+  globalRpcs: [{ method: "Docs/ListDocs", preload: "inline" }],
 });

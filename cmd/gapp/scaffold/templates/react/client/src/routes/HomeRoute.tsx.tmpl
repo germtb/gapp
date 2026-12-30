@@ -8,7 +8,7 @@ export const homeRoute = {
   path: "/" as const,
   factory: () => ({
     component: HomeRoute,
-    rpcs: [{ method: "<<.ProtoPackage>>.AppService/GetItems" }] satisfies AppRpcDeclaration[],
+    rpcs: [{ method: "AppService/GetItems" }] satisfies AppRpcDeclaration[],
   }),
 };
 

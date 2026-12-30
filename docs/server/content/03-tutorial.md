@@ -87,7 +87,7 @@ async fn toggle_item(
 Test it immediately from the terminal without touching any UI:
 
 ```bash
-gapp call http://localhost:8080 tasks.AppService/ToggleItem '{"id":"1"}'
+gapp call http://localhost:8080 AppService/ToggleItem '{"id":"1"}'
 ```
 
 ## 4. Wire the clients
@@ -151,7 +151,7 @@ is AppServiceRpcEvent.ToggleItem -> event.result.fold(
 api.toggleItem(ToggleItemRequest.newBuilder().setId(item.id).build())
 ```
 
-All three clients now call the exact same binary protobuf `tasks.AppService/ToggleItem` endpoint with native UI on each platform.
+All three clients now call the exact same binary protobuf `AppService/ToggleItem` endpoint with native UI on each platform.
 
 ## 5. Add auth and ship
 

@@ -1,6 +1,6 @@
 export { type Result } from "./result";
-export { Store, type DecodedRpc } from "./store";
-export { StoreRegistry } from "./registry";
+export { Store, type DecodedRpc, type ServiceScope } from "./store";
+export { StoreRegistry, type LoadingTarget } from "./registry";
 export {
   Router,
   type Route,
@@ -17,7 +17,7 @@ export {
   type RpcRequestFromService,
   type RpcResultFromService,
 } from "./rpcTypes";
-export { createRpcProxy, type RpcProxyOptions } from "./rpcProxy";
+export { createRpcProxy, GAPP_SERVICE, GAPP_METHOD, type RpcProxyOptions } from "./rpcProxy";
 export {
   createRpcTransport,
   type RpcCallOptions,

@@ -90,6 +90,12 @@ function hasHeader(target: Record<string, string>, key: string): boolean {
 
 const SERVER_TIMEOUT_GRACE_MS = 50;
 
+/** Strips any protobuf package prefix (`app.tasks.Tasks` -> `Tasks`). */
+export function shortServiceName(service: string): string {
+  const dot = service.lastIndexOf(".");
+  return dot !== -1 ? service.slice(dot + 1) : service;
+}
+
 export function createDeadlineSignal(
   caller: AbortSignal | undefined,
   timeoutMs: number,
@@ -191,9 +197,10 @@ export function createRpcTransport(config: RpcTransportConfig): RpcTransport {
         }
 
         const base = getUrl().replace(/\/+$/, "");
+        const shortSvc = service ? shortServiceName(service) : "";
         const endpoint =
-          service && !method.includes("/")
-            ? `${base}/${service}/${method}`
+          shortSvc && !method.includes("/")
+            ? `${base}/${shortSvc}/${method}`
             : `${base}/${method}`;
 
         const headers: Record<string, string> = {};

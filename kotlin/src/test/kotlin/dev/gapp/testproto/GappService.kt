@@ -6,6 +6,7 @@ import dev.gapp.GappCallOptions
 import dev.gapp.GappClient
 import dev.gapp.GappRpcEvent
 import dev.gapp.GappRpcEventParser
+import dev.gapp.GappMethod
 import dev.gapp.GappWebSocket
 import dev.gapp.GappWebSocketState
 
@@ -18,12 +19,12 @@ sealed interface EchoRpcEvent {
 
     companion object : GappRpcEventParser<EchoRpcEvent> {
         override fun handles(method: String): Boolean = when (method) {
-            "test.echo.Echo/Say", "test.echo.Echo/Bad", "test.echo.Echo/Secret", "test.echo.Echo/Connect", "test.echo.Echo/Watch" -> true
+            "Echo/Say", "Echo/Bad", "Echo/Secret", "Echo/Connect", "Echo/Watch" -> true
             else -> false
         }
 
         override fun parse(event: GappRpcEvent): EchoRpcEvent? = when (event.method) {
-            "test.echo.Echo/Say" -> {
+            "Echo/Say" -> {
                 val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
                 val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
                     onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
@@ -31,7 +32,7 @@ sealed interface EchoRpcEvent {
                 )
                 Say(req, res)
             }
-            "test.echo.Echo/Bad" -> {
+            "Echo/Bad" -> {
                 val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
                 val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
                     onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
@@ -39,7 +40,7 @@ sealed interface EchoRpcEvent {
                 )
                 Bad(req, res)
             }
-            "test.echo.Echo/Secret" -> {
+            "Echo/Secret" -> {
                 val req = event.request as? dev.gapp.testproto.EchoMsg ?: return null
                 val res: Result<dev.gapp.testproto.EchoMsg> = event.result.fold(
                     onSuccess = { (it as? dev.gapp.testproto.EchoMsg)?.let { r -> Result.success(r) } ?: return null },
@@ -47,11 +48,11 @@ sealed interface EchoRpcEvent {
                 )
                 Secret(req, res)
             }
-            "test.echo.Echo/Connect" -> {
+            "Echo/Connect" -> {
                 val msg = event.result.getOrNull() as? dev.gapp.testproto.EchoMsg ?: return null
                 Connect(msg)
             }
-            "test.echo.Echo/Watch" -> {
+            "Echo/Watch" -> {
                 val msg = event.result.getOrNull() as? dev.gapp.testproto.EchoMsg ?: return null
                 Watch(msg)
             }
@@ -61,20 +62,29 @@ sealed interface EchoRpcEvent {
 }
 
 class EchoClient(val client: GappClient) {
+    enum class Method(override val wireName: String) : GappMethod {
+        Say("Echo/Say"),
+        Bad("Echo/Bad"),
+        Secret("Echo/Secret");
+    }
+
+    fun isLoading(method: Method? = null): Boolean =
+        if (method != null) client.isLoading(method) else client.isServiceLoading("Echo")
+
     suspend fun say(
         request: dev.gapp.testproto.EchoMsg = dev.gapp.testproto.EchoMsg.getDefaultInstance(),
         options: GappCallOptions = GappCallOptions(),
-    ): dev.gapp.testproto.EchoMsg = client.call("test.echo.Echo/Say", request, dev.gapp.testproto.EchoMsg.parser(), options)
+    ): dev.gapp.testproto.EchoMsg = client.call("Echo/Say", request, dev.gapp.testproto.EchoMsg.parser(), options)
 
     suspend fun bad(
         request: dev.gapp.testproto.EchoMsg = dev.gapp.testproto.EchoMsg.getDefaultInstance(),
         options: GappCallOptions = GappCallOptions(),
-    ): dev.gapp.testproto.EchoMsg = client.call("test.echo.Echo/Bad", request, dev.gapp.testproto.EchoMsg.parser(), options)
+    ): dev.gapp.testproto.EchoMsg = client.call("Echo/Bad", request, dev.gapp.testproto.EchoMsg.parser(), options)
 
     suspend fun secret(
         request: dev.gapp.testproto.EchoMsg = dev.gapp.testproto.EchoMsg.getDefaultInstance(),
         options: GappCallOptions = GappCallOptions(),
-    ): dev.gapp.testproto.EchoMsg = client.call("test.echo.Echo/Secret", request, dev.gapp.testproto.EchoMsg.parser(), options)
+    ): dev.gapp.testproto.EchoMsg = client.call("Echo/Secret", request, dev.gapp.testproto.EchoMsg.parser(), options)
 
     fun connect(
         handshakeTimeoutMs: Long = 10_000L,
@@ -90,7 +100,7 @@ class EchoClient(val client: GappClient) {
         onStateChange: ((GappWebSocketState) -> Unit)? = null,
         onError: ((Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
-        "test.echo.Echo/Connect",
+        "Echo/Connect",
         dev.gapp.testproto.EchoMsg.parser(),
         handshakeTimeoutMs = handshakeTimeoutMs,
         pingIntervalMs = pingIntervalMs,
@@ -121,7 +131,7 @@ class EchoClient(val client: GappClient) {
         onStateChange: ((GappWebSocketState) -> Unit)? = null,
         onError: ((Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
-        "test.echo.Echo/Watch",
+        "Echo/Watch",
         dev.gapp.testproto.EchoMsg.parser(),
         initialMessage = request,
         handshakeTimeoutMs = handshakeTimeoutMs,

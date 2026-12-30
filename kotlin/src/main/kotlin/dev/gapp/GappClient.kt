@@ -4,6 +4,9 @@ import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
@@ -20,6 +23,14 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** Implemented by generated `<Service>Client.Method` enums for zero-string loading checks. */
+interface GappMethod {
+    val wireName: String
+}
+
+/** Enables `TasksClient.Method.CreateTask in loading` against [GappClient.loading]. */
+operator fun Set<String>.contains(method: GappMethod): Boolean = method.wireName in this
+
 /** Per-call overrides for [GappClient.call]. */
 data class GappCallOptions(
     val timeoutMs: Long? = null,
@@ -29,7 +40,7 @@ data class GappCallOptions(
 )
 
 /**
- * Unary protobuf RPC client for gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
+ * Unary protobuf RPC client for gapp servers (`POST /rpc/<Service>/<Method>`).
  * Works on Android (API 26+), Compose Desktop, and JVM 17+ with end-to-end coroutine deadlines and cancellation.
  */
 class GappClient(
@@ -44,6 +55,39 @@ class GappClient(
     private val protobufMediaType = "application/x-protobuf".toMediaType()
     private val stores = CopyOnWriteArrayList<GappStoreListener>()
     private val latestSeq = ConcurrentHashMap<String, AtomicLong>()
+    private val pendingLock = Any()
+    private val pendingCounts = HashMap<String, Int>()
+    private val _loading = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Reactive set of currently in-flight `Service/Method` wire names on this client. */
+    val loading: StateFlow<Set<String>> = _loading.asStateFlow()
+
+    /** Returns true while any RPC (or a specific `Service/Method`) on this client is in flight. */
+    fun isLoading(method: String? = null): Boolean {
+        val active = _loading.value
+        return if (method == null) active.isNotEmpty() else method in active
+    }
+
+    /** Returns true while a typed generated [GappMethod] is in flight. */
+    fun isLoading(method: GappMethod): Boolean = method.wireName in _loading.value
+
+    /** Returns true while any RPC belonging to `service` (e.g. `"Tasks"`) is in flight. */
+    fun isServiceLoading(service: String): Boolean {
+        val prefix = "$service/"
+        return _loading.value.any { it.startsWith(prefix) }
+    }
+
+    private fun adjustPending(method: String, delta: Int) {
+        synchronized(pendingLock) {
+            val prev = pendingCounts[method] ?: 0
+            val next = (prev + delta).coerceAtLeast(0)
+            if (prev == next) return
+            if (next == 0) pendingCounts.remove(method) else pendingCounts[method] = next
+            if ((prev > 0) != (next > 0)) {
+                _loading.value = pendingCounts.keys.toSet()
+            }
+        }
+    }
 
     /** Registers a [GappStore] to receive RPC lifecycle events from this client and returns it. */
     fun <S : GappStoreListener> register(store: S): S {
@@ -68,6 +112,7 @@ class GappClient(
         val seqCounter = latestSeq.computeIfAbsent(method) { AtomicLong(0L) }
         val seq = seqCounter.incrementAndGet()
         val send = GappRpcSend(method, request)
+        adjustPending(method, 1)
         if (stores.isNotEmpty()) {
             for (store in stores) {
                 store.handleSendRpc(send)
@@ -79,16 +124,10 @@ class GappClient(
         val run: suspend () -> Resp = { executeCall(method, request, parser, options, timeout, startedAtNs) }
         return try {
             val resp = if (timeout > 0L) withTimeout(timeout) { run() } else run()
-            if (stores.isNotEmpty()) {
-                if (!options.latestOnly || seqCounter.get() == seq) {
-                    val event = GappRpcEvent(method, request, Result.success(resp))
-                    for (store in stores) {
-                        store.handleRpc(event)
-                    }
-                } else {
-                    for (store in stores) {
-                        store.handleDropRpc(send)
-                    }
+            if (stores.isNotEmpty() && (!options.latestOnly || seqCounter.get() == seq)) {
+                val event = GappRpcEvent(method, request, Result.success(resp))
+                for (store in stores) {
+                    store.handleRpc(event)
                 }
             }
             resp
@@ -104,13 +143,11 @@ class GappClient(
                     for (store in stores) {
                         store.handleRpc(event)
                     }
-                } else {
-                    for (store in stores) {
-                        store.handleDropRpc(send)
-                    }
                 }
             }
             throw err
+        } finally {
+            adjustPending(method, -1)
         }
     }
 

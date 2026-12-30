@@ -61,8 +61,8 @@ func TestInitGeneratesReactProject(t *testing.T) {
 	}
 
 	homeContent, _ := os.ReadFile(filepath.Join(projectDir, "client/src/routes/HomeRoute.tsx"))
-	if !strings.Contains(string(homeContent), `"test_app.AppService/GetItems"`) {
-		t.Errorf("HomeRoute.tsx should use canonical qualified method name:\n%s", string(homeContent))
+	if !strings.Contains(string(homeContent), `"AppService/GetItems"`) {
+		t.Errorf("HomeRoute.tsx should use canonical Service/Method name:\n%s", string(homeContent))
 	}
 
 	pkgContent, _ := os.ReadFile(filepath.Join(projectDir, "client/package.json"))
@@ -334,14 +334,15 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		"Router as Router_1,",
 		"Router_1.decode(bytes)",
 		"export function createClient(",
-		`"app.greet.Greeter": createRpcProxy(new GreeterClientImpl(transport), { registry }),`,
-		`Greeter: serviceClients["app.greet.Greeter"],`,
+		`"Greeter": createRpcProxy(new GreeterClientImpl(transport), { registry }),`,
+		`Greeter: serviceClients["Greeter"],`,
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
 		"export function createRouter<Metadata>(",
 		"export function readInline(",
 		"export function hydrate(",
 		"register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),",
+		"isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),",
 		"[CLIENT_INTERNAL]: { registry, serviceClients },",
 	} {
 		if !strings.Contains(ts, want) {
@@ -384,7 +385,7 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	os.Stdout = pw
 	callErr := cmd.RunCall([]string{
 		srv.URL + "/rpc/",
-		"app.greet.Greeter/SayHello",
+		"Greeter/SayHello",
 		`{"name":"world"}`,
 		"-H", "Authorization: Bearer tok-123",
 		"--proto", protoDir,
@@ -396,8 +397,8 @@ service Greeter { rpc SayHello(HelloReq) returns (HelloResp); }
 	if callErr != nil {
 		t.Fatalf("RunCall failed: %v", callErr)
 	}
-	if gotPath != "/rpc/app.greet.Greeter/SayHello" {
-		t.Fatalf("got path %q, want /rpc/app.greet.Greeter/SayHello", gotPath)
+	if gotPath != "/rpc/Greeter/SayHello" {
+		t.Fatalf("got path %q, want /rpc/Greeter/SayHello", gotPath)
 	}
 	if gotAuth != "Bearer tok-123" {
 		t.Fatalf("got auth %q, want Bearer tok-123", gotAuth)
@@ -499,7 +500,7 @@ service Admin { rpc GetStats(AdminReq) returns (AdminResp); }
 		t.Fatal("admin.ts should not be generated when clients.web.protos excludes admin.proto")
 	}
 	preloadRaw, _ := os.ReadFile(filepath.Join(webDir, "src", "generated", "preload.ts"))
-	if strings.Contains(string(preloadRaw), "Admin") || !strings.Contains(string(preloadRaw), "app.Tasks/GetTask") {
+	if strings.Contains(string(preloadRaw), "Admin") || !strings.Contains(string(preloadRaw), "Tasks/GetTask") {
 		t.Fatalf("unexpected web preload.ts:\n%s", string(preloadRaw))
 	}
 }
@@ -532,7 +533,7 @@ service Chat {
 	}
 
 	// Client-only streaming RPCs must fail validation loudly
-	if err := codegen.ValidateServices(req, []string{"chat.proto"}); err == nil || !strings.Contains(err.Error(), "app.chat.Chat/Upload") {
+	if err := codegen.ValidateServices(req, []string{"chat.proto"}); err == nil || !strings.Contains(err.Error(), "Chat/Upload") {
 		t.Fatalf("expected ValidateServices error for client-only Upload, got: %v", err)
 	}
 
@@ -543,8 +544,8 @@ service Chat {
 		"Connect(ctx context.Context, conn *gapp.WsConn[ClientEvent, *ServerEvent, *ClientEvent])",
 		"Watch(ctx context.Context, req *WatchReq, conn *gapp.WsConn[WatchReq, *ServerEvent, *WatchReq])",
 		"func RegisterChatStreams(mux *http.ServeMux, cfg gapp.WsConfig, srv ChatStreamServer)",
-		`"/ws/app.chat.Chat/Connect"`,
-		`"/ws/app.chat.Chat/Watch"`,
+		`"/ws/Chat/Connect"`,
+		`"/ws/Chat/Watch"`,
 	} {
 		if !strings.Contains(goSvc, want) {
 			t.Fatalf("Go stream codegen missing %q:\n%s", want, goSvc)
@@ -595,8 +596,8 @@ func main() {
 		"fn connect(&self, conn: WsConn<",
 		"fn watch(&self, req:",
 		"pub fn register_chat_streams<S: ChatStreamServer>",
-		`"/ws/app.chat.Chat/Connect"`,
-		`"/ws/app.chat.Chat/Watch"`,
+		`"/ws/Chat/Connect"`,
+		`"/ws/Chat/Watch"`,
 	} {
 		if !strings.Contains(rustSvc, want) {
 			t.Fatalf("Rust stream codegen missing %q:\n%s", want, rustSvc)
@@ -609,8 +610,8 @@ func main() {
 		"const streams = {",
 		"Connect(options?: StreamOptions<ServerEvent, ClientEvent>)",
 		"Watch(request: Partial<WatchReq> = {}, options?: StreamOptions<ServerEvent, WatchReq>)",
-		`deriveWsUrl(rpcUrl, "app.chat.Chat/Connect")`,
-		`deriveWsUrl(rpcUrl, "app.chat.Chat/Watch")`,
+		`deriveWsUrl(rpcUrl, "Chat/Connect")`,
+		`deriveWsUrl(rpcUrl, "Chat/Watch")`,
 		"ws.send(initMsg);",
 		"    streams,",
 		"    [CLIENT_INTERNAL]: { registry, serviceClients },",
@@ -647,7 +648,7 @@ func main() {
 		"GappWebSocket<app.chat.ChatOuterClass.ServerEvent, app.chat.ChatOuterClass.ClientEvent>",
 		"fun watch(",
 		"initialMessage = request",
-		`"app.chat.Chat/Connect"`,
+		`"Chat/Connect"`,
 	} {
 		if !strings.Contains(ktOut, want) {
 			t.Fatalf("Kotlin stream codegen missing %q:\n%s", want, ktOut)

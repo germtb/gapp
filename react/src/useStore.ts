@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore } from "react";
-import type { Store } from "@gapp/client";
+import type { LoadingTarget, Store } from "@gapp/client";
 
 // Shallow equality comparator for derived object/array selectors (prevents redundant re-renders).
 export function shallowEqual<T>(a: T, b: T): boolean {
@@ -73,11 +73,16 @@ export function useStore<State, Selection = State>(
   return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
 }
 
-/** Subscribes to whether any RPC (or a specific RPC method) on `store` is currently in flight. */
-export function useIsLoading(
-  store: Store<any, any, any, any>,
-  method?: string,
+type LoadingSource<M extends string = string> = {
+  isLoading(target?: LoadingTarget<M>): boolean;
+  subscribeLoading(callback: () => void): () => void;
+};
+
+/** Subscribes to whether any RPC, a service (`client.rpc.Tasks`), or a specific method (`client.rpc.Tasks.CreateTask`) is in flight. */
+export function useIsLoading<M extends string = string>(
+  client: LoadingSource<M>,
+  target?: LoadingTarget<M>,
 ): boolean {
-  const getSnapshot = () => store.isLoading(method);
-  return useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+  const getSnapshot = () => client.isLoading(target);
+  return useSyncExternalStore(client.subscribeLoading, getSnapshot, getSnapshot);
 }

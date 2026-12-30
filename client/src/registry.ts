@@ -1,12 +1,18 @@
+import { createCallbackSet } from "./callbackSet";
 import type { DecodedRpc } from "./store";
 import { canonicalRpcKey, matchesRpcMethod } from "./rpcKey";
+import { GAPP_METHOD, GAPP_SERVICE } from "./rpcProxy";
+
+export type LoadingTarget<Method extends string = string> =
+  | Method
+  | ((...args: any[]) => any)
+  | Record<string, any>;
 
 type RegisteredStore = {
   applyRpc(event: any): void;
   applyRpcBatch(events: any[]): void;
   applySendRpc(event: any): void;
   applyCancelRpc?(event: any): void;
-  applyDropRpc?(event: any): void;
 };
 
 function splitQualifiedMethod(raw: string): {
@@ -30,6 +36,8 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   private hydratedMethods = new Set<string>();
   private hydratedKeys = new Map<string, RpcEvent>();
   private hydratedReplay: Array<{ fullMethod: string; event: RpcEvent }> = [];
+  private pendingCounts = new Map<string, number>();
+  private loadingListeners = createCallbackSet<void>();
 
   register<S extends RegisteredStore>(store: S): S {
     this.stores.add(store);
@@ -76,11 +84,56 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     }
   }
 
-  dispatchDropRpc(event: RpcReq): void {
-    for (const store of this.stores) {
-      store.applyDropRpc?.(event);
+  /** @internal */
+  startLoading(fullMethod: string): void {
+    const prev = this.pendingCounts.get(fullMethod) ?? 0;
+    this.pendingCounts.set(fullMethod, prev + 1);
+    if (prev === 0) {
+      this.loadingListeners.call();
     }
   }
+
+  /** @internal */
+  endLoading(fullMethod: string): void {
+    const prev = this.pendingCounts.get(fullMethod) ?? 0;
+    if (prev <= 1) {
+      if (this.pendingCounts.delete(fullMethod)) {
+        this.loadingListeners.call();
+      }
+    } else {
+      this.pendingCounts.set(fullMethod, prev - 1);
+    }
+  }
+
+  isLoading(target?: LoadingTarget): boolean {
+    if (target === undefined) return this.pendingCounts.size > 0;
+    if (typeof target === "function") {
+      const m = (target as unknown as Record<symbol, unknown>)[GAPP_METHOD];
+      return typeof m === "string" && (this.pendingCounts.get(m) ?? 0) > 0;
+    }
+    if (typeof target === "object" && target !== null) {
+      const svc = (target as unknown as Record<symbol, unknown>)[GAPP_SERVICE];
+      if (typeof svc === "string") {
+        const prefix = svc + "/";
+        for (const k of this.pendingCounts.keys()) {
+          if (k.startsWith(prefix)) return true;
+        }
+      }
+      return false;
+    }
+    if (typeof target === "string") {
+      if (target.includes("/")) return (this.pendingCounts.get(target) ?? 0) > 0;
+      const prefix = target + "/";
+      for (const k of this.pendingCounts.keys()) {
+        if (k === target || k.startsWith(prefix)) return true;
+      }
+    }
+    return false;
+  }
+
+  subscribeLoading = (callback: () => void): (() => void) => {
+    return this.loadingListeners.add(callback);
+  };
 
   hydrate(decoded: DecodedRpc[]): void {
     if (decoded.length === 0) return;

@@ -115,9 +115,9 @@ message FilterResponse {
 		t.Fatalf("CompileProtos: %v", err)
 	}
 
-	// Verify TS preload.ts emits ONLY canonical service-qualified keys (no ambiguous short keys)
+	// Verify TS preload.ts emits ONLY canonical Service/Method keys (no ambiguous bare method keys)
 	preloadTS := codegen.GeneratePreloadTS(req, files...)
-	if !strings.Contains(preloadTS, `"cards.League/GetActive":`) || !strings.Contains(preloadTS, `"cards.Sealed/GetActive":`) || !strings.Contains(preloadTS, `"cards.Collection/Craft":`) {
+	if !strings.Contains(preloadTS, `"League/GetActive":`) || !strings.Contains(preloadTS, `"Sealed/GetActive":`) || !strings.Contains(preloadTS, `"Collection/Craft":`) {
 		t.Fatalf("preload.ts missing qualified keys:\n%s", preloadTS)
 	}
 	if strings.Contains(preloadTS, `"GetActive":`) || strings.Contains(preloadTS, `"Craft":`) {
@@ -472,7 +472,7 @@ mod tests {
             ("active".to_string(), "true".to_string()),
             ("tier".to_string(), "3".to_string()),
         ]);
-        let bytes = service::build_preload_request("legacy.Progression/SetTitle", &params).unwrap();
+        let bytes = service::build_preload_request("Progression/SetTitle", &params).unwrap();
         let decoded = legacy::Title::decode(bytes).unwrap();
         assert_eq!(decoded.title.as_deref(), Some("Archmage"));
         assert_eq!(decoded.rank, Some(7));
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(decoded.tier, 3);
 
         // Mixed proto3 service taking proto2 message must also decode proto2 optional/required properly
-        let bytes2 = service::build_preload_request("modern.MixedBridge/SetLegacyTitle", &params).unwrap();
+        let bytes2 = service::build_preload_request("MixedBridge/SetLegacyTitle", &params).unwrap();
         let decoded2 = legacy::Title::decode(bytes2).unwrap();
         assert_eq!(decoded2.title.as_deref(), Some("Archmage"));
         assert_eq!(decoded2.user_id, "u-42");
@@ -499,7 +499,7 @@ mod tests {
             ("school".to_string(), "frost".to_string()),
             ("foil_only".to_string(), "true".to_string()),
         ]);
-        let bytes = service::build_preload_request("modern.MixedBridge/SearchModern", &params).unwrap();
+        let bytes = service::build_preload_request("MixedBridge/SearchModern", &params).unwrap();
         let decoded = modern::SearchQuery::decode(bytes).unwrap();
         assert_eq!(decoded.q, "brass");
         assert_eq!(decoded.limit, 20);
@@ -830,7 +830,7 @@ func verify(client: GappClient) async throws -> String {
 import PackageDescription
 let package = Package(
     name: "VisCheck",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v14)],
     dependencies: [
         .package(name: "Gapp", path: "`+repoRoot+`"),
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.28.0"),

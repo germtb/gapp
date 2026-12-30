@@ -4,6 +4,7 @@ import {
   createDeadlineSignal,
   makeAbortError,
   raceWithSignal,
+  shortServiceName,
   type RpcCallOptions,
   type RpcTransport,
 } from "./rpcTransport";
@@ -229,8 +230,9 @@ export function withPreload(
       data: Uint8Array,
       options?: RpcCallOptions,
     ): Promise<Uint8Array> {
+      const shortSvc = service ? shortServiceName(service) : "";
       const fullMethod =
-        service && !method.includes("/") ? `${service}/${method}` : method;
+        shortSvc && !method.includes("/") ? `${shortSvc}/${method}` : method;
       if (!unknownMethods && !pendingMethods.has(fullMethod)) {
         return transport.request(service, method, data, options);
       }

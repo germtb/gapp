@@ -304,19 +304,19 @@ struct E2EClient {
             }
             let errsAfterCancel = await MainActor.run { errStore.state }
             expect(errsAfterCancel.isEmpty, "cancelled RPC must not reach GappStore, got \(errsAfterCancel)")
-            let (sendsRecorded, cancelsRecorded, stillLoading) = await MainActor.run {
-                (errStore.sendCount, errStore.cancelCount, errStore.isLoading("Slow"))
+            let (sendsRecorded, cancelsRecorded) = await MainActor.run {
+                (errStore.sendCount, errStore.cancelCount)
             }
             expect(sendsRecorded >= 4, "expected AccountErrStore to observe Account sends, got \(sendsRecorded)")
             expect(cancelsRecorded == 1, "expected reduceCancelRpc to fire on cancel, got \(cancelsRecorded)")
-            expect(!stillLoading, "expected isLoading('Slow') == false after cancel")
+            expect(!account.isLoading(.slow) && !client.isLoading(), "expected account.isLoading(.slow) == false after cancel")
 
             // C. Invalid protobuf bytes -> 400 VALIDATION_ERROR
             var invalidProtoStatus = 0
             var invalidProtoCode = ""
             do {
                 _ = try await client.callRaw(
-                    "cards.Decks/SaveDeck",
+                    "Decks/SaveDeck",
                     body: Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
                 )
                 fail("expected invalid protobuf error")

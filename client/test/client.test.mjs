@@ -259,11 +259,11 @@ test("createRpcTransport sends POST /rpc/<Service>/<Method>, supports headers, i
     timeoutMs: 0,
   }).request("auth.Svc", "Login", new Uint8Array());
 
-  assert.equal(seen[0].url, "/rpc/app.Svc/GetItems");
+  assert.equal(seen[0].url, "/rpc/Svc/GetItems");
   assert.equal(seen[0].headers["Authorization"], "Bearer tok-1");
   assert.equal(seen[0].hasSignal, true);
   assert.equal(unauthCount, 1);
-  assert.equal(seen[2].url, "/rpc/auth.Svc/Login");
+  assert.equal(seen[2].url, "/rpc/Svc/Login");
   assert.equal(seen[2].hasSignal, false);
 });
 
@@ -374,9 +374,9 @@ test("Router: history state, entry key, back/forward, repeated query params, sel
 
   // Multi-service same method name dispatches cleanly without collision
   await router.navigate("/league");
-  assert.equal(store.getState().last, "cards.League/GetActive:league-1");
+  assert.equal(store.getState().last, "League/GetActive:league-1");
   await router.navigate("/sealed");
-  assert.equal(store.getState().last, "cards.Sealed/GetActive:sealed-1");
+  assert.equal(store.getState().last, "Sealed/GetActive:sealed-1");
 
   // History back() restores previous URL, key, and state
   router.go(-2);
@@ -1530,12 +1530,12 @@ test("withPreload wraps RpcTransport one-shot for custom clients", async () => {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const batchBuf = encodeBinaryBatch([
-    { method: "app.Posts/GetPost", req: "slug=42", resp: "preloaded-post-42" },
+    { method: "Posts/GetPost", req: "slug=42", resp: "preloaded-post-42" },
   ]);
 
   let resolvePreload;
   globalThis.window = {
-    __PRELOAD_METHODS__: ["app.Posts/GetPost"],
+    __PRELOAD_METHODS__: ["Posts/GetPost"],
     __PRELOAD__: new Promise((r) => {
       resolvePreload = () => r(batchBuf);
     }),
@@ -1587,7 +1587,7 @@ test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserve
 
   // 1. Vite dev mode: __PRELOAD__ present, __PRELOAD_METHODS__ undefined
   const devBuf = encodeBinaryBatch([
-    { method: "app.Posts/GetPost", req: "slug=42", resp: "preloaded-42" },
+    { method: "Posts/GetPost", req: "slug=42", resp: "preloaded-42" },
   ]);
   globalThis.window = { __PRELOAD__: Promise.resolve(devBuf) };
   try {
@@ -1623,7 +1623,7 @@ test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserve
     releaseBatch = resolve;
   });
   globalThis.window = {
-    __PRELOAD_METHODS__: ["app.Posts/Slow"],
+    __PRELOAD_METHODS__: ["Posts/Slow"],
     __PRELOAD__: neverSettles,
   };
   try {
@@ -1652,7 +1652,7 @@ test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserve
     assert.ok(Date.now() - t1 < 150, "timeoutMs should wake immediately without waiting on __PRELOAD__");
 
     // Inherited default timeoutMs from createRpcTransport wakes immediately when per-call timeoutMs is omitted
-    globalThis.window.__PRELOAD_METHODS__ = ["app.Posts/Slow"];
+    globalThis.window.__PRELOAD_METHODS__ = ["Posts/Slow"];
     globalThis.window.__PRELOAD__ = neverSettles;
     const rpcT = withPreload(
       createRpcTransport({
@@ -2095,9 +2095,7 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
       return state;
     }
   }
-  const store = registry.register(new ScopedStore({ last: "" }, "app.Tasks"));
-
-  // Unrelated service live + hydrated RPCs are ignored by service-scoped Store
+  // Unrelated service live + hydrated RPCs are ignored by service-scoped Store (passing proxied service object!)
   let resolveSlow;
   const tasksRpc = createRpcProxy(
     {
@@ -2115,28 +2113,30 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
     { service: "app.Account", GetMe: async () => "alice" },
     { registry },
   );
+  const store = registry.register(new ScopedStore({ last: "" }, tasksRpc));
 
   registry.hydrate([
-    { method: "app.Account/GetMe", request: {}, response: "alice" },
-    { method: "app.Tasks/Search", request: { q: "init" }, response: "init" },
+    { method: "Account/GetMe", request: {}, response: "alice" },
+    { method: "Tasks/Search", request: { q: "init" }, response: "init" },
   ]);
   await accountRpc.GetMe({});
   assert.equal(store.getState().last, "init");
-  assert.deepEqual(seen, ["ok:app.Tasks/Search:init"]);
+  assert.deepEqual(seen, ["ok:Tasks/Search:init"]);
 
-  // Per-call latestOnly drops stale slow response AND clears automatic isLoading counter
+  // Per-call latestOnly drops stale slow response AND client/registry tracks loading via typed method/service refs!
   const pSlow = tasksRpc.Search({ q: "slow" }, { latestOnly: true });
-  assert.equal(store.isLoading(), true);
-  assert.equal(store.isLoading("Search"), true);
-  assert.equal(store.isLoading("Other"), false);
+  assert.equal(registry.isLoading(), true);
+  assert.equal(registry.isLoading(tasksRpc), true);
+  assert.equal(registry.isLoading(tasksRpc.Search), true);
+  assert.equal(registry.isLoading(accountRpc), false);
   await tasksRpc.Search({ q: "fast" }, { latestOnly: true });
-  assert.equal(store.isLoading("Search"), true, "slow call still in flight");
+  assert.equal(registry.isLoading(tasksRpc.Search), true, "slow call still in flight");
   resolveSlow();
   await pSlow;
   assert.equal(store.getState().last, "fast");
-  assert.equal(store.isLoading(), false, "stale drop must decrement in-flight counter");
+  assert.equal(registry.isLoading(), false, "stale drop must decrement in-flight counter");
 
-  // Manual caller cancellation clears isLoading and fires reduceCancelRpc
+  // Manual caller cancellation clears loading and fires reduceCancelRpc
   let cancels = 0;
   class CancelStore extends Store {
     reduceCancelRpc(state) {
@@ -2144,7 +2144,7 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
       return state;
     }
   }
-  const cStore = registry.register(new CancelStore({}, "app.Tasks"));
+  const cStore = registry.register(new CancelStore({}, tasksRpc));
   const ac = new AbortController();
   const slowCancelRpc = createRpcProxy(
     {
@@ -2157,11 +2157,12 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
     { registry },
   );
   const pCancel = slowCancelRpc.Wait({}, { signal: ac.signal });
-  assert.equal(cStore.isLoading("Wait"), true);
+  assert.equal(registry.isLoading(slowCancelRpc.Wait), true);
   ac.abort();
   await assert.rejects(() => pCancel);
-  assert.equal(cStore.isLoading(), false);
+  assert.equal(registry.isLoading(), false);
   assert.equal(cancels, 1);
+  void cStore;
 
   // WebSocket 4401 close triggers onUnauthorized
   let unauthErr = null;

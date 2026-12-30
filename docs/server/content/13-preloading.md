@@ -30,8 +30,8 @@ export const router = createRouter(
       factory: () => ({
         screen: "tasks",
         rpcs: [
-          { method: "app.tasks.Tasks/ListTasks" },                    // parallel binary /__preload
-          { method: "app.tasks.Tasks/ListActivity", preload: false }, // client-only
+          { method: "Tasks/ListTasks" },                    // parallel binary /__preload
+          { method: "Tasks/ListActivity", preload: false }, // client-only
         ],
       }),
     },
@@ -39,7 +39,7 @@ export const router = createRouter(
   {
     client,
     // App-wide RPC loaded once, hydrated synchronously on frame 0
-    globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
+    globalRpcs: [{ method: "Account/GetMe", preload: "inline" }],
   },
 );
 ```

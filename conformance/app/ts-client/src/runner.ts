@@ -223,7 +223,7 @@ await assert.rejects(
 assert.deepEqual(storeErrors, []);
 
 // C. Invalid protobuf request bytes -> 400 VALIDATION_ERROR
-const badProtoRes = await fetch(`${baseUrl}/rpc/cards.Decks/SaveDeck`, {
+const badProtoRes = await fetch(`${baseUrl}/rpc/Decks/SaveDeck`, {
   method: "POST",
   headers: {
     "Content-Type": "application/x-protobuf",
@@ -237,7 +237,7 @@ assert.equal(badProtoBody.code, "VALIDATION_ERROR");
 
 // D. Generated streaming RPCs (bidi Connect + server-streaming Watch with empty 0-byte request)
 // Unauthenticated upgrade MUST fail with 401 before switching protocols
-const unauthWsRes = await fetch(`${baseUrl}/ws/cards.Match/Connect`);
+const unauthWsRes = await fetch(`${baseUrl}/ws/Match/Connect`);
 assert.equal(unauthWsRes.status, 401);
 
 const wsMessages: MatchServerEvent[] = [];

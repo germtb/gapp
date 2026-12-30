@@ -81,7 +81,7 @@ class GappClientTest {
             // 1. Binary protobuf roundtrip through generated EchoClient
             val out = api.say(EchoMsg.newBuilder().setText("hi").build())
             assertEquals("echo:hi", out.text)
-            assertEquals("/rpc/test.echo.Echo/Say", gotPath)
+            assertEquals("/rpc/Echo/Say", gotPath)
             assertEquals("application/x-protobuf", gotContentType)
             assertEquals("Bearer tok-abc", gotAuth)
 
@@ -174,16 +174,19 @@ class GappClientTest {
             }
             assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
 
+            val slowApi = EchoClient(slowClient)
             val cancelJob = launch {
-                EchoClient(slowClient).say(options = GappCallOptions(timeoutMs = 5_000))
+                slowApi.say(options = GappCallOptions(timeoutMs = 5_000))
             }
             delay(20)
-            assertTrue(slowStore.isLoading("Say"))
+            assertTrue(slowApi.isLoading(EchoClient.Method.Say))
+            assertTrue(EchoClient.Method.Say in slowClient.loading.value)
             cancelJob.cancel()
             cancelJob.join()
             assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
             assertEquals(1, slowStore.state.value.cancels)
-            assertFalse(slowStore.isLoading())
+            assertFalse(slowApi.isLoading())
+            assertFalse(slowClient.isLoading())
 
             client.unregister(store)
             api.say(EchoMsg.newBuilder().setText("after-unregister").build())

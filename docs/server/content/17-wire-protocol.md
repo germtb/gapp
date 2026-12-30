@@ -14,7 +14,7 @@ This specification is the compatibility contract for gapp `1.x`.
 ## Unary RPCs
 
 ```http
-POST /rpc/<package>.<Service>/<Method> HTTP/1.1
+POST /rpc/<Service>/<Method> HTTP/1.1
 Content-Type: application/x-protobuf
 Authorization: Bearer <token>   # or HttpOnly Cookie
 
@@ -59,7 +59,7 @@ Servers expose preloaded batches via:
 Each batch consists of zero or more back-to-back length-prefixed frames (big-endian `uint32` byte lengths):
 
 ```text
-[uint32 BE: methodLen][UTF-8 method bytes]   # e.g. "app.tasks.Tasks/ListTasks"
+[uint32 BE: methodLen][UTF-8 method bytes]   # e.g. "Tasks/ListTasks"
 [uint32 BE: reqLen   ][protobuf request bytes]
 [uint32 BE: respLen  ][protobuf response bytes]
 ```
@@ -69,7 +69,7 @@ Each batch consists of zero or more back-to-back length-prefixed frames (big-end
 
 ## WebSockets
 
-- **Canonical path**: Generated streaming RPCs (bidirectional and server-streaming) mount at `GET /ws/<package>.<Service>/<Method>`.
+- **Canonical path**: Generated streaming RPCs (bidirectional and server-streaming) mount at `GET /ws/<Service>/<Method>`.
 - **Server-streaming handshake**: For `rpc Watch(Req) returns (stream Out)`, the client sends one serialized `Req` binary frame immediately after HTTP `101` open (and again on reconnect; 0-byte binary frame for an empty message), then receives `Out` binary frames.
 - **Framing**: Binary WebSocket frames (`opcode 0x2`), one serialized protobuf message per frame. Text frames are ignored.
 - **Subprotocol**: Client offers `Sec-WebSocket-Protocol: gapp` (and optionally `gapp.auth.<token>` or `gapp.auth.b64.<base64url-token>` for browsers without cookies). Server negotiates `gapp` in the `101` response when offered.

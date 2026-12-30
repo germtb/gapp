@@ -47,14 +47,14 @@ func TestKotlinLiveServerE2E(t *testing.T) {
 	d.Use(gapp.AuthMiddleware(func(r *http.Request) any {
 		return gapp.WsBearerToken(r)
 	}))
-	gapp.Handle(d, "test.echo.Echo/Say", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+	gapp.Handle(d, "Echo/Say", func(ctx context.Context, req *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
 		tok, _ := gapp.AuthToken[string](ctx)
 		return wrapperspb.String("go:" + req.Value + ":" + tok), nil
 	})
-	gapp.Handle(d, "test.echo.Echo/Bad", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+	gapp.Handle(d, "Echo/Bad", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
 		return nil, gapp.ErrValidation("bad input").WithDetails(map[string]string{"text": "required"})
 	})
-	gapp.Handle(d, "test.echo.Echo/Secret", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+	gapp.Handle(d, "Echo/Secret", func(_ context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
 		return nil, gapp.ErrUnauthenticated("expired")
 	})
 
@@ -70,7 +70,7 @@ func TestKotlinLiveServerE2E(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/rpc/", d)
-	mux.Handle("/ws/test.echo.Echo/Connect", gapp.HandleWs[wrapperspb.StringValue, *wrapperspb.StringValue](wsCfg, func(ctx context.Context, conn *gapp.WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
+	mux.Handle("/ws/Echo/Connect", gapp.HandleWs[wrapperspb.StringValue, *wrapperspb.StringValue](wsCfg, func(ctx context.Context, conn *gapp.WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
 		tok, _ := gapp.AuthToken[string](ctx)
 		// Server-first frame immediately after 101 open
 		_ = conn.Send(ctx, wrapperspb.String("welcome:"+tok))
@@ -86,7 +86,7 @@ func TestKotlinLiveServerE2E(t *testing.T) {
 			_ = conn.Send(ctx, wrapperspb.String("echo:"+msg.Value))
 		}
 	}))
-	mux.Handle("/ws/test.echo.Echo/Watch", gapp.HandleWs[wrapperspb.StringValue, *wrapperspb.StringValue](wsCfg, func(ctx context.Context, conn *gapp.WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
+	mux.Handle("/ws/Echo/Watch", gapp.HandleWs[wrapperspb.StringValue, *wrapperspb.StringValue](wsCfg, func(ctx context.Context, conn *gapp.WsConn[wrapperspb.StringValue, *wrapperspb.StringValue, *wrapperspb.StringValue]) {
 		req, err := conn.Recv(ctx)
 		if err != nil {
 			return

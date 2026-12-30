@@ -139,11 +139,7 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 		}
 
 		for _, svc := range fd.Service {
-			fullSvc := svc.GetName()
-			if pkg := fd.GetPackage(); pkg != "" {
-				fullSvc = pkg + "." + svc.GetName()
-			}
-			ss := swiftService{name: svc.GetName(), fullService: fullSvc}
+			ss := swiftService{name: svc.GetName(), fullService: svc.GetName()}
 			for _, m := range svc.Method {
 				if m.GetClientStreaming() && !m.GetServerStreaming() {
 					continue
@@ -217,6 +213,23 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 
 		b.WriteString(fmt.Sprintf("\n%s struct %sClient: Sendable {\n", vis, svc.name))
 		b.WriteString(fmt.Sprintf("    %s let client: GappClient\n\n", vis))
+		var unary []swiftMethod
+		for _, m := range svc.methods {
+			if !m.streaming {
+				unary = append(unary, m)
+			}
+		}
+		if len(unary) > 0 {
+			b.WriteString(fmt.Sprintf("    %s enum Method: String, Sendable {\n", vis))
+			for _, m := range unary {
+				b.WriteString(fmt.Sprintf("        case %s = %q\n", m.swiftName, svc.fullService+"/"+m.protoName))
+			}
+			b.WriteString("    }\n\n")
+			b.WriteString(fmt.Sprintf("    %s func isLoading(_ method: Method? = nil) -> Bool {\n", vis))
+			b.WriteString("        if let method { return client.isLoading(method.rawValue) }\n")
+			b.WriteString(fmt.Sprintf("        return client.isServiceLoading(%q)\n", svc.fullService))
+			b.WriteString("    }\n\n")
+		}
 		b.WriteString(fmt.Sprintf("    %s init(client: GappClient) {\n", vis))
 		b.WriteString("        self.client = client\n")
 		b.WriteString("    }\n")

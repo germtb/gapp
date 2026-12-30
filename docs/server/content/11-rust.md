@@ -56,7 +56,7 @@ let router = generated::service::register_chat_streams(app, ws_cfg, Arc::clone(&
 
 ## Observability in Axum middleware
 
-Every HTTP RPC response also attaches its resolved `gapp::RpcEvent` into `response.extensions()`. Outer Axum/Tower middleware can read `response.extensions().get::<gapp::RpcEvent>()` to log canonical method names (`cards.Decks/SaveDeck`) instead of Axum's generic `/rpc/{*method}` route template.
+Every HTTP RPC response also attaches its resolved `gapp::RpcEvent` into `response.extensions()`. Outer Axum/Tower middleware can read `response.extensions().get::<gapp::RpcEvent>()` to log canonical method names (`Tasks/CreateTask`) instead of Axum's generic `/rpc/{*method}` route template.
 
 ## Single-source `gapp-build`
 

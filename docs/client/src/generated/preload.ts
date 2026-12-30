@@ -10,6 +10,7 @@ import {
   readInlinePreloads,
   type DecoderMap,
   type HydratePreloadOptions,
+  type LoadingTarget,
   type Result,
   type Route,
   type RouterOptions,
@@ -27,7 +28,7 @@ import {
   SearchResponse,
 } from "./docs.js";
 
-export type RpcMethod = "docs.Docs/ListDocs" | "docs.Docs/GetDoc" | "docs.Docs/SearchDocs";
+export type RpcMethod = "Docs/ListDocs" | "Docs/GetDoc" | "Docs/SearchDocs";
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;
 export type AppClientConfig = Partial<RpcTransportConfig>;
 export type AppClient = ReturnType<typeof createClient>;
@@ -35,22 +36,22 @@ export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
   client: AppClient;
 };
 export type DocsRpcEvent =
-  | { service?: "docs.Docs"; method: "ListDocs"; fullMethod?: "docs.Docs/ListDocs"; request: Empty; result: Result<DocList, Error> }
-  | { service?: "docs.Docs"; method: "GetDoc"; fullMethod?: "docs.Docs/GetDoc"; request: GetDocRequest; result: Result<DocPage, Error> }
-  | { service?: "docs.Docs"; method: "SearchDocs"; fullMethod?: "docs.Docs/SearchDocs"; request: SearchRequest; result: Result<SearchResponse, Error> };
+  | { service?: "Docs"; method: "ListDocs"; fullMethod?: "Docs/ListDocs"; request: Empty; result: Result<DocList, Error> }
+  | { service?: "Docs"; method: "GetDoc"; fullMethod?: "Docs/GetDoc"; request: GetDocRequest; result: Result<DocPage, Error> }
+  | { service?: "Docs"; method: "SearchDocs"; fullMethod?: "Docs/SearchDocs"; request: SearchRequest; result: Result<SearchResponse, Error> };
 
 const CLIENT_INTERNAL = Symbol("gapp.clientInternal");
 
 export const requestDecoders: DecoderMap = {
-  "docs.Docs/ListDocs": (bytes) => Empty.decode(bytes),
-  "docs.Docs/GetDoc": (bytes) => GetDocRequest.decode(bytes),
-  "docs.Docs/SearchDocs": (bytes) => SearchRequest.decode(bytes),
+  "Docs/ListDocs": (bytes) => Empty.decode(bytes),
+  "Docs/GetDoc": (bytes) => GetDocRequest.decode(bytes),
+  "Docs/SearchDocs": (bytes) => SearchRequest.decode(bytes),
 };
 
 export const responseDecoders: DecoderMap = {
-  "docs.Docs/ListDocs": (bytes) => DocList.decode(bytes),
-  "docs.Docs/GetDoc": (bytes) => DocPage.decode(bytes),
-  "docs.Docs/SearchDocs": (bytes) => SearchResponse.decode(bytes),
+  "Docs/ListDocs": (bytes) => DocList.decode(bytes),
+  "Docs/GetDoc": (bytes) => DocPage.decode(bytes),
+  "Docs/SearchDocs": (bytes) => SearchResponse.decode(bytes),
 };
 
 export function readInline(
@@ -68,17 +69,19 @@ export function createClient(config?: AppClientConfig | RpcTransport) {
     : createRpcTransport({ url: "/rpc", ...(config as AppClientConfig | undefined) });
 
   const serviceClients = {
-    "docs.Docs": createRpcProxy(new DocsClientImpl(transport), { registry }),
+    "Docs": createRpcProxy(new DocsClientImpl(transport), { registry }),
   };
 
   const rpc = {
-    Docs: serviceClients["docs.Docs"],
+    Docs: serviceClients["Docs"],
   };
 
   return {
     rpc,
     register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),
     unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),
+    isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),
+    subscribeLoading: registry.subscribeLoading,
     [CLIENT_INTERNAL]: { registry, serviceClients },
   };
 }

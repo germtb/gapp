@@ -65,7 +65,7 @@ Files are only written when output bytes change, avoiding unnecessary rebuilds.
 
 ## Method names and errors
 
-- **Service-qualified names**: Every method is identified as `<package>.<Service>/<Method>` (e.g. `app.tasks.Tasks/CreateTask`), so separate services can safely reuse method names like `List` or `Get`. Generated clients handle transport addressing automatically; you only reference this string in logs, `gapp call`, or web preload declarations.
+- **Method names**: Every RPC is addressed as `<Service>/<Method>` (e.g. `Tasks/CreateTask`). Service names must be unique across your `.proto` files (validated at `gapp codegen` time), so separate services can safely share method names like `List` or `Get`. Generated clients handle addressing automatically; you only see `Service/Method` in logs, `gapp call`, or web preload routes.
 - **Typed `RpcError`**: Handlers return structured `RpcError` values (validation errors with optional field-level `details`, auth/permission errors, not-found, conflicts, rate limits) that decode into typed errors on every client. See [Wire Protocol](/docs/wire-protocol) for the exact HTTP status and JSON error mapping.
 - **Safe defaults**: Request bodies are bounded (default 4 MiB, configurable per dispatcher) and same-origin CSRF checks are enforced automatically.
 - **64-bit integers in TypeScript**: `ts-proto` decodes `int64`/`uint64` as JS `number` by default, which loses precision above `2^53 - 1` (`9,007,199,254,740,991` — e.g. Snowflake IDs or nanosecond timestamps). Add `"options": ["forceLong=bigint"]` (or `"forceLong=string"`) to your TypeScript client in `gapp.json` when using full 64-bit values.

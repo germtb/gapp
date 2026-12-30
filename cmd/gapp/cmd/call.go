@@ -30,7 +30,7 @@ func (h *headerFlags) Set(val string) error {
 }
 
 // RunCall invokes a binary protobuf RPC from the CLI using JSON input/output decoded via local .proto files.
-// Usage: gapp call [--project .] [--proto proto] [-H "Key: Val"] <base-url> <pkg.Service/Method> ['{"field":"val"}']
+// Usage: gapp call [--project .] [--proto proto] [-H "Key: Val"] <base-url> <Service/Method> ['{"field":"val"}']
 func RunCall(args []string) error {
 	fs := flag.NewFlagSet("call", flag.ContinueOnError)
 	projectFlag := fs.String("project", ".", "Project root directory (reads gapp.json if present)")
@@ -45,7 +45,7 @@ func RunCall(args []string) error {
 	}
 	pos := fs.Args()
 	if len(pos) < 2 || len(pos) > 3 {
-		return fmt.Errorf("usage: gapp call [--project dir] [--proto path] [-H 'Key: Val'] <base-url> <pkg.Service/Method> [json-body]")
+		return fmt.Errorf("usage: gapp call [--project dir] [--proto path] [-H 'Key: Val'] <base-url> <Service/Method> [json-body]")
 	}
 
 	baseURL := strings.TrimSuffix(strings.TrimRight(pos[0], "/"), "/rpc")
@@ -184,16 +184,26 @@ func resolveProtoMethod(protoPath, methodRef string) (protoreflect.MethodDescrip
 
 	svcName, methodName, ok := strings.Cut(methodRef, "/")
 	if !ok || svcName == "" || methodName == "" {
-		return nil, fmt.Errorf("method must be canonical <pkg>.<Service>/<Method>, got %q", methodRef)
+		return nil, fmt.Errorf("method must be <Service>/<Method>, got %q", methodRef)
 	}
 
-	desc, err := files.FindDescriptorByName(protoreflect.FullName(svcName))
-	if err != nil {
-		return nil, fmt.Errorf("service %q not found in %s", svcName, protoPath)
+	var svcDesc protoreflect.ServiceDescriptor
+	if desc, err := files.FindDescriptorByName(protoreflect.FullName(svcName)); err == nil {
+		if s, ok := desc.(protoreflect.ServiceDescriptor); ok {
+			svcDesc = s
+		}
 	}
-	svcDesc, ok := desc.(protoreflect.ServiceDescriptor)
-	if !ok {
-		return nil, fmt.Errorf("%q is not a protobuf service", svcName)
+	if svcDesc == nil {
+		files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+			if s := fd.Services().ByName(protoreflect.Name(svcName)); s != nil {
+				svcDesc = s
+				return false
+			}
+			return true
+		})
+	}
+	if svcDesc == nil {
+		return nil, fmt.Errorf("service %q not found in %s", svcName, protoPath)
 	}
 	methodDesc := svcDesc.Methods().ByName(protoreflect.Name(methodName))
 	if methodDesc == nil {

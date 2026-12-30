@@ -1,6 +1,6 @@
 import type { StoreRegistry } from "./registry";
 import type { Result } from "./result";
-import { RPC_SILENT, type RpcCallOptions } from "./rpcTransport";
+import { RPC_SILENT, shortServiceName, type RpcCallOptions } from "./rpcTransport";
 
 export type RpcProxyOptions = {
   registry: StoreRegistry;
@@ -22,6 +22,12 @@ export const GAPP_COMMIT_RESULT = Symbol.for("gapp.commitResult");
 
 /** @internal Symbol exposing the StoreRegistry attached to a proxied RPC client. */
 export const GAPP_REGISTRY = Symbol.for("gapp.registry");
+
+/** Symbol exposing the short service name on a proxied service object (e.g. `client.rpc.Tasks`). */
+export const GAPP_SERVICE = Symbol.for("gapp.service");
+
+/** Symbol exposing the `Service/Method` wire name on a proxied RPC function (e.g. `client.rpc.Tasks.CreateTask`). */
+export const GAPP_METHOD = Symbol.for("gapp.method");
 
 type InternalCallOptions = {
   signal?: AbortSignal;
@@ -50,11 +56,12 @@ export function createRpcProxy<T extends object>(
   options: RpcProxyOptions,
 ): T {
   const { registry, latestOnly = false, onError } = options;
-  const detectedService =
+  const rawService =
     options.service ??
     (typeof (client as { service?: unknown }).service === "string"
       ? (client as { service: string }).service
       : undefined);
+  const detectedService = rawService ? shortServiceName(rawService) : undefined;
 
   const wrapped = new Map<string, Function>();
   let nextSeq = 0;
@@ -109,6 +116,7 @@ export function createRpcProxy<T extends object>(
       request,
     };
     if (!isBuffered) {
+      registry.startLoading(fullMethod);
       registry.dispatchSendRpc(sendEvent);
     }
 
@@ -125,7 +133,6 @@ export function createRpcProxy<T extends object>(
         return response;
       }
       if (dropStale && activeCalls.get(seqKey)?.latest !== seq) {
-        registry.dispatchDropRpc(sendEvent);
         return response;
       }
 
@@ -141,7 +148,7 @@ export function createRpcProxy<T extends object>(
       if (isBuffered) {
         throw rawError;
       }
-      // Caller cancellation suppresses reduceRpc (no error banner) but notifies reduceCancelRpc + clears isLoading
+      // Caller cancellation suppresses reduceRpc (no error banner) but notifies reduceCancelRpc
       if (effectiveSignal?.aborted) {
         registry.dispatchCancelRpc(sendEvent);
         throw rawError;
@@ -156,12 +163,13 @@ export function createRpcProxy<T extends object>(
           request,
           result: { ok: false, error },
         });
-      } else {
-        registry.dispatchDropRpc(sendEvent);
       }
       onError?.(error, { service: detectedService, method: prop, fullMethod });
       throw error;
     } finally {
+      if (!isBuffered) {
+        registry.endLoading(fullMethod);
+      }
       const current = activeCalls.get(seqKey);
       if (current) {
         current.count -= 1;
@@ -176,6 +184,9 @@ export function createRpcProxy<T extends object>(
     get(target, prop, receiver) {
       if (prop === GAPP_REGISTRY) {
         return registry;
+      }
+      if (prop === GAPP_SERVICE) {
+        return detectedService;
       }
       if (prop === GAPP_COMMIT_RESULT) {
         return (method: string, request: unknown, result: Result<unknown, Error>) => {
@@ -220,7 +231,7 @@ export function createRpcProxy<T extends object>(
 
       let fn = wrapped.get(prop);
       if (!fn) {
-        fn = (request: unknown, callOptions?: RpcCallOptions) =>
+        const callFn = (request: unknown, callOptions?: RpcCallOptions) =>
           invoke(
             target,
             prop,
@@ -228,6 +239,10 @@ export function createRpcProxy<T extends object>(
             request,
             callOptions ? { callOptions } : undefined,
           );
+        (callFn as unknown as Record<symbol, string>)[GAPP_METHOD] = detectedService
+          ? `${detectedService}/${prop}`
+          : prop;
+        fn = callFn;
         wrapped.set(prop, fn);
       }
       return fn;

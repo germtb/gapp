@@ -12,11 +12,11 @@ var RoutePreloads = []gapp.RouteSpec{
 	{
 		Pattern: "/docs/:slug",
 		Rpcs: []gapp.RpcSpec{
-			{Method: "docs.Docs/GetDoc", Params: map[string]string{"slug": ":slug"}},
+			{Method: "Docs/GetDoc", Params: map[string]string{"slug": ":slug"}},
 		},
 	},
 }
 
 var GlobalPreloads = []gapp.RpcSpec{
-	{Method: "docs.Docs/ListDocs", Params: nil, Inline: true},
+	{Method: "Docs/ListDocs", Params: nil, Inline: true},
 }

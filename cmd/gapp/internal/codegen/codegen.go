@@ -66,17 +66,22 @@ func CompileProtos(protoDir string, protoFiles []string) (*pluginpb.CodeGenerato
 	}, nil
 }
 
-// ValidateServices fails fast if any target proto declares an unsupported RPC shape (client-only streaming).
+// ValidateServices fails fast if any target proto declares duplicate service names or unsupported client-only streaming RPCs.
 func ValidateServices(req *pluginpb.CodeGeneratorRequest, protoFiles []string) error {
 	targetSet := make(map[string]bool, len(protoFiles))
 	for _, f := range protoFiles {
 		targetSet[f] = true
 	}
+	seenServices := make(map[string]string)
 	for _, fd := range req.ProtoFile {
 		if !targetSet[fd.GetName()] {
 			continue
 		}
 		for _, svc := range fd.Service {
+			if prevFile, dup := seenServices[svc.GetName()]; dup {
+				return fmt.Errorf("duplicate RPC service name %q (declared in %s and %s): gapp requires unique service names", svc.GetName(), prevFile, fd.GetName())
+			}
+			seenServices[svc.GetName()] = fd.GetName()
 			for _, m := range svc.Method {
 				if m.GetClientStreaming() && !m.GetServerStreaming() {
 					q := qualifiedRPCName(fd.GetPackage(), svc.GetName(), m.GetName())
@@ -222,11 +227,8 @@ func parseGoPackage(goPkg string) (importPath, alias string) {
 	return importPath, alias
 }
 
-// qualifiedRPCName returns "<pkg>.<Service>/<Method>" (or "<Service>/<Method>" when package is empty).
-func qualifiedRPCName(pkg, service, method string) string {
-	if pkg != "" {
-		return pkg + "." + service + "/" + method
-	}
+// qualifiedRPCName returns the canonical gapp wire RPC name "<Service>/<Method>".
+func qualifiedRPCName(_, service, method string) string {
 	return service + "/" + method
 }
 
@@ -424,7 +426,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		"Router": true, "Store": true, "StoreRegistry": true,
 		"createRpcProxy": true, "createRpcTransport": true, "createRpcWebSocket": true,
 		"hydratePreloaded": true, "readInlinePreloads": true,
-		"DecoderMap": true, "HydratePreloadOptions": true, "Result": true, "Route": true, "RouterOptions": true,
+		"DecoderMap": true, "HydratePreloadOptions": true, "LoadingTarget": true, "Result": true, "Route": true, "RouterOptions": true,
 		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
 		"RpcWebSocket": true, "RpcWebSocketConfig": true,
 		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppClient": true, "AppRouterOptions": true,
@@ -517,14 +519,12 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				rpcs = append(rpcs, u)
 			}
 			fullSvc := svc.GetName()
-			if fd.GetPackage() != "" {
-				fullSvc = fd.GetPackage() + "." + svc.GetName()
-			}
 			if len(svcUnary) > 0 {
 				clientIdent := addModuleImport(fd.GetName(), svc.GetName()+"ClientImpl")
 				services = append(services, serviceRef{
 					shortName:   svc.GetName(),
 					fullName:    fullSvc,
+					propName:    svc.GetName(),
 					clientIdent: clientIdent,
 					unary:       svcUnary,
 				})
@@ -533,6 +533,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				streamServices = append(streamServices, streamServiceRef{
 					shortName: svc.GetName(),
 					fullName:  fullSvc,
+					propName:  svc.GetName(),
 					methods:   svcStreams,
 				})
 			}
@@ -540,44 +541,11 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 				eventServices = append(eventServices, eventServiceRef{
 					shortName: svc.GetName(),
 					fullName:  fullSvc,
+					propName:  svc.GetName(),
 					unary:     svcUnary,
 					streams:   svcStreams,
 				})
 			}
-		}
-	}
-
-	shortCounts := make(map[string]int, len(services))
-	for _, s := range services {
-		shortCounts[s.shortName]++
-	}
-	for i := range services {
-		if shortCounts[services[i].shortName] == 1 {
-			services[i].propName = services[i].shortName
-		} else {
-			services[i].propName = strings.ReplaceAll(services[i].fullName, ".", "_")
-		}
-	}
-	streamShortCounts := make(map[string]int, len(streamServices))
-	for _, s := range streamServices {
-		streamShortCounts[s.shortName]++
-	}
-	for i := range streamServices {
-		if streamShortCounts[streamServices[i].shortName] == 1 {
-			streamServices[i].propName = streamServices[i].shortName
-		} else {
-			streamServices[i].propName = strings.ReplaceAll(streamServices[i].fullName, ".", "_")
-		}
-	}
-	eventShortCounts := make(map[string]int, len(eventServices))
-	for _, s := range eventServices {
-		eventShortCounts[s.shortName]++
-	}
-	for i := range eventServices {
-		if eventShortCounts[eventServices[i].shortName] == 1 {
-			eventServices[i].propName = eventServices[i].shortName
-		} else {
-			eventServices[i].propName = strings.ReplaceAll(eventServices[i].fullName, ".", "_")
 		}
 	}
 
@@ -596,6 +564,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	b.WriteString("  readInlinePreloads,\n")
 	b.WriteString("  type DecoderMap,\n")
 	b.WriteString("  type HydratePreloadOptions,\n")
+	b.WriteString("  type LoadingTarget,\n")
 	if len(rpcs) > 0 {
 		b.WriteString("  type Result,\n")
 	}
@@ -786,6 +755,8 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	}
 	b.WriteString("    register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),\n")
 	b.WriteString("    unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),\n")
+	b.WriteString("    isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),\n")
+	b.WriteString("    subscribeLoading: registry.subscribeLoading,\n")
 	b.WriteString("    [CLIENT_INTERNAL]: { registry, serviceClients },\n")
 	b.WriteString("  };\n")
 	b.WriteString("}\n\nexport function createRouter<Metadata>(\n")

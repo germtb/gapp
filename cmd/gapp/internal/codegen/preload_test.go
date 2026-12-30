@@ -266,7 +266,7 @@ message GetUserResponse { string name = 1; }
 		"type ItemServiceServer interface",
 		"GetItems(ctx context.Context, req *GetItemsRequest) (*GetItemsResponse, error)",
 		"func RegisterItemService(d *gapp.Dispatcher, srv ItemServiceServer)",
-		`gapp.Handle(d, "demo.ItemService/GetItems", srv.GetItems)`,
+		`gapp.Handle(d, "ItemService/GetItems", srv.GetItems)`,
 	} {
 		if !strings.Contains(svcGo, want) {
 			t.Errorf("service_gapp.pb.go missing %q:\n%s", want, svcGo)
@@ -277,11 +277,11 @@ message GetUserResponse { string name = 1; }
 	for _, want := range []string{
 		`} from "./items.js";`,
 		`} from "./users.js";`,
-		`"demo.ItemService/GetItems"`,
-		`"demo.UserService/GetUser"`,
+		`"ItemService/GetItems"`,
+		`"UserService/GetUser"`,
 		`export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;`,
-		`"demo.ItemService/GetItems": (bytes) => GetItemsResponse.decode(bytes),`,
-		`"demo.UserService/GetUser": (bytes) => GetUserResponse.decode(bytes),`,
+		`"ItemService/GetItems": (bytes) => GetItemsResponse.decode(bytes),`,
+		`"UserService/GetUser": (bytes) => GetUserResponse.decode(bytes),`,
 	} {
 		if !strings.Contains(ts, want) {
 			t.Errorf("preload.ts missing %q:\n%s", want, ts)
@@ -297,7 +297,7 @@ message GetUserResponse { string name = 1; }
 		"public func getItems(",
 		"_ request: Demo_GetItemsRequest = .init(),",
 		") async throws -> Demo_GetItemsResponse {",
-		`return try await client.call("demo.ItemService/GetItems", request: request, options: options)`,
+		`return try await client.call("ItemService/GetItems", request: request, options: options)`,
 		"public struct UserServiceClient: Sendable",
 		"public func getUser(",
 	} {

@@ -99,6 +99,67 @@ val list = tasks.listTasks(options = GappCallOptions(timeoutMs = 4_000L, latestO
 val session = account.login(creds, options = GappCallOptions(skipAuth = true))
 ```
 
+## Loading state
+
+Every client tracks in-flight RPC counts automatically per method — handling concurrent calls, errors, timeouts, stale `latestOnly` drops, and manual cancellation without manual `loading` booleans. Check loading state with typed references rather than raw strings:
+
+### Web
+
+```tsx
+import { useIsLoading } from "@gapp/react";
+import { client } from "../client";
+
+function SaveButton() {
+  const saving = useIsLoading(client, client.rpc.Tasks.CreateTask);
+  const anyTaskCall = useIsLoading(client, client.rpc.Tasks);
+  const anythingLoading = useIsLoading(client);
+
+  return <button disabled={saving}>{saving ? "Saving..." : "Save"}</button>;
+}
+
+// Outside React (Vanilla JS):
+// client.isLoading(client.rpc.Tasks.CreateTask)
+// client.subscribeLoading(() => render())
+```
+
+### Swift
+
+```swift
+struct SaveButton: View {
+    let tasks: TasksClient
+
+    var body: some View {
+        Button("Save") {
+            Task { _ = try? await tasks.createTask(.with { $0.title = "Ship" }) }
+        }
+        .disabled(tasks.isLoading(.createTask))
+    }
+}
+
+// Service-wide or client-wide checks (tracked automatically by SwiftUI Observation):
+// tasks.isLoading()
+// client.isLoading()
+```
+
+### Kotlin
+
+```kotlin
+@Composable
+fun SaveButton(client: GappClient, tasks: TasksClient) {
+    val loading by client.loading.collectAsState()
+    val saving = TasksClient.Method.CreateTask in loading
+
+    Button(onClick = { /* launch tasks.createTask(...) */ }, enabled = !saving) {
+        Text(if (saving) "Saving..." else "Save")
+    }
+}
+
+// Imperative checks outside Compose:
+// tasks.isLoading(TasksClient.Method.CreateTask)
+// tasks.isLoading()
+// client.isLoading()
+```
+
 ## Deadlines, cancellation, and errors
 
 - **Single end-to-end deadline**: Timeouts cover async `tokenProvider` / `headers()`, network I/O, and response decoding — settling immediately on timeout or cancellation.

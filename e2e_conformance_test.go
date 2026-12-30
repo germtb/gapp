@@ -17,7 +17,9 @@ import (
 )
 
 // TestCrossLanguageE2EConformance executes the full generated-application matrix:
-//   {Go server, Rust server} × {generated TypeScript client, generated Swift client}
+//
+//	{Go server, Rust server} × {generated TypeScript client, generated Swift client}
+//
 // compiling every target from conformance/app/proto/app.proto via real `gapp codegen`.
 func TestCrossLanguageE2EConformance(t *testing.T) {
 	repoRoot, err := filepath.Abs(".")
@@ -130,17 +132,17 @@ func TestCrossLanguageE2EConformance(t *testing.T) {
 		// Verify RPC-level observability recorded canonical registered method names
 		observed := fetchObservedMethods(t, baseURL)
 		wantMethods := []string{
-			"cards.Account/Bootstrap",
-			"cards.Account/Register",
-			"cards.Account/Login",
-			"cards.Account/Logout",
-			"cards.Decks/ListDecks",
-			"cards.Decks/SaveDeck",
-			"cards.Decks/DeleteDeck",
-			"cards.Decks/ValidateDeck",
-			"cards.Collection/Craft",
-			"cards.League/GetActive",
-			"cards.Sealed/GetActive",
+			"Account/Bootstrap",
+			"Account/Register",
+			"Account/Login",
+			"Account/Logout",
+			"Decks/ListDecks",
+			"Decks/SaveDeck",
+			"Decks/DeleteDeck",
+			"Decks/ValidateDeck",
+			"Collection/Craft",
+			"League/GetActive",
+			"Sealed/GetActive",
 		}
 		seen := make(map[string]bool, len(observed))
 		for _, m := range observed {

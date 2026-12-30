@@ -81,8 +81,8 @@ message CreateTaskResponse { Task task = 1; }`,
     filename: "web/src/main.tsx",
     code: `const client = createClient({ timeoutMs: 15_000 });
 const router = createRouter(
-  [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "app.tasks.Tasks/ListTasks" }] }) }],
-  { client, globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }] },
+  [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "Tasks/ListTasks" }] }) }],
+  { client, globalRpcs: [{ method: "Account/GetMe", preload: "inline" }] },
 );
 
 // Frame-0 sync hydration for GetMe + parallel binary /__preload for ListTasks

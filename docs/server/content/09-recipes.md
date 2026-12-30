@@ -178,6 +178,6 @@ let ws_cfg = gapp::WsConfig::default().with_cors(cors).with_auth(verify_ws);
 const testClient = createClient({
   request: async () => TaskList.encode({ tasks: [] }).finish(),
 });
-const store = testClient.register(new TaskStore({ tasks: [] }, "app.tasks.Tasks"));
+const store = testClient.register(new TaskStore({ tasks: [] }, testClient.rpc.Tasks));
 const router = createRouter([tasksRoute], { client: testClient });
 ```

@@ -7,7 +7,7 @@ description: Codegen'd binary-protobuf streaming RPCs over WebSockets with autom
 
 # WebSockets
 
-For real-time features (live feeds, AI token streams, chat, multiplayer matches), declare streaming RPCs directly in `.proto`. `gapp codegen` wires canonical `GET /ws/<package>.<Service>/<Method>` endpoints on your server and typed stream factories on every client — with binary protobuf encoding, auth, reconnect backoff, and [Store](/docs/stores) dispatch built in.
+For real-time features (live feeds, AI token streams, chat, multiplayer matches), declare streaming RPCs directly in `.proto`. `gapp codegen` wires canonical `GET /ws/<Service>/<Method>` endpoints on your server and typed stream factories on every client — with binary protobuf encoding, auth, reconnect backoff, and [Store](/docs/stores) dispatch built in.
 
 ## Defining streaming RPCs
 

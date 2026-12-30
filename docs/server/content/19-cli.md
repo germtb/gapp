@@ -22,7 +22,7 @@ go install github.com/germtb/gapp/cmd/gapp@v0.9.0
 | `gapp codegen` | Compile `proto/` for server and all configured clients (`--project`, `--client`, `--proto`, `--preload-only`) |
 | `gapp run [path]` | Run server + web client dev server + file watchers (`-p`/`--port`, `--client`) |
 | `gapp build [path]` | Build production server binary + web assets (`-o`, `--client`) |
-| `gapp call <url> <pkg.Svc/Method> [json]` | Invoke any binary protobuf RPC with JSON input/output (`--project`, `--proto`, `-H`) |
+| `gapp call <url> <Service/Method> [json]` | Invoke any binary protobuf RPC with JSON input/output (`--project`, `--proto`, `-H`) |
 
 ## Examples
 
@@ -37,7 +37,7 @@ gapp add client kotlin
 gapp codegen --client ios
 
 # Test a live binary protobuf RPC directly from the terminal
-gapp call http://localhost:8080 app.tasks.Tasks/CreateTask '{"title":"Ship it"}' \
+gapp call http://localhost:8080 Tasks/CreateTask '{"title":"Ship it"}' \
   -H "Authorization: Bearer $TOKEN"
 ```
 

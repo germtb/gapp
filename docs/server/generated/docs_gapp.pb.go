@@ -15,7 +15,7 @@ type DocsServer interface {
 }
 
 func RegisterDocs(d *gapp.Dispatcher, srv DocsServer) {
-	gapp.Handle(d, "docs.Docs/ListDocs", srv.ListDocs)
-	gapp.Handle(d, "docs.Docs/GetDoc", srv.GetDoc)
-	gapp.Handle(d, "docs.Docs/SearchDocs", srv.SearchDocs)
+	gapp.Handle(d, "Docs/ListDocs", srv.ListDocs)
+	gapp.Handle(d, "Docs/GetDoc", srv.GetDoc)
+	gapp.Handle(d, "Docs/SearchDocs", srv.SearchDocs)
 }

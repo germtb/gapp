@@ -37,7 +37,7 @@ export const tasksRoute: Route<"/tasks", AppRouteMeta> = {
     screen: "tasks",
     rpcs: [
       {
-        method: "app.tasks.Tasks/ListTasks",
+        method: "Tasks/ListTasks",
         params: { completed: "?completed?", q: "?q?" },
       },
     ],
@@ -51,8 +51,8 @@ export const taskDetailRoute: Route<"/tasks/:id/:tab?", AppRouteMeta> = {
     id,
     tab,
     rpcs: [
-      { method: "app.tasks.Tasks/GetTask", params: { id: ":id" } },
-      { method: "app.tasks.Tasks/ListActivity", params: { id: ":id" }, preload: false },
+      { method: "Tasks/GetTask", params: { id: ":id" } },
+      { method: "Tasks/ListActivity", params: { id: ":id" }, preload: false },
     ],
   }),
 };
@@ -61,7 +61,7 @@ export const router = createRouter<AppRouteMeta>(
   [homeRoute, tasksRoute, taskDetailRoute],
   {
     client,
-    globalRpcs: [{ method: "app.Account/GetMe", preload: "inline" }],
+    globalRpcs: [{ method: "Account/GetMe", preload: "inline" }],
     staleTimeMs: 30_000,
   },
 );
@@ -73,7 +73,7 @@ export const router = createRouter<AppRouteMeta>(
 - **Typed URL builder**: `router.url(taskDetailRoute, { id: "42", tab: "comments" })` → `"/tasks/42/comments"`.
 - **Selective query revalidation**: `router.updateSearchParams({ completed: "true" })` re-runs only RPCs whose inputs changed; surviving in-flight requests and unsaved form state remain intact.
 - **Buffered prefetching & caching**: `router.prefetch(path)` runs route RPCs quietly in the background without mutating stores or triggering error/auth hooks until navigation actually commits (wired automatically on hover dwell, press, and focus by `@gapp/react`'s `<Link>`). Set `staleTimeMs` on `createRouter` or per RPC for instant revisits and Back/Forward.
-- **Targeted invalidation**: `router.invalidate("app.tasks.Tasks/ListTasks")` clears cached, hydrated, and in-flight entries (aborting obsolete requests). Call `router.invalidate()` on logout.
+- **Targeted invalidation**: `router.invalidate("Tasks/ListTasks")` clears cached, hydrated, and in-flight entries (aborting obsolete requests). Call `router.invalidate()` on logout.
 
 ## Mounting without a UI framework (Vanilla JS)
 

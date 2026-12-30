@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Observation)
+import Observation
+#endif
 import SwiftProtobuf
 
 /// Per-call overrides for `GappClient.call` (e.g. shorter bootstrap timeout or skipping auth on login).
@@ -25,8 +28,12 @@ public struct GappCallOptions: Sendable {
     }
 }
 
-/// Unary protobuf RPC client for gapp servers (`POST /rpc/<pkg>.<Service>/<Method>`).
+/// Unary protobuf RPC client for gapp servers (`POST /rpc/<Service>/<Method>`).
 public final class GappClient: @unchecked Sendable {
+    #if canImport(Observation)
+    private let _$observationRegistrar = ObservationRegistrar()
+    #endif
+
     public let baseURL: URL
     public let rpcPath: String
     public let timeoutMs: Int
@@ -39,6 +46,7 @@ public final class GappClient: @unchecked Sendable {
     private let storeLock = NSLock()
     private var stores: [any GappStoreProtocol] = []
     private var latestSeq: [String: UInt64] = [:]
+    private var _pendingCounts: [String: Int] = [:]
 
     public init(
         baseURL: URL,
@@ -106,7 +114,52 @@ public final class GappClient: @unchecked Sendable {
         return cur == seq
     }
 
-    /// Calls a typed unary protobuf RPC method (e.g. `"cards.Decks/SaveDeck"`) and decodes the response message.
+    private var loadingSnapshot: [String: Int] {
+        #if canImport(Observation)
+        _$observationRegistrar.access(self, keyPath: \.loadingSnapshot)
+        #endif
+        storeLock.lock()
+        let copy = _pendingCounts
+        storeLock.unlock()
+        return copy
+    }
+
+    private func adjustPending(_ method: String, delta: Int) {
+        let flipped: Bool = {
+            storeLock.lock()
+            defer { storeLock.unlock() }
+            let prev = _pendingCounts[method] ?? 0
+            let next = max(0, prev + delta)
+            if next == 0 {
+                _pendingCounts.removeValue(forKey: method)
+            } else {
+                _pendingCounts[method] = next
+            }
+            return (prev > 0) != (next > 0)
+        }()
+        if flipped {
+            #if canImport(Observation)
+            _$observationRegistrar.withMutation(of: self, keyPath: \.loadingSnapshot) {}
+            #endif
+        }
+    }
+
+    /// Returns true while any RPC (or a specific `Service/Method`) on this client is in flight.
+    public func isLoading(_ method: String? = nil) -> Bool {
+        let counts = loadingSnapshot
+        if let method {
+            return (counts[method] ?? 0) > 0
+        }
+        return !counts.isEmpty
+    }
+
+    /// Returns true while any RPC belonging to `service` (e.g. `"Tasks"`) is in flight.
+    public func isServiceLoading(_ service: String) -> Bool {
+        let prefix = service + "/"
+        return loadingSnapshot.keys.contains { $0.hasPrefix(prefix) }
+    }
+
+    /// Calls a typed unary protobuf RPC method (e.g. `"Decks/SaveDeck"`) and decodes the response message.
     public func call<Req: SwiftProtobuf.Message, Resp: SwiftProtobuf.Message>(
         _ method: String,
         request: Req,
@@ -114,6 +167,9 @@ public final class GappClient: @unchecked Sendable {
     ) async throws -> Resp {
         let seq = nextMethodSeq(method)
         let send = GappRpcSend(method: method, request: request)
+        adjustPending(method, delta: 1)
+        defer { adjustPending(method, delta: -1) }
+
         let sendStores = snapshotStores()
         if !sendStores.isEmpty {
             await MainActor.run {
@@ -127,19 +183,13 @@ public final class GappClient: @unchecked Sendable {
             let reqData = try request.serializedData()
             let respData = try await callRaw(method, body: reqData, options: options)
             let resp = try Resp(serializedBytes: respData)
-            let recvStores = snapshotStores()
-            if !recvStores.isEmpty {
-                if !options.latestOnly || isLatestSeq(method, seq: seq) {
+            if !options.latestOnly || isLatestSeq(method, seq: seq) {
+                let recvStores = snapshotStores()
+                if !recvStores.isEmpty {
                     let event = GappRpcEvent(method: method, request: request, result: .success(resp))
                     await MainActor.run {
                         for store in recvStores {
                             store.handleRpc(event)
-                        }
-                    }
-                } else {
-                    await MainActor.run {
-                        for store in recvStores {
-                            store.handleDropRpc(send)
                         }
                     }
                 }
@@ -160,12 +210,6 @@ public final class GappClient: @unchecked Sendable {
                     await MainActor.run {
                         for store in recvStores {
                             store.handleRpc(event)
-                        }
-                    }
-                } else {
-                    await MainActor.run {
-                        for store in recvStores {
-                            store.handleDropRpc(send)
                         }
                     }
                 }
@@ -384,6 +428,10 @@ public final class GappClient: @unchecked Sendable {
     }
     #endif
 }
+
+#if canImport(Observation)
+extension GappClient: Observable {}
+#endif
 
 #if canImport(FoundationNetworking)
 private final class TaskBox: @unchecked Sendable {

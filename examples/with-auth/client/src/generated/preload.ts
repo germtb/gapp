@@ -10,6 +10,8 @@ import {
   readInlinePreloads,
   type DecoderMap,
   type HydratePreloadOptions,
+  type LoadingTarget,
+  type Result,
   type Route,
   type RouterOptions,
   type RpcDeclaration,
@@ -24,24 +26,27 @@ import {
   GetItemsResponse,
 } from "./service.js";
 
-export type RpcMethod = "with_auth.AppService/GetItems" | "with_auth.AppService/CreateItem";
+export type RpcMethod = "AppService/GetItems" | "AppService/CreateItem";
 export type AppRpcDeclaration = RpcDeclaration<RpcMethod>;
 export type AppClientConfig = Partial<RpcTransportConfig>;
 export type AppClient = ReturnType<typeof createClient>;
 export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
   client: AppClient;
 };
+export type AppServiceRpcEvent =
+  | { service?: "AppService"; method: "GetItems"; fullMethod?: "AppService/GetItems"; request: GetItemsRequest; result: Result<GetItemsResponse, Error> }
+  | { service?: "AppService"; method: "CreateItem"; fullMethod?: "AppService/CreateItem"; request: CreateItemRequest; result: Result<CreateItemResponse, Error> };
 
 const CLIENT_INTERNAL = Symbol("gapp.clientInternal");
 
 export const requestDecoders: DecoderMap = {
-  "with_auth.AppService/GetItems": (bytes) => GetItemsRequest.decode(bytes),
-  "with_auth.AppService/CreateItem": (bytes) => CreateItemRequest.decode(bytes),
+  "AppService/GetItems": (bytes) => GetItemsRequest.decode(bytes),
+  "AppService/CreateItem": (bytes) => CreateItemRequest.decode(bytes),
 };
 
 export const responseDecoders: DecoderMap = {
-  "with_auth.AppService/GetItems": (bytes) => GetItemsResponse.decode(bytes),
-  "with_auth.AppService/CreateItem": (bytes) => CreateItemResponse.decode(bytes),
+  "AppService/GetItems": (bytes) => GetItemsResponse.decode(bytes),
+  "AppService/CreateItem": (bytes) => CreateItemResponse.decode(bytes),
 };
 
 export function readInline(
@@ -59,17 +64,19 @@ export function createClient(config?: AppClientConfig | RpcTransport) {
     : createRpcTransport({ url: "/rpc", ...(config as AppClientConfig | undefined) });
 
   const serviceClients = {
-    "with_auth.AppService": createRpcProxy(new AppServiceClientImpl(transport), { registry }),
+    "AppService": createRpcProxy(new AppServiceClientImpl(transport), { registry }),
   };
 
   const rpc = {
-    AppService: serviceClients["with_auth.AppService"],
+    AppService: serviceClients["AppService"],
   };
 
   return {
     rpc,
     register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),
     unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),
+    isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),
+    subscribeLoading: registry.subscribeLoading,
     [CLIENT_INTERNAL]: { registry, serviceClients },
   };
 }

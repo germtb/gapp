@@ -15,7 +15,7 @@ async fn main() {
         Ok(Some(tok.unwrap_or_default()))
     }));
     d.handle(
-        "test.echo.Echo/Say",
+        "Echo/Say",
         |ctx: RpcContext, req: EchoMsg| async move {
             let tok = gapp::auth_token::<String>(&ctx).cloned().unwrap_or_default();
             Ok(EchoMsg {
@@ -24,7 +24,7 @@ async fn main() {
         },
     );
     d.handle(
-        "test.echo.Echo/Bad",
+        "Echo/Bad",
         |_ctx: RpcContext, _req: EchoMsg| async move {
             Err::<EchoMsg, _>(
                 RpcError::validation("bad input").with_details([("text", "required")]),
@@ -32,7 +32,7 @@ async fn main() {
         },
     );
     d.handle(
-        "test.echo.Echo/Secret",
+        "Echo/Secret",
         |_ctx: RpcContext, _req: EchoMsg| async move {
             Err::<EchoMsg, _>(RpcError::unauthenticated("expired"))
         },
@@ -47,7 +47,7 @@ async fn main() {
 
     let app = GappApp::new(d.into_shared())
         .ws(
-            "/ws/test.echo.Echo/Connect",
+            "/ws/Echo/Connect",
             ws_cfg.clone(),
             |mut conn: WsConn<EchoMsg, EchoMsg>| async move {
                 let tok = conn
@@ -78,7 +78,7 @@ async fn main() {
             },
         )
         .ws(
-            "/ws/test.echo.Echo/Watch",
+            "/ws/Echo/Watch",
             ws_cfg,
             |mut conn: WsConn<EchoMsg, EchoMsg>| async move {
                 if let Some(Ok(req)) = conn.recv().await {
