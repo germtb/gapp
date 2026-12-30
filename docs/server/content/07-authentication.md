@@ -18,7 +18,71 @@ One `Login` RPC serves every client platform cleanly using the right credential 
 
 ## One auth middleware on the server
 
-Attach a single middleware to `Dispatcher` checking `Authorization: Bearer` first and falling back to the `Cookie` header. That single middleware runs automatically on `/rpc/*`, WebSocket pre-upgrade checks, and web preloads.
+Write a single token-extraction helper that checks `Authorization: Bearer` (and WebSocket subprotocol `gapp.auth.*`) first, then falls back to the `Cookie` header. Plug it into `Dispatcher` (covers `/rpc/*` and `/__preload` automatically) and `WsConfig` (covers `/ws/*` pre-upgrade checks).
+
+### Go
+
+```go
+func extractToken(r *http.Request) string {
+	if tok := gapp.WsBearerToken(r); tok != "" {
+		return tok
+	}
+	if c, err := r.Cookie("session"); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+dispatcher.Use(gapp.AuthMiddleware(func(r *http.Request) any {
+	user, err := auth.Verify(extractToken(r))
+	if err != nil {
+		return nil
+	}
+	return user
+}))
+
+wsCfg := gapp.WsConfig{
+	Auth: func(r *http.Request) (context.Context, error) {
+		user, err := auth.Verify(extractToken(r))
+		if err != nil {
+			return nil, gapp.ErrUnauthenticated("authentication required")
+		}
+		return gapp.WithAuthToken(r.Context(), user), nil
+	},
+}
+```
+
+### Rust
+
+```rust
+fn extract_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(tok) = gapp::ws_bearer_token(headers) {
+        return Some(tok);
+    }
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("session=").map(str::to_string))
+}
+
+dispatcher.use_middleware(gapp::async_auth_middleware(move |headers| {
+    let auth = auth.clone();
+    async move {
+        let Some(tok) = extract_token(&headers) else { return Ok(None) };
+        auth.verify(&tok).await.map_err(RpcError::internal)
+    }
+}));
+
+let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
+    let auth = auth.clone();
+    async move {
+        let Some(tok) = extract_token(&headers) else { return Ok(None) };
+        auth.verify(&tok).await.map_err(RpcError::internal)
+    }
+});
+```
 
 ## Returning tokens and cookies from a handler
 

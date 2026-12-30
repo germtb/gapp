@@ -15,15 +15,15 @@ public struct GappRpcSend: @unchecked Sendable {
     }
 }
 
-/// Emitted when a unary RPC settles (success or non-cancelled error) on a `GappClient`.
+/// Emitted when a unary RPC settles (success or non-cancelled error) or a streaming RPC receives a frame on a `GappClient`.
 public struct GappRpcEvent: @unchecked Sendable {
     public let method: String
-    public let request: any SwiftProtobuf.Message
+    public let request: (any SwiftProtobuf.Message)?
     public let result: Result<any SwiftProtobuf.Message, Error>
 
     public init(
         method: String,
-        request: any SwiftProtobuf.Message,
+        request: (any SwiftProtobuf.Message)? = nil,
         result: Result<any SwiftProtobuf.Message, Error>
     ) {
         self.method = method

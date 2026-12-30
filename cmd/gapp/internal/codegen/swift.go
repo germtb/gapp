@@ -170,34 +170,32 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 	b.WriteString("import SwiftProtobuf\n")
 
 	for _, svc := range services {
-		var unary []swiftMethod
+		b.WriteString(fmt.Sprintf("\n%s enum %sRpcEvent: GappRpcEventConvertible, @unchecked Sendable {\n", vis, svc.name))
 		for _, m := range svc.methods {
 			if !m.streaming {
-				unary = append(unary, m)
+				b.WriteString(fmt.Sprintf("    case %s(request: %s, result: Result<%s, Error>)\n", m.swiftName, m.inType, m.outType))
+			} else {
+				b.WriteString(fmt.Sprintf("    case %s(message: %s)\n", m.swiftName, m.outType))
 			}
 		}
-		if len(unary) > 0 {
-			b.WriteString(fmt.Sprintf("\n%s enum %sRpcEvent: GappRpcEventConvertible, @unchecked Sendable {\n", vis, svc.name))
-			for _, m := range unary {
-				b.WriteString(fmt.Sprintf("    case %s(request: %s, result: Result<%s, Error>)\n", m.swiftName, m.inType, m.outType))
-			}
-			b.WriteString(fmt.Sprintf("\n    %s static func handles(method: String) -> Bool {\n", vis))
-			b.WriteString("        switch method {\n")
-			var cases []string
-			for _, m := range unary {
-				cases = append(cases, fmt.Sprintf("%q", svc.fullService+"/"+m.protoName))
-			}
-			b.WriteString("        case " + strings.Join(cases, ", ") + ":\n")
-			b.WriteString("            return true\n")
-			b.WriteString("        default:\n")
-			b.WriteString("            return false\n")
-			b.WriteString("        }\n")
-			b.WriteString("    }\n")
-			b.WriteString(fmt.Sprintf("\n    %s init?(gappEvent: GappRpcEvent) {\n", vis))
-			b.WriteString("        switch gappEvent.method {\n")
-			for _, m := range unary {
-				qualified := svc.fullService + "/" + m.protoName
-				b.WriteString(fmt.Sprintf("        case %q:\n", qualified))
+		b.WriteString(fmt.Sprintf("\n    %s static func handles(method: String) -> Bool {\n", vis))
+		b.WriteString("        switch method {\n")
+		var cases []string
+		for _, m := range svc.methods {
+			cases = append(cases, fmt.Sprintf("%q", svc.fullService+"/"+m.protoName))
+		}
+		b.WriteString("        case " + strings.Join(cases, ", ") + ":\n")
+		b.WriteString("            return true\n")
+		b.WriteString("        default:\n")
+		b.WriteString("            return false\n")
+		b.WriteString("        }\n")
+		b.WriteString("    }\n")
+		b.WriteString(fmt.Sprintf("\n    %s init?(gappEvent: GappRpcEvent) {\n", vis))
+		b.WriteString("        switch gappEvent.method {\n")
+		for _, m := range svc.methods {
+			qualified := svc.fullService + "/" + m.protoName
+			b.WriteString(fmt.Sprintf("        case %q:\n", qualified))
+			if !m.streaming {
 				b.WriteString(fmt.Sprintf("            guard let req = gappEvent.request as? %s else { return nil }\n", m.inType))
 				b.WriteString("            switch gappEvent.result {\n")
 				b.WriteString("            case .success(let raw):\n")
@@ -206,13 +204,16 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 				b.WriteString("            case .failure(let err):\n")
 				b.WriteString(fmt.Sprintf("                self = .%s(request: req, result: .failure(err))\n", m.swiftName))
 				b.WriteString("            }\n")
+			} else {
+				b.WriteString(fmt.Sprintf("            guard case .success(let raw) = gappEvent.result, let msg = raw as? %s else { return nil }\n", m.outType))
+				b.WriteString(fmt.Sprintf("            self = .%s(message: msg)\n", m.swiftName))
 			}
-			b.WriteString("        default:\n")
-			b.WriteString("            return nil\n")
-			b.WriteString("        }\n")
-			b.WriteString("    }\n")
-			b.WriteString("}\n")
 		}
+		b.WriteString("        default:\n")
+		b.WriteString("            return nil\n")
+		b.WriteString("        }\n")
+		b.WriteString("    }\n")
+		b.WriteString("}\n")
 
 		b.WriteString(fmt.Sprintf("\n%s struct %sClient: Sendable {\n", vis, svc.name))
 		b.WriteString(fmt.Sprintf("    %s let client: GappClient\n\n", vis))
@@ -231,22 +232,22 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			} else if m.bidi {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					"    %s func %s(\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        initialReconnectDelay: TimeInterval = 0.5,\n        maxReconnectDelay: TimeInterval = 15\n    ) -> GappWebSocket<%s, %s> {\n",
 					vis, m.swiftName, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts)\n",
+					"        return client.webSocket(%q, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, initialReconnectDelay: initialReconnectDelay, maxReconnectDelay: maxReconnectDelay)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")
 			} else {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeout: TimeInterval = 10,\n        pingInterval: TimeInterval = 15,\n        pingTimeout: TimeInterval = 4,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        initialReconnectDelay: TimeInterval = 0.5,\n        maxReconnectDelay: TimeInterval = 15\n    ) -> GappWebSocket<%s, %s> {\n",
 					vis, m.swiftName, m.inType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
-					"        return client.webSocket(%q, initialMessage: request, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts)\n",
+					"        return client.webSocket(%q, initialMessage: request, handshakeTimeout: handshakeTimeout, pingInterval: pingInterval, pingTimeout: pingTimeout, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, initialReconnectDelay: initialReconnectDelay, maxReconnectDelay: maxReconnectDelay)\n",
 					qualified,
 				))
 				b.WriteString("    }\n    #endif\n")

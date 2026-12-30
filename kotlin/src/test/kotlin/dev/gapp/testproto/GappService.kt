@@ -12,10 +12,12 @@ sealed interface EchoRpcEvent {
     data class Say(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
     data class Bad(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
     data class Secret(val request: dev.gapp.testproto.EchoMsg, val result: Result<dev.gapp.testproto.EchoMsg>) : EchoRpcEvent
+    data class Connect(val message: dev.gapp.testproto.EchoMsg) : EchoRpcEvent
+    data class Watch(val message: dev.gapp.testproto.EchoMsg) : EchoRpcEvent
 
     companion object : GappRpcEventParser<EchoRpcEvent> {
         override fun handles(method: String): Boolean = when (method) {
-            "test.echo.Echo/Say", "test.echo.Echo/Bad", "test.echo.Echo/Secret" -> true
+            "test.echo.Echo/Say", "test.echo.Echo/Bad", "test.echo.Echo/Secret", "test.echo.Echo/Connect", "test.echo.Echo/Watch" -> true
             else -> false
         }
 
@@ -44,6 +46,14 @@ sealed interface EchoRpcEvent {
                 )
                 Secret(req, res)
             }
+            "test.echo.Echo/Connect" -> {
+                val msg = event.result.getOrNull() as? dev.gapp.testproto.EchoMsg ?: return null
+                Connect(msg)
+            }
+            "test.echo.Echo/Watch" -> {
+                val msg = event.result.getOrNull() as? dev.gapp.testproto.EchoMsg ?: return null
+                Watch(msg)
+            }
             else -> null
         }
     }
@@ -70,6 +80,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
+        initialReconnectDelayMs: Long = 500L,
+        maxReconnectDelayMs: Long = 15_000L,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Connect",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -77,6 +89,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
+        initialReconnectDelayMs = initialReconnectDelayMs,
+        maxReconnectDelayMs = maxReconnectDelayMs,
     )
 
     fun watch(
@@ -85,6 +99,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
+        initialReconnectDelayMs: Long = 500L,
+        maxReconnectDelayMs: Long = 15_000L,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "test.echo.Echo/Watch",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -93,6 +109,8 @@ class EchoClient(val client: GappClient) {
         pingIntervalMs = pingIntervalMs,
         reconnect = reconnect,
         maxReconnectAttempts = maxReconnectAttempts,
+        initialReconnectDelayMs = initialReconnectDelayMs,
+        maxReconnectDelayMs = maxReconnectDelayMs,
     )
 
 }

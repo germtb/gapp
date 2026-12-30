@@ -98,7 +98,15 @@ class GappClient(
         }
     }
 
-    /** Creates a typed binary-protobuf [GappWebSocket] at `/ws/<qualifiedMethod>` inheriting auth and headers. */
+    internal fun emitStreamMessage(method: String, request: MessageLite?, message: MessageLite) {
+        if (stores.isEmpty()) return
+        val event = GappRpcEvent(method, request, Result.success(message))
+        for (store in stores) {
+            store.handleRpc(event)
+        }
+    }
+
+    /** Creates a typed binary-protobuf [GappWebSocket] at `/ws/<qualifiedMethod>` inheriting auth, headers, and store dispatch. */
     fun <In : MessageLite, Out : MessageLite> webSocket(
         qualifiedMethod: String,
         parser: Parser<In>,
@@ -107,6 +115,8 @@ class GappClient(
         pingIntervalMs: Long = 15_000L,
         reconnect: Boolean = true,
         maxReconnectAttempts: Int? = null,
+        initialReconnectDelayMs: Long = 500L,
+        maxReconnectDelayMs: Long = 15_000L,
     ): GappWebSocket<In, Out> {
         val trimmed = baseUrl.trimEnd('/')
         val wsBase = when {
@@ -125,7 +135,10 @@ class GappClient(
             pingIntervalMs = pingIntervalMs,
             reconnect = reconnect,
             maxReconnectAttempts = maxReconnectAttempts,
+            initialReconnectDelayMs = initialReconnectDelayMs,
+            maxReconnectDelayMs = maxReconnectDelayMs,
             httpClient = httpClient,
+            onStoreMessage = { msg -> emitStreamMessage(cleanMethod, initialMessage, msg) },
         )
     }
 

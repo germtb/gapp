@@ -6,7 +6,7 @@ import {
   type RpcResultFromService,
 } from "@gapp/client";
 import type { Account, Deck, MatchServerEvent } from "./generated/app.js";
-import { createClient } from "./generated/preload.js";
+import { createClient, type MatchRpcEvent } from "./generated/preload.js";
 
 const baseUrl = process.argv[2];
 const userPrefix = process.argv[3] ?? "ts";
@@ -270,31 +270,38 @@ assert.equal(wsMessages[1]?.pongTs, 12345);
 assert.equal(wsMessages[2]?.reward?.won, true);
 assert.equal(wsMessages[2]?.reward?.profile?.scrap, 650);
 
-const watchPongs: number[] = [];
+// Stream Watch -> Store dispatch automatically (no onMessage callback required!)
+class MatchWatchStore extends Store<number[], MatchRpcEvent> {
+  reduceRpc(state: number[], ev: MatchRpcEvent): number[] {
+    if (ev.method === "Watch" && ev.result.ok && ev.result.value.pongTs !== undefined) {
+      return [...state, ev.result.value.pongTs];
+    }
+    return state;
+  }
+}
+const watchStore = client.register(new MatchWatchStore([]));
 await new Promise<void>((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error("WebSocket Watch E2E timed out")), 5000);
-  const sub = client.streams.Match.Watch(
-    {},
-    {
-      reconnect: false,
-      onMessage: (msg) => {
-        if (msg.pongTs !== undefined) watchPongs.push(msg.pongTs);
-        if (watchPongs.length === 2) {
-          clearTimeout(timer);
-          sub.close();
-          resolve();
-        }
-      },
-      onError: (err) => {
-        clearTimeout(timer);
-        sub.close();
-        reject(err);
-      },
+  const unsub = watchStore.subscribe((pongs) => {
+    if (pongs.length === 2) {
+      clearTimeout(timer);
+      unsub();
+      sub.close();
+      resolve();
+    }
+  });
+  const sub = client.streams.Match.Watch({}, {
+    reconnect: false,
+    onError: (err) => {
+      clearTimeout(timer);
+      unsub();
+      sub.close();
+      reject(err);
     },
-  );
+  });
   sub.connect();
 });
-assert.deepEqual(watchPongs, [101, 202]);
+assert.deepEqual(watchStore.getState(), [101, 202]);
 
 // Canonical summary for cross-matrix equality assertion
 console.log(

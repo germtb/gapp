@@ -31,6 +31,7 @@ public final class GappWebSocket<
     private let headersProvider: (@Sendable () async throws -> [String: String])?
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
     private let initialMessage: Out?
+    private let onStoreMessage: (@Sendable (In) -> Void)?
 
     private struct State {
         var generation: UInt64 = 0
@@ -68,7 +69,8 @@ public final class GappWebSocket<
         initialReconnectDelay: TimeInterval = 0.5,
         maxReconnectDelay: TimeInterval = 15,
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
-        session: URLSession = .shared
+        session: URLSession = .shared,
+        onStoreMessage: (@Sendable (In) -> Void)? = nil
     ) {
         self.url = url
         self.tokenProvider = tokenProvider
@@ -83,12 +85,13 @@ public final class GappWebSocket<
         self.maxReconnectDelay = maxReconnectDelay
         self.shouldReconnectClose = shouldReconnect
         self.session = session
+        self.onStoreMessage = onStoreMessage
     }
 
     public var state: GappWebSocketState { withLock { $0.status } }
 
     public func connect(
-        onMessage: @escaping @Sendable (In) -> Void,
+        onMessage: (@Sendable (In) -> Void)? = nil,
         onOpen: (@Sendable (Bool) -> Void)? = nil,
         onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
         onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
@@ -193,7 +196,10 @@ public final class GappWebSocket<
                         if case let .data(data) = frame {
                             do {
                                 let msg = try In(serializedBytes: data)
-                                if self.isCurrent(gen) { onMessage(msg) }
+                                if self.isCurrent(gen) {
+                                    self.onStoreMessage?(msg)
+                                    onMessage?(msg)
+                                }
                             } catch {
                                 if self.isCurrent(gen) { onError?(error) }
                             }

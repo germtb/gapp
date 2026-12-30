@@ -146,7 +146,7 @@ class GappClientTest {
                         onSuccess = { state },
                         onFailure = { state.copy(errors = state.errors + ((it as? GappRpcException)?.code?.name ?: "ERR")) },
                     )
-                    is EchoRpcEvent.Secret -> state
+                    is EchoRpcEvent.Secret, is EchoRpcEvent.Connect, is EchoRpcEvent.Watch -> state
                 }
 
                 override fun reduceAction(state: EchoState, action: String) = state.copy(note = action)
@@ -235,23 +235,25 @@ class GappClientTest {
         assertEquals(GappWebSocketState.CLOSED, ws.state)
         ws.close()
 
-        // 3. Live Go server-streaming WebSocket: sends initialMessage automatically on open
-        val watchReceived = mutableListOf<String>()
-        val watchDone = CompletableDeferred<Unit>()
+        // 3. Live server-streaming WebSocket -> GappStore dispatch automatically (no onMessage callback!)
+        class WatchStore : GappStore<List<String>, EchoRpcEvent, Nothing>(emptyList(), EchoRpcEvent) {
+            override fun reduceRpc(state: List<String>, event: EchoRpcEvent): List<String> = when (event) {
+                is EchoRpcEvent.Watch -> state + event.message.text
+                else -> state
+            }
+        }
+        val watchStore = client.register(WatchStore())
         val sub = api.watch(
             request = EchoMsg.newBuilder().setText("room-7").build(),
             reconnect = false,
         )
-        sub.connect(
-            onMessage = { msg ->
-                synchronized(watchReceived) {
-                    watchReceived.add(msg.text)
-                    if (watchReceived.size == 2) watchDone.complete(Unit)
-                }
-            },
-        )
-        withTimeout(5_000) { watchDone.await() }
-        assertEquals(listOf("room-7:1", "room-7:2"), watchReceived)
+        sub.connect()
+        withTimeout(5_000) {
+            while (watchStore.state.value.size < 2) {
+                delay(10)
+            }
+        }
+        assertEquals(listOf("room-7:1", "room-7:2"), watchStore.state.value)
         sub.close()
     }
 }

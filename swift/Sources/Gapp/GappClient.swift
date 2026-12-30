@@ -287,8 +287,23 @@ public final class GappClient: @unchecked Sendable {
         )
     }
 
+    internal func emitStreamMessage(
+        _ method: String,
+        request: (any SwiftProtobuf.Message)?,
+        message: any SwiftProtobuf.Message
+    ) {
+        let recvStores = snapshotStores()
+        guard !recvStores.isEmpty else { return }
+        let event = GappRpcEvent(method: method, request: request, result: .success(message))
+        Task { @MainActor in
+            for store in recvStores {
+                store.handleRpc(event)
+            }
+        }
+    }
+
     #if !canImport(FoundationNetworking)
-    /// Opens a typed binary-protobuf WebSocket at `/ws/<qualifiedMethod>`, inheriting this client's `baseURL`, auth token, and headers.
+    /// Opens a typed binary-protobuf WebSocket at `/ws/<qualifiedMethod>`, inheriting this client's `baseURL`, auth token, headers, and store dispatch.
     public func webSocket<
         In: SwiftProtobuf.Message & Sendable,
         Out: SwiftProtobuf.Message & Sendable
@@ -299,7 +314,9 @@ public final class GappClient: @unchecked Sendable {
         pingInterval: TimeInterval = 15,
         pingTimeout: TimeInterval = 4,
         reconnect: Bool = true,
-        maxReconnectAttempts: Int? = nil
+        maxReconnectAttempts: Int? = nil,
+        initialReconnectDelay: TimeInterval = 0.5,
+        maxReconnectDelay: TimeInterval = 15
     ) -> GappWebSocket<In, Out> {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
         if comps.scheme == "https" {
@@ -307,9 +324,10 @@ public final class GappClient: @unchecked Sendable {
         } else if comps.scheme == "http" {
             comps.scheme = "ws"
         }
+        let cleanMethod = qualifiedMethod.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         var url = comps.url ?? baseURL
         url = url.appendingPathComponent("ws")
-        for part in qualifiedMethod.split(separator: "/") {
+        for part in cleanMethod.split(separator: "/") {
             url = url.appendingPathComponent(String(part))
         }
         return GappWebSocket<In, Out>(
@@ -322,7 +340,12 @@ public final class GappClient: @unchecked Sendable {
             pingTimeout: pingTimeout,
             reconnect: reconnect,
             maxReconnectAttempts: maxReconnectAttempts,
-            session: session
+            initialReconnectDelay: initialReconnectDelay,
+            maxReconnectDelay: maxReconnectDelay,
+            session: session,
+            onStoreMessage: { [weak self] msg in
+                self?.emitStreamMessage(cleanMethod, request: initialMessage, message: msg)
+            }
         )
     }
     #endif

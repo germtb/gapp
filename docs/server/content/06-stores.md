@@ -9,29 +9,31 @@ description: Unified RPC-driven reactive stores across TypeScript, Swift, and Ko
 
 gapp provides the same reactive, RPC-driven store model on every platform — TypeScript (`Store`), Swift (`GappStore` with `Observation.Observable`), and Kotlin (`GappStore` with `StateFlow`).
 
-Register a store with `client.register(store)` and it automatically observes every unary RPC executed on that client (from route loads, preloads, or direct RPC calls), keeping every screen in sync without manual callback plumbing.
+Register a store with `client.register(store)` and it automatically observes every RPC executed on that client — unary calls, route loads, preloads, and incoming [WebSocket](/docs/websockets) stream frames — keeping every screen in sync without manual callback plumbing.
 
 ## Lifecycle
 
 Every store implements up to three pure reducers:
 
-- **`reduceSendRpc(state, send)`** — runs immediately before a matching RPC starts (e.g. set `loading = true`).
-- **`reduceRpc(state, event)`** — runs when a matching RPC succeeds or fails with a typed `<Service>RpcEvent` (explicit caller cancellations are filtered out; timeouts and server errors are delivered).
+- **`reduceSendRpc(state, send)`** — runs immediately before a matching unary RPC starts (e.g. set `loading = true`).
+- **`reduceRpc(state, event)`** — runs when a matching unary RPC settles or a streaming RPC receives a protobuf frame, with a generated `<Service>RpcEvent` union (explicit caller cancellations are filtered out; timeouts and server errors are delivered).
 - **`reduceAction(state, action)`** — handles local UI state transitions triggered via `store.dispatch(action)`.
 
 Call `client.unregister(store)` when tearing down screen-scoped stores. Pass `latestOnly: true` in per-call options on rapid queries (such as search-as-you-type) to drop stale out-of-order responses before they reach stores.
 
 ## TypeScript
 
+`gapp codegen` emits a `<Service>RpcEvent` union in `generated/preload.ts` covering both unary and streaming RPCs on each service:
+
 ```ts
-import { Store, type RpcResultFromService } from "@gapp/client";
+import { Store } from "@gapp/client";
 import { client } from "../client";
-import type { Task, Tasks } from "../generated/tasks";
+import type { TasksRpcEvent } from "../generated/preload";
+import type { Task } from "../generated/tasks";
 
 type State = { tasks: Task[]; loading: boolean };
-type Event = RpcResultFromService<Tasks>;
 
-class TaskStore extends Store<State, Event> {
+class TaskStore extends Store<State, TasksRpcEvent> {
   constructor() {
     super({ tasks: [], loading: false });
   }
@@ -40,7 +42,7 @@ class TaskStore extends Store<State, Event> {
     return { ...state, loading: true };
   }
 
-  reduceRpc(state: State, ev: Event): State {
+  reduceRpc(state: State, ev: TasksRpcEvent): State {
     if (!ev.result.ok) return { ...state, loading: false };
     switch (ev.method) {
       case "ListTasks":

@@ -52,6 +52,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private val shouldReconnect: ((Int) -> Boolean)? = null,
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val onStoreMessage: ((In) -> Unit)? = null,
 ) {
     // Shares the caller's connection/dispatcher pool while applying WebSocket ping keepalive
     private val wsClient: OkHttpClient = if (pingIntervalMs > 0L) {
@@ -71,7 +72,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
         private set
 
     fun connect(
-        onMessage: (In) -> Unit,
+        onMessage: ((In) -> Unit)? = null,
         onOpen: ((reconnected: Boolean) -> Unit)? = null,
         onClose: ((code: Int, reason: String) -> Unit)? = null,
         onStateChange: ((GappWebSocketState) -> Unit)? = null,
@@ -122,7 +123,9 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                                 if (!isCurrent(gen)) return
                                 try {
-                                    onMessage(parser.parseFrom(bytes.toByteArray()))
+                                    val msg = parser.parseFrom(bytes.toByteArray())
+                                    onStoreMessage?.invoke(msg)
+                                    onMessage?.invoke(msg)
                                 } catch (e: Throwable) {
                                     if (isCurrent(gen)) onError?.invoke(e)
                                 }

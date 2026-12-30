@@ -64,10 +64,11 @@ Every generated unary RPC accepts per-call overrides across all clients:
 | Drop stale store updates | `latestOnly` | `latestOnly` | `latestOnly` |
 | Cancellation | `signal: AbortSignal` | Swift `Task.cancel()` | Coroutine `Job.cancel()` |
 
-### Examples
+### TypeScript
+
+TypeScript also forwards standard `fetch` `RequestInit` options such as `keepalive`, `cache`, or `priority`:
 
 ```ts
-// TypeScript (also forwards fetch RequestInit options like keepalive, cache, priority)
 await client.rpc.Account.Bootstrap({ deviceLabel: "web" }, { timeoutMs: 4_000 });
 await client.rpc.Account.Login({ username, password }, { skipAuth: true });
 await client.rpc.Account.Logout({}, { keepalive: true });
@@ -77,8 +78,9 @@ await client.rpc.Tasks.ListTasks(
 );
 ```
 
+### Swift
+
 ```swift
-// Swift
 let boot = try await account.bootstrap(
     .with { $0.deviceLabel = "ios" },
     options: .init(timeout: 4)
@@ -89,8 +91,9 @@ let session = try await account.login(
 )
 ```
 
+### Kotlin
+
 ```kotlin
-// Kotlin
 val list = tasks.listTasks(options = GappCallOptions(timeoutMs = 4_000L, latestOnly = true))
 val session = account.login(creds, options = GappCallOptions(skipAuth = true))
 ```

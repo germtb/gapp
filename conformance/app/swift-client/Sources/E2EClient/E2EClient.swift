@@ -75,6 +75,17 @@ final class AccountErrStore: GappStore<[String], AccountRpcEvent, Never> {
     }
 }
 
+final class MatchWatchStore: GappStore<[UInt64], MatchRpcEvent, Never> {
+    override func reduceRpc(_ state: [UInt64], _ event: MatchRpcEvent) -> [UInt64] {
+        switch event {
+        case .watch(let msg):
+            return state + [msg.pongTs]
+        case .connect:
+            return state
+        }
+    }
+}
+
 @main
 struct E2EClient {
     static func main() async {
@@ -342,27 +353,21 @@ struct E2EClient {
             expect(wsEvents[1].pongTs == 12345, "WS pong mismatch")
             expect(wsEvents[2].reward.won && wsEvents[2].reward.profile.scrap == 650, "WS reward profile mismatch")
 
-            let watch = match.watch(reconnect: false)
-            let watchBox = WsResultBox()
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                watch.connect(
-                    onMessage: { msg in
-                        let count = watchBox.append(msg)
-                        if count == 2 {
-                            watch.close()
-                            cont.resume()
-                        }
-                    },
-                    onError: { err in
-                        if watchBox.count() < 2 {
-                            watch.close()
-                            cont.resume(throwing: err)
-                        }
-                    }
-                )
+            // Stream Watch -> GappStore dispatch automatically with zero onMessage boilerplate!
+            let watchStore = await MainActor.run {
+                client.register(MatchWatchStore(initialState: []))
             }
-            let watchEvents = watchBox.all()
-            expect(watchEvents.count == 2 && watchEvents[0].pongTs == 101 && watchEvents[1].pongTs == 202, "WS Watch events mismatch")
+            let watch = match.watch(reconnect: false)
+            watch.connect()
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                let got = await MainActor.run { watchStore.state }
+                if got.count == 2 { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            watch.close()
+            let watchPongs = await MainActor.run { watchStore.state }
+            expect(watchPongs == [101, 202], "WS Watch GappStore events mismatch: \(watchPongs)")
             #endif
 
             // Emit identical canonical JSON summary (UTF-16 code unit count matches JS string .length)

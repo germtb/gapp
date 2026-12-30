@@ -10,6 +10,7 @@ import {
   readInlinePreloads,
   type DecoderMap,
   type HydratePreloadOptions,
+  type Result,
   type Route,
   type RouterOptions,
   type RpcDeclaration,
@@ -33,6 +34,10 @@ export type AppClient = ReturnType<typeof createClient>;
 export type AppRouterOptions = Omit<RouterOptions, "rpc" | "registry"> & {
   client: AppClient;
 };
+export type DocsRpcEvent =
+  | { service?: "docs.Docs"; method: "ListDocs"; fullMethod?: "docs.Docs/ListDocs"; request: Empty; result: Result<DocList, Error> }
+  | { service?: "docs.Docs"; method: "GetDoc"; fullMethod?: "docs.Docs/GetDoc"; request: GetDocRequest; result: Result<DocPage, Error> }
+  | { service?: "docs.Docs"; method: "SearchDocs"; fullMethod?: "docs.Docs/SearchDocs"; request: SearchRequest; result: Result<SearchResponse, Error> };
 
 const CLIENT_INTERNAL = Symbol("gapp.clientInternal");
 

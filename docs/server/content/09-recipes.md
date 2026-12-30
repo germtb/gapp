@@ -42,6 +42,8 @@ mux.HandleFunc("POST /upload", handleMultipartUpload) // streams io.Reader strai
 
 Return field-keyed error messages from your server handler:
 
+### Go
+
 ```go
 if strings.TrimSpace(req.Title) == "" {
 	return nil, gapp.ErrValidation("invalid task").WithDetails(map[string]string{
@@ -50,7 +52,9 @@ if strings.TrimSpace(req.Title) == "" {
 }
 ```
 
-Render field errors directly on Web (`RpcError.details`), Swift (`GappRpcError.details`), and Kotlin (`GappRpcException.details`):
+Render field errors directly on every client:
+
+### TypeScript
 
 ```ts
 try {
@@ -62,6 +66,8 @@ try {
 }
 ```
 
+### Swift
+
 ```swift
 do {
     _ = try await tasks.createTask(.with { $0.title = title })
@@ -69,6 +75,8 @@ do {
     titleError = err.details["title"] ?? err.message
 }
 ```
+
+### Kotlin
 
 ```kotlin
 try {

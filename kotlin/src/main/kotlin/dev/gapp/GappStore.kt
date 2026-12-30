@@ -12,10 +12,10 @@ data class GappRpcSend(
     val request: MessageLite,
 )
 
-/** Emitted when a unary RPC settles (success or non-cancelled error) on a [GappClient]. */
+/** Emitted when a unary RPC settles (success or non-cancelled error) or a streaming RPC receives a frame on a [GappClient]. */
 data class GappRpcEvent(
     val method: String,
-    val request: MessageLite,
+    val request: MessageLite?,
     val result: Result<MessageLite>,
 )
 

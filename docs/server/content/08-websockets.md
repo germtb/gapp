@@ -2,129 +2,163 @@
 slug: websockets
 title: WebSockets
 section: Core
-description: Full-duplex binary protobuf WebSockets with header/subprotocol auth, handshake & heartbeat deadlines, and jittered reconnect.
+description: Codegen'd binary-protobuf streaming RPCs over WebSockets with automatic Store dispatch, cookie/Bearer auth, and built-in jittered reconnect.
 ---
 
 # WebSockets
 
-For real-time features (live feeds, AI token streams, chat, multiplayer matches), define streaming RPCs directly in `.proto` and let `gapp codegen` wire typed binary-protobuf WebSocket endpoints across your server and every client.
+For real-time features (live feeds, AI token streams, chat, multiplayer matches), declare streaming RPCs directly in `.proto`. `gapp codegen` wires canonical `GET /ws/<package>.<Service>/<Method>` endpoints on your server and typed stream factories on every client — with binary protobuf encoding, auth, reconnect backoff, and [Store](/docs/stores) dispatch built in.
 
-## Codegen'd streaming RPCs *(recommended)*
+## Defining streaming RPCs
 
-Both **bidirectional** (`stream In → stream Out`) and **server-streaming** (`In → stream Out`) RPCs compile automatically to canonical `GET /ws/<package>.<Service>/<Method>` WebSocket endpoints:
+Both **bidirectional** (`stream In -> stream Out`) and **server-streaming** (`In -> stream Out`) RPCs are supported:
 
 ```protobuf
+syntax = "proto3";
+package app.chat;
+
 service Chat {
-  rpc Connect(stream ClientEvent) returns (stream ServerEvent);
+  rpc ListMessages(WatchRequest) returns (MessageList);
   rpc Watch(WatchRequest) returns (stream RoomEvent);
+  rpc Connect(stream ClientEvent) returns (stream ServerEvent);
 }
 ```
 
-- **Go**: Implement `pb.ChatStreamServer` and call `pb.RegisterChatStreams(mux, wsCfg, srv)`.
-- **Rust**: Implement `service::ChatStreamServer` and call `service::register_chat_streams(app, ws_cfg, srv)`.
-- **TypeScript**: Call `client.streams.Chat.Connect({ onMessage })` or `client.streams.Chat.Watch({ roomId }, { onMessage })` on your `createClient()` instance — URL, binary `encode`/`decode`, and reconnect re-subscription are wired automatically.
-- **Swift**: Call `chat.connect()` or `chat.watch(.with { $0.roomId = "lobby" })` on the generated `ChatClient` — inherits `GappClient`'s `baseURL`, auth token, and headers automatically.
-- **Kotlin**: Call `chat.connect()` or `chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())` on the generated `ChatClient` — inherits `GappClient`'s `baseUrl`, `tokenProvider`, and headers automatically.
+## Server handlers
 
-## Design principles
-
-- **Binary frames only**: Each WebSocket frame carries one serialized protobuf message (commonly a `oneof` union for `ClientEvent` and `ServerEvent`).
-- **No tokens in URLs**: Putting `?token=...` in WebSocket URLs leaks credentials into server access logs and proxies. Instead, native clients send `Authorization: Bearer <token>`, browsers send `HttpOnly` cookies or `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]`, and server helpers (`ws_bearer_token` / `WsBearerToken`) read both.
-- **Pre-upgrade auth & CSWSH protection**: Auth runs asynchronously *before* HTTP 101 upgrade (`401`/`403`), paired with same-origin `Origin` validation and configurable frame size limits.
-- **Framework owns transport; app owns recovery**: Clients manage handshake deadlines, heartbeat deadlines, jittered exponential backoff, terminal close codes (`1000`, `1008`, `4000..4099`, `4401`, `4403`), and generation isolation — and never blindly replay mutations after reconnect.
-
-## Server examples
-
-```rust
-// Rust (Axum via GappApp::ws)
-let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
-    let db = db.clone();
-    async move {
-        let Some(tok) = gapp::ws_bearer_token(&headers) else { return Ok(None) };
-        db.authenticate(&tok).await.map_err(RpcError::internal)
-    }
-});
-
-let router = gapp::GappApp::new(dispatcher)
-    .ws("/v1/ws", ws_cfg, |conn: gapp::WsConn<ClientEvent, ServerEvent>| async move {
-        let user = conn.auth::<User>().cloned().unwrap();
-        let (tx, mut rx) = conn.split(); // Clone + Send for room broadcasts
-        while let Some(Ok(msg)) = rx.recv().await {
-            let _ = tx.send(&handle(user.id, msg)).await;
-        }
-    })
-    .into_router();
-```
+### Go
 
 ```go
-// Go (HandleWs)
-mux.Handle("/v1/ws", gapp.HandleWs[pb.ClientEvent, *pb.ServerEvent](
-	gapp.WsConfig{
-		Auth: func(r *http.Request) (context.Context, error) {
-			tok := gapp.WsBearerToken(r)
-			if tok == "" {
-				return nil, gapp.ErrUnauthenticated("missing token")
-			}
-			return gapp.WithAuthToken(r.Context(), tok), nil
-		},
-	},
-	func(ctx context.Context, conn *gapp.WsConn[pb.ClientEvent, *pb.ServerEvent, *pb.ClientEvent]) {
-		for {
-			msg, err := conn.Recv(ctx)
-			if err != nil {
-				return
-			}
-			_ = conn.Send(ctx, handle(msg))
+func (s *ChatApp) Watch(
+	ctx context.Context,
+	req *pb.WatchRequest,
+	conn *gapp.WsConn[pb.WatchRequest, *pb.RoomEvent, *pb.WatchRequest],
+) {
+	sub := s.rooms.Subscribe(req.RoomId)
+	defer sub.Close()
+	for ev := range sub.Events(ctx) {
+		if err := conn.Send(ctx, ev); err != nil {
+			return
 		}
-	},
-))
+	}
+}
+
+func (s *ChatApp) Connect(
+	ctx context.Context,
+	conn *gapp.WsConn[pb.ClientEvent, *pb.ServerEvent, *pb.ClientEvent],
+) {
+	for {
+		msg, err := conn.Recv(ctx)
+		if err != nil {
+			return
+		}
+		_ = conn.Send(ctx, s.handle(ctx, msg))
+	}
+}
+
+pb.RegisterChatStreams(mux, wsCfg, chatApp)
 ```
 
-## Client examples
+### Rust
+
+```rust
+impl service::ChatStreamServer for ChatApp {
+    async fn watch(
+        &self,
+        req: pb::WatchRequest,
+        conn: gapp::WsConn<pb::WatchRequest, pb::RoomEvent>,
+    ) {
+        let mut rx = self.rooms.subscribe(&req.room_id);
+        while let Ok(ev) = rx.recv().await {
+            if conn.send(&ev).await.is_err() {
+                break;
+            }
+        }
+    }
+
+    async fn connect(&self, conn: gapp::WsConn<pb::ClientEvent, pb::ServerEvent>) {
+        let (tx, mut rx) = conn.split(); // Clone + Send for room broadcasts
+        while let Some(Ok(msg)) = rx.recv().await {
+            let _ = tx.send(&self.handle(msg)).await;
+        }
+    }
+}
+
+let app = service::register_chat_streams(
+    gapp::GappApp::new(dispatcher),
+    ws_cfg,
+    Arc::clone(&chat_app),
+);
+```
+
+## Client streams and Store dispatch
+
+Generated stream methods hide URL derivation, protobuf `encode`/`decode`, auth inheritance, and server-streaming initial-message handshakes. Every incoming binary frame dispatches automatically into registered [Stores](/docs/stores) using the same generated `<Service>RpcEvent` union as unary RPCs — no `onMessage` callback required.
+
+### TypeScript
 
 ```ts
-// TypeScript (@gapp/client)
-const ws = createRpcWebSocket<ServerEvent, ClientEvent>({
-  url: "wss://example.com/v1/ws",
-  encode: (m) => ClientEvent.encode(m).finish(),
-  decode: (b) => ServerEvent.decode(b),
-  authToken: getToken,
-  handshakeTimeoutMs: 10_000,
-  maxReconnectAttempts: 10,
+// Browsers send HttpOnly cookies automatically; Bearer authToken is inherited from createClient() if configured.
+const sub = client.streams.Chat.Watch({ roomId: "lobby" });
+sub.connect();
+
+// Bidirectional stream with optional reconnect hook:
+const ws = client.streams.Chat.Connect({
   onOpen: ({ reconnected }) => {
     if (reconnected) ws.send({ resync: {} });
   },
-  onMessage: (event) => applyEvent(event),
 });
 ws.connect();
 ```
 
+### Swift
+
 ```swift
-// Swift (Gapp — iOS 16+ / macOS 13+)
-let ws = GappWebSocket<App_ServerEvent, App_ClientEvent>(
-    url: URL(string: "wss://example.com/v1/ws")!,
-    tokenProvider: { KeychainStore.loadToken() },
-    handshakeTimeout: 10,
-    pingInterval: 15,
-    pingTimeout: 4
-)
-ws.connect(
-    onMessage: { event in applyEvent(event) },
-    onOpen: { reconnected in
-        if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
-    }
-)
-// Probe immediately on app foreground resume or Wi-Fi <-> 5G switch:
+let chat = ChatClient(client: client)
+
+let sub = chat.watch(.with { $0.roomID = "lobby" })
+sub.connect()
+
+// Bidirectional stream with optional reconnect hook:
+let ws = chat.connect()
+ws.connect(onOpen: { reconnected in
+    if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
+})
+// Wake backoff immediately on foreground resume or network switch:
 ws.probe()
 ```
 
+### Kotlin
+
 ```kotlin
-// Kotlin (Android / Compose Desktop / JVM)
-val ws = chat.connect(pingIntervalMs = 15_000L)
-ws.connect(
-    onMessage = { event -> applyEvent(event) },
-    onOpen = { reconnected -> if (reconnected) ws.send(resyncEvent) },
-)
-// Wake reconnect immediately on foreground resume or network switch:
+val chat = ChatClient(client)
+
+val sub = chat.watch(WatchRequest.newBuilder().setRoomId("lobby").build())
+sub.connect()
+
+// Bidirectional stream with optional reconnect hook:
+val ws = chat.connect()
+ws.connect(onOpen = { reconnected ->
+    if (reconnected) ws.send(resyncEvent)
+})
+// Wake backoff immediately on foreground resume or network switch:
 ws.probe()
 ```
+
+`onMessage` remains available as an optional callback on all clients for imperative side effects (sounds, scroll-to-bottom, analytics).
+
+## Reliability, auth, and tuning defaults
+
+Every client ships with built-in transport defaults so you only pass overrides when tuning a specific stream:
+
+| Option | Default | Notes |
+|---|---|---|
+| Handshake deadline | `10s` (`10_000` ms) | Single end-to-end budget covering async auth + HTTP `101` upgrade |
+| Reconnect | `true` | Exponential backoff with jitter (`500ms` → `15s`) |
+| Max reconnect attempts | Unlimited (`Infinity` / `nil` / `null`) | Override with `maxReconnectAttempts` to bound retries |
+| Keepalive pings | `15s` client / `25s` server | Detects half-open cellular sockets; `ws.probe()` wakes immediately |
+| Terminal close codes | `1000`, `1008`, `4000–4099`, `4400`, `4401`, `4403`, `4404` | Never retried (plus pre-upgrade HTTP `401`/`403`) |
+
+- **No tokens in URLs**: Browsers send `HttpOnly` cookies automatically (or `Sec-WebSocket-Protocol: ["gapp", "gapp.auth.<token>"]` if `authToken` is configured); Swift and Kotlin send `Authorization: Bearer <token>`.
+- **Pre-upgrade auth & CSWSH protection**: Auth runs before HTTP `101` upgrade, paired with same-origin `Origin` checks and configurable `MaxMessageBytes`.
+- **Framework owns transport; app owns recovery**: Clients never blindly replay client-sent mutations after reconnect — send an explicit resync frame in `onOpen` when `reconnected` is `true`.
