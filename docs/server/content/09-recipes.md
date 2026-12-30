@@ -54,7 +54,7 @@ if strings.TrimSpace(req.Title) == "" {
 
 Render field errors directly on every client:
 
-### TypeScript
+### Web
 
 ```ts
 try {

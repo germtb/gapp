@@ -21,7 +21,9 @@ Every store implements up to three pure reducers:
 
 Call `client.unregister(store)` when tearing down screen-scoped stores. Pass `latestOnly: true` in per-call options on rapid queries (such as search-as-you-type) to drop stale out-of-order responses before they reach stores.
 
-## TypeScript
+## Defining a store
+
+### Web
 
 `gapp codegen` emits a `<Service>RpcEvent` union in `generated/preload.ts` covering both unary and streaming RPCs on each service:
 
@@ -64,7 +66,7 @@ export const taskStore = client.register(new TaskStore());
 // In React: const { tasks, loading } = useStore(taskStore);
 ```
 
-## Swift
+### Swift
 
 `gapp codegen` emits a typed `<Service>RpcEvent` enum per service. `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so SwiftUI views track `taskStore.state` directly and unrelated service RPCs never trigger redraws:
 
@@ -102,7 +104,7 @@ let taskStore = client.register(TaskStore(initialState: TaskState()))
 // In SwiftUI: ForEach(taskStore.state.tasks) { ... }
 ```
 
-## Kotlin
+### Kotlin
 
 `gapp codegen` emits a `sealed interface <Service>RpcEvent` with a `GappRpcEventParser` companion. `GappStore` exposes a thread-safe `StateFlow<State>` ready for Jetpack Compose, Compose Desktop, or plain coroutines:
 

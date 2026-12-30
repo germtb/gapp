@@ -95,7 +95,7 @@ let app = service::register_chat_streams(
 
 Generated stream methods hide URL derivation, protobuf `encode`/`decode`, auth inheritance, and server-streaming initial-message handshakes. Every incoming binary frame dispatches automatically into registered [Stores](/docs/stores) using the same generated `<Service>RpcEvent` union as unary RPCs — no `onMessage` callback required.
 
-### TypeScript
+### Web
 
 ```ts
 // Browsers send HttpOnly cookies automatically; Bearer authToken is inherited from createClient() if configured.

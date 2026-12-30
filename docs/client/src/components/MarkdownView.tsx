@@ -28,6 +28,7 @@ import {
   P,
   Row,
   Table,
+  Tabs,
   Text,
   cssVar,
 } from "aidos-ui";
@@ -407,13 +408,127 @@ function renderInline(text: string, mode: "body" | "heading" | "table" = "body")
   return nodes;
 }
 
+type TabGroupKind = "client" | "server";
+
+type TabItem = {
+  id: string;
+  label: string;
+  blocks: Block[];
+};
+
 type Block =
   | { type: "h1" | "h2" | "h3"; text: string }
   | { type: "code"; lang: string; code: string }
   | { type: "quote"; text: string }
   | { type: "ul" | "ol"; items: string[] }
   | { type: "table"; headers: string[]; rows: string[][] }
-  | { type: "p"; text: string };
+  | { type: "p"; text: string }
+  | { type: "tabs"; group: TabGroupKind; items: TabItem[] };
+
+const TAB_HEADINGS: Record<string, { group: TabGroupKind; id: string; label: string }> = {
+  web: { group: "client", id: "web", label: "Web" },
+  typescript: { group: "client", id: "web", label: "Web" },
+  react: { group: "client", id: "web", label: "Web" },
+  swift: { group: "client", id: "swift", label: "Swift" },
+  kotlin: { group: "client", id: "kotlin", label: "Kotlin" },
+  go: { group: "server", id: "go", label: "Go" },
+  rust: { group: "server", id: "rust", label: "Rust" },
+};
+
+const TAB_PREF_EVENT = "gapp:docs-tab-pref";
+
+function readTabPref(group: TabGroupKind): string | null {
+  try {
+    return window.localStorage.getItem(`gapp-docs-tab-${group}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeTabPref(group: TabGroupKind, id: string): void {
+  try {
+    window.localStorage.setItem(`gapp-docs-tab-${group}`, id);
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent(TAB_PREF_EVENT, { detail: { group, id } }));
+}
+
+function useTabPreference(group: TabGroupKind, items: TabItem[]): [string, (id: string) => void] {
+  const resolve = (pref: string | null) =>
+    items.find((it) => it.id === pref)?.id ?? items[0]!.id;
+
+  const [selected, setSelected] = useState<string>(() => resolve(readTabPref(group)));
+
+  useEffect(() => {
+    setSelected(resolve(readTabPref(group)));
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ group: TabGroupKind; id: string }>).detail;
+      if (detail?.group === group) {
+        setSelected(resolve(detail.id));
+      }
+    };
+    window.addEventListener(TAB_PREF_EVENT, handler);
+    return () => window.removeEventListener(TAB_PREF_EVENT, handler);
+  }, [group, items]);
+
+  const select = (id: string) => {
+    setSelected(id);
+    writeTabPref(group, id);
+  };
+  return [selected, select];
+}
+
+function groupLanguageTabs(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  let i = 0;
+
+  while (i < blocks.length) {
+    const start = blocks[i]!;
+    const startMeta = start.type === "h3" ? TAB_HEADINGS[start.text.trim().toLowerCase()] : undefined;
+    if (!startMeta) {
+      out.push(start);
+      i++;
+      continue;
+    }
+
+    const items: TabItem[] = [];
+    let j = i;
+    while (j < blocks.length) {
+      const b = blocks[j]!;
+      const meta = b.type === "h3" ? TAB_HEADINGS[b.text.trim().toLowerCase()] : undefined;
+      if (!meta || meta.group !== startMeta.group) break;
+
+      // Collect blocks belonging to this tab up through its code block (so shared notes after the last tab stay outside)
+      let k = j + 1;
+      const tabBlocks: Block[] = [];
+      let sawCode = false;
+      while (k < blocks.length) {
+        const next = blocks[k]!;
+        if (next.type === "h1" || next.type === "h2" || next.type === "h3") break;
+        tabBlocks.push(next);
+        k++;
+        if (next.type === "code") {
+          sawCode = true;
+          break;
+        }
+      }
+      if (!sawCode) break;
+      items.push({ id: meta.id, label: meta.label, blocks: tabBlocks });
+      j = k;
+    }
+
+    if (items.length >= 2) {
+      out.push({ type: "tabs", group: startMeta.group, items });
+      i = j;
+    } else {
+      out.push(start);
+      i++;
+    }
+  }
+
+  return out;
+}
 
 function parseBlocks(md: string): Block[] {
   const lines = md.split("\n");
@@ -527,11 +642,197 @@ function parseBlocks(md: string): Block[] {
     blocks.push({ type: "p", text: para.join(" ") });
   }
 
-  return blocks;
+  return groupLanguageTabs(blocks);
+}
+
+function LanguageTabBlock({
+  group,
+  items,
+  panelId,
+  renderBlock,
+}: {
+  group: TabGroupKind;
+  items: TabItem[];
+  panelId: string;
+  renderBlock: (block: Block, key: string) => React.ReactNode;
+}) {
+  const [activeId, setActiveId] = useTabPreference(group, items);
+  const current = items.find((it) => it.id === activeId) ?? items[0]!;
+
+  return (
+    <Column gap="small" jss={{ width: "100%", minWidth: 0, marginTop: 6, marginBottom: 4 }}>
+      <BaseView jss={{ maxWidth: "100%", overflowX: "auto" }}>
+        <Tabs
+          aria-controls={panelId}
+          variant="segmented"
+          tabs={items.map((it) => ({
+            id: it.id,
+            label: it.label,
+            selected: it.id === current.id,
+            onClick: () => setActiveId(it.id),
+          }))}
+        />
+      </BaseView>
+      <Column id={panelId} gap="small" jss={{ width: "100%", minWidth: 0 }}>
+        {current.blocks.map((b, i) => renderBlock(b, `${panelId}-${current.id}-${i}`))}
+      </Column>
+    </Column>
+  );
 }
 
 export function DocPageView({ page }: { page: DocPage }) {
   const blocks = useMemo(() => parseBlocks(page.markdown), [page.markdown]);
+
+  // Only list headings that actually render outside folded language tab groups
+  const visibleHeadings = useMemo(() => {
+    const renderedIds = new Set<string>();
+    for (const b of blocks) {
+      if (b.type === "h2" || b.type === "h3") {
+        renderedIds.add(slugify(b.text));
+      }
+    }
+    return page.headings.filter((h) => renderedIds.has(h.id));
+  }, [blocks, page.headings]);
+
+  const renderBlock = (block: Block, key: string | number, idx?: number): React.ReactNode => {
+    switch (block.type) {
+      case "h1":
+        return (
+          <H1
+            key={key}
+            bold
+            jss={{
+              marginTop: 4,
+              marginBottom: 4,
+              letterSpacing: "-0.025em",
+            }}
+          >
+            {renderInline(block.text, "heading")}
+          </H1>
+        );
+      case "h2":
+        return (
+          <H2
+            key={key}
+            bold
+            id={slugify(block.text)}
+            jss={{
+              marginTop: 32,
+              marginBottom: 4,
+              letterSpacing: "-0.015em",
+              scrollMarginTop: 84,
+            }}
+          >
+            {renderInline(block.text, "heading")}
+          </H2>
+        );
+      case "h3":
+        return (
+          <H3
+            key={key}
+            bold
+            id={slugify(block.text)}
+            jss={{ marginTop: 22, marginBottom: 4, scrollMarginTop: 84 }}
+          >
+            {renderInline(block.text, "heading")}
+          </H3>
+        );
+      case "code":
+        return <CodeBlock key={key} code={block.code} lang={block.lang} />;
+      case "tabs":
+        return (
+          <LanguageTabBlock
+            key={key}
+            group={block.group}
+            items={block.items}
+            panelId={`doc-tabs-${page.slug}-${key}`}
+            renderBlock={(inner, innerKey) => renderBlock(inner, innerKey)}
+          />
+        );
+      case "quote":
+        return (
+          <Notice key={key} tone="info">
+            <Text size="small" ellipsis={false} jss={{ lineHeight: 1.6 }}>
+              {renderInline(block.text)}
+            </Text>
+          </Notice>
+        );
+      case "ul":
+        return (
+          <ul
+            key={key}
+            style={{
+              margin: "6px 0 12px",
+              paddingLeft: 20,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              color: cssVar("--secondary-text"),
+            }}
+          >
+            {block.items.map((item, j) => (
+              <Li key={j} jss={{ lineHeight: 1.65 }}>
+                {renderInline(item)}
+              </Li>
+            ))}
+          </ul>
+        );
+      case "ol":
+        return (
+          <ol
+            key={key}
+            style={{
+              margin: "6px 0 12px",
+              paddingLeft: 20,
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+              color: cssVar("--secondary-text"),
+            }}
+          >
+            {block.items.map((item, j) => (
+              <Li key={j} jss={{ lineHeight: 1.65 }}>
+                {renderInline(item)}
+              </Li>
+            ))}
+          </ol>
+        );
+      case "table":
+        return (
+          <div key={key} className="gapp-table" style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
+            <Table>
+              <thead>
+                <tr>
+                  {block.headers.map((h, j) => (
+                    <th key={j}>{renderInline(h, "table")}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {block.rows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((cell, c) => (
+                      <td key={c} data-label={block.headers[c] ?? ""}>
+                        {renderInline(cell, "table")}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        );
+      case "p":
+        return (
+          <React.Fragment key={key}>
+            <P jss={{ color: cssVar("--secondary-text"), lineHeight: 1.72, margin: 0 }}>
+              {renderInline(block.text)}
+            </P>
+            {page.slug === "preloading" && idx === 1 && <PreloadWaterfall />}
+          </React.Fragment>
+        );
+    }
+  };
 
   return (
     <Row gap="xxlarge" align="flex-start" jss={{ width: "100%", paddingTop: 8 }}>
@@ -542,135 +843,7 @@ export function DocPageView({ page }: { page: DocPage }) {
           </Badge>
         </Row>
 
-        {blocks.map((block, idx) => {
-          switch (block.type) {
-            case "h1":
-              return (
-                <H1
-                  key={idx}
-                  bold
-                  jss={{
-                    marginTop: 4,
-                    marginBottom: 4,
-                    letterSpacing: "-0.025em",
-                  }}
-                >
-                  {renderInline(block.text, "heading")}
-                </H1>
-              );
-            case "h2":
-              return (
-                <H2
-                  key={idx}
-                  bold
-                  id={slugify(block.text)}
-                  jss={{
-                    marginTop: 32,
-                    marginBottom: 4,
-                    letterSpacing: "-0.015em",
-                    scrollMarginTop: 84,
-                  }}
-                >
-                  {renderInline(block.text, "heading")}
-                </H2>
-              );
-            case "h3":
-              return (
-                <H3
-                  key={idx}
-                  bold
-                  id={slugify(block.text)}
-                  jss={{ marginTop: 22, marginBottom: 4, scrollMarginTop: 84 }}
-                >
-                  {renderInline(block.text, "heading")}
-                </H3>
-              );
-            case "code":
-              return <CodeBlock key={idx} code={block.code} lang={block.lang} />;
-            case "quote":
-              return (
-                <Notice key={idx} tone="info">
-                  <Text size="small" ellipsis={false} jss={{ lineHeight: 1.6 }}>
-                    {renderInline(block.text)}
-                  </Text>
-                </Notice>
-              );
-            case "ul":
-              return (
-                <ul
-                  key={idx}
-                  style={{
-                    margin: "6px 0 12px",
-                    paddingLeft: 20,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    color: cssVar("--secondary-text"),
-                  }}
-                >
-                  {block.items.map((item, j) => (
-                    <Li key={j} jss={{ lineHeight: 1.65 }}>
-                      {renderInline(item)}
-                    </Li>
-                  ))}
-                </ul>
-              );
-            case "ol":
-              return (
-                <ol
-                  key={idx}
-                  style={{
-                    margin: "6px 0 12px",
-                    paddingLeft: 20,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 10,
-                    color: cssVar("--secondary-text"),
-                  }}
-                >
-                  {block.items.map((item, j) => (
-                    <Li key={j} jss={{ lineHeight: 1.65 }}>
-                      {renderInline(item)}
-                    </Li>
-                  ))}
-                </ol>
-              );
-            case "table":
-              return (
-                <div key={idx} className="gapp-table" style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
-                  <Table>
-                    <thead>
-                      <tr>
-                        {block.headers.map((h, j) => (
-                          <th key={j}>{renderInline(h, "table")}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {block.rows.map((row, r) => (
-                        <tr key={r}>
-                          {row.map((cell, c) => (
-                            <td key={c} data-label={block.headers[c] ?? ""}>
-                              {renderInline(cell, "table")}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                </div>
-              );
-            case "p":
-              return (
-                <React.Fragment key={idx}>
-                  <P jss={{ color: cssVar("--secondary-text"), lineHeight: 1.72, margin: 0 }}>
-                    {renderInline(block.text)}
-                  </P>
-                  {page.slug === "preloading" && idx === 1 && <PreloadWaterfall />}
-                </React.Fragment>
-              );
-          }
-        })}
+        {blocks.map((block, idx) => renderBlock(block, idx, idx))}
 
         <Divider jss={{ marginTop: 32, marginBottom: 12 }} />
 
@@ -719,7 +892,7 @@ export function DocPageView({ page }: { page: DocPage }) {
         </BaseView>
       </Column>
 
-      {page.headings.length > 0 && <OnThisPage headings={page.headings} slug={page.slug} />}
+      {visibleHeadings.length > 0 && <OnThisPage headings={visibleHeadings} slug={page.slug} />}
     </Row>
   );
 }

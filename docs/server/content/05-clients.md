@@ -11,7 +11,7 @@ Every gapp client — TypeScript (`createClient`), Swift (`GappClient`), and Kot
 
 ## Creating a client
 
-### TypeScript
+### Web
 
 ```ts
 // client/src/client.ts
@@ -64,7 +64,7 @@ Every generated unary RPC accepts per-call overrides across all clients:
 | Drop stale store updates | `latestOnly` | `latestOnly` | `latestOnly` |
 | Cancellation | `signal: AbortSignal` | Swift `Task.cancel()` | Coroutine `Job.cancel()` |
 
-### TypeScript
+### Web
 
 TypeScript also forwards standard `fetch` `RequestInit` options such as `keepalive`, `cache`, or `priority`:
 
