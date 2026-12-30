@@ -8,8 +8,6 @@ import {
   createRpcTransport,
   createRpcWebSocket,
   hydratePreloaded,
-  readInlinePreloads,
-  withPreload,
 } from "../dist/index.js";
 
 function encodeBinaryBatch(entries) {
@@ -113,7 +111,7 @@ test("Router: reactive query params, wait-before-transition, and race cancellati
     factory: (p) => ({
       name: "user",
       id: p.id,
-      rpcs: [{ method: "GetUser", params: { id: ":id" } }],
+      rpcs: [{ method: "Users/GetUser", params: { id: ":id" } }],
     }),
   };
   const search = {
@@ -121,11 +119,11 @@ test("Router: reactive query params, wait-before-transition, and race cancellati
     factory: (_p, query) => ({
       name: "search",
       q: query.q,
-      rpcs: [{ method: "Search", params: { q: "?q", page: "?page?" } }],
+      rpcs: [{ method: "Users/Search", params: { q: "?q", page: "?page?" } }],
     }),
   };
 
-  const router = new Router([home, user, search], { rpc });
+  const router = new Router([home, user, search], { rpc: { Users: rpc } });
   assert.equal(calls.length, 0);
   assert.equal(router.isNavigating(), false);
 
@@ -407,11 +405,11 @@ test("createRpcProxy latestOnly suppresses stale out-of-order responses from ove
         return new Promise((resolve) => resolvers.push(() => resolve(req.q)));
       },
     },
-    { registry, latestOnly: true },
+    { registry },
   );
 
-  const p1 = rpc.Search({ q: "stale-first" });
-  const p2 = rpc.Search({ q: "fresh-second" });
+  const p1 = rpc.Search({ q: "stale-first" }, { latestOnly: true });
+  const p2 = rpc.Search({ q: "fresh-second" }, { latestOnly: true });
 
   // Second finishes before first
   resolvers[1]();
@@ -465,7 +463,7 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
       removeEventListener: () => {},
     };
 
-    const router = new Router([editRoute], { windowAPI: win, rpc });
+    const router = new Router([editRoute], { windowAPI: win, rpc: { "cards.Decks": rpc } });
     // Updating unrelated query param must fetch the unhydrated GetDeck(123)
     await router.updateSearchParams({ school: "clockwork" });
     assert.deepEqual(fetched, ["123"]);
@@ -488,7 +486,7 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
       { registry: reg2 },
     );
     reg2.hydrate([{ method: "cards.Decks/GetDeck", request: { id: "123" }, response: { id: "123" } }]);
-    const router2 = new Router([editRoute], { windowAPI: win, rpc: rpc2 });
+    const router2 = new Router([editRoute], { windowAPI: win, rpc: { "cards.Decks": rpc2 } });
     await router2.loadInitial();
     await router2.updateSearchParams({ rarity: "rare" });
     assert.deepEqual(fetched2, []);
@@ -533,7 +531,7 @@ test("Regression #1-#4: non-hydrated initial RPCs, surviving in-flight on query 
           }),
         },
       ],
-      { rpc, waitForRpcs: false },
+      { rpc: { "cards.Decks": rpc }, waitForRpcs: false },
     );
 
     await router.navigate("/decks/77");
@@ -702,7 +700,7 @@ test("Regression P0/P1: hydrated Back re-fetches, targeted invalidate clears hyd
     };
 
     registry.hydrate([{ method: "cards.Decks/GetDeck", request: { id: "A" }, response: "deck-A" }]);
-    const router = new Router([deckRoute], { windowAPI: win, rpc });
+    const router = new Router([deckRoute], { windowAPI: win, rpc: { "cards.Decks": rpc } });
     await router.loadInitial();
     assert.equal(store.getState().currentDeck, "deck-A");
     assert.deepEqual(rpcCalls, []);
@@ -756,7 +754,7 @@ test("Regression P0/P1: hydrated Back re-fetches, targeted invalidate clears hyd
     };
 
     registry.hydrate([{ method: "cards.Decks/GetDeckStats", request: {}, response: 0 }]);
-    const router = new Router([route], { rpc, waitForRpcs: false });
+    const router = new Router([route], { rpc: { "cards.Decks": rpc }, waitForRpcs: false });
     await router.loadInitial();
     assert.equal(count, 0);
 
@@ -826,7 +824,7 @@ test("Regression P0/P1: hydrated Back re-fetches, targeted invalidate clears hyd
           }),
         },
       ],
-      { rpc },
+      { rpc: { "cards.Decks": rpc } },
     );
 
     await router.navigate("/compare");
@@ -881,7 +879,7 @@ test("canonical RPC keys prevent parameter delimiter collisions in Router and St
         }),
       },
     ],
-    { rpc, waitForRpcs: true },
+    { rpc: { "cards.Decks": rpc }, waitForRpcs: true },
   );
 
   // First navigation matches hydrated literal value -> satisfied without network call
@@ -921,16 +919,16 @@ test("createRpcProxy stale tracking suppresses obsolete responses across settle 
         return new Promise((resolve) => resolvers.push(resolve));
       },
     },
-    { registry, latestOnly: true },
+    { registry },
   );
 
   // Call 1 (obsolete), Call 2 (newer) resolves first, Call 3 starts before Call 1 settles
-  const p1 = rpc.Search({ q: "a" });
-  const p2 = rpc.Search({ q: "b" });
+  const p1 = rpc.Search({ q: "a" }, { latestOnly: true });
+  const p2 = rpc.Search({ q: "b" }, { latestOnly: true });
   resolvers[1]("second");
   await p2;
 
-  const p3 = rpc.Search({ q: "c" });
+  const p3 = rpc.Search({ q: "c" }, { latestOnly: true });
   resolvers[2]("third");
   await p3;
 
@@ -939,7 +937,7 @@ test("createRpcProxy stale tracking suppresses obsolete responses across settle 
   await p1;
 
   // After all in-flight calls settled and tracking entry was released, Call 4 delivers normally
-  const p4 = rpc.Search({ q: "d" });
+  const p4 = rpc.Search({ q: "d" }, { latestOnly: true });
   resolvers[3]("fourth");
   await p4;
 
@@ -1526,154 +1524,6 @@ test("hydratePreloaded hydrates inline synchronously on frame 0, then parallel +
   }
 });
 
-test("withPreload wraps RpcTransport one-shot for custom clients", async () => {
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
-  const batchBuf = encodeBinaryBatch([
-    { method: "Posts/GetPost", req: "slug=42", resp: "preloaded-post-42" },
-  ]);
-
-  let resolvePreload;
-  globalThis.window = {
-    __PRELOAD_METHODS__: ["Posts/GetPost"],
-    __PRELOAD__: new Promise((r) => {
-      resolvePreload = () => r(batchBuf);
-    }),
-  };
-
-  const networkCalls = [];
-  const baseTransport = {
-    async request(service, method, data) {
-      networkCalls.push(`${service}/${method}:${dec.decode(data)}`);
-      return enc.encode(`net:${method}:${dec.decode(data)}`);
-    },
-  };
-
-  try {
-    const transport = withPreload(baseTransport);
-
-    // Non-preloaded RPC / mutation bypasses pending /__preload immediately!
-    const mutRes = await transport.request("app.Posts", "CreatePost", enc.encode("new"));
-    assert.equal(dec.decode(mutRes), "net:CreatePost:new");
-    assert.equal(networkCalls.length, 1);
-
-    // Preloaded RPC awaits in-flight /__preload and returns binary bytes one-shot with ZERO network call
-    const p1 = transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
-    resolvePreload();
-    assert.equal(dec.decode(await p1), "preloaded-post-42");
-    assert.equal(networkCalls.length, 1);
-
-    // Second call for same method hits real transport (one-shot consumed!)
-    const p2 = await transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
-    assert.equal(dec.decode(p2), "net:GetPost:slug=42");
-    assert.equal(networkCalls.length, 2);
-
-    // readInlinePreloads works synchronously without StoreRegistry
-    const inlineBuf = encodeBinaryBatch([{ method: "app.Account/GetMe", req: "", resp: "alice" }]);
-    globalThis.window.__PRELOAD_INLINE__ = Buffer.from(inlineBuf).toString("base64");
-    const inline = readInlinePreloads(
-      { "app.Account/GetMe": (b) => dec.decode(b) },
-      { "app.Account/GetMe": (b) => dec.decode(b) },
-    );
-    assert.deepEqual(inline, [{ method: "app.Account/GetMe", request: {}, response: "alice" }]);
-  } finally {
-    delete globalThis.window;
-  }
-});
-
-test("withPreload works in Vite dev mode (without __PRELOAD_METHODS__), preserves unmatched frames, and wakes on abort/timeout", async () => {
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
-
-  // 1. Vite dev mode: __PRELOAD__ present, __PRELOAD_METHODS__ undefined
-  const devBuf = encodeBinaryBatch([
-    { method: "Posts/GetPost", req: "slug=42", resp: "preloaded-42" },
-  ]);
-  globalThis.window = { __PRELOAD__: Promise.resolve(devBuf) };
-  try {
-    const netCalls = [];
-    const transport = withPreload({
-      async request(service, method, data, options) {
-        netCalls.push({ service, method, req: dec.decode(data), timeoutMs: options?.timeoutMs });
-        return enc.encode(`net:${method}:${dec.decode(data)}`);
-      },
-    });
-
-    // Param mismatch first must NOT discard preloaded slug=42 frame
-    const pinned = await transport.request("app.Posts", "GetPost", enc.encode("slug=pinned"));
-    assert.equal(dec.decode(pinned), "net:GetPost:slug=pinned");
-    assert.equal(netCalls.length, 1);
-
-    // Preloaded slug=42 still hits!
-    const post42 = await transport.request("app.Posts", "GetPost", enc.encode("slug=42"));
-    assert.equal(dec.decode(post42), "preloaded-42");
-    assert.equal(netCalls.length, 1);
-
-    // Unrelated method after batch settles goes straight to network
-    const other = await transport.request("app.Users", "GetMe", enc.encode(""));
-    assert.equal(dec.decode(other), "net:GetMe:");
-    assert.equal(netCalls.length, 2);
-  } finally {
-    delete globalThis.window;
-  }
-
-  // 2. Caller abort & timeoutMs wake immediately while __PRELOAD__ is still pending
-  let releaseBatch;
-  const neverSettles = new Promise((resolve) => {
-    releaseBatch = resolve;
-  });
-  globalThis.window = {
-    __PRELOAD_METHODS__: ["Posts/Slow"],
-    __PRELOAD__: neverSettles,
-  };
-  try {
-    const transport = withPreload({
-      async request() {
-        return enc.encode("net");
-      },
-    });
-
-    // Caller AbortSignal wakes immediately
-    const ac = new AbortController();
-    const t0 = Date.now();
-    setTimeout(() => ac.abort(new Error("user-cancelled")), 15);
-    await assert.rejects(
-      () => transport.request("app.Posts", "Slow", enc.encode(""), { signal: ac.signal }),
-      /user-cancelled/,
-    );
-    assert.ok(Date.now() - t0 < 150, "abort should wake immediately without waiting on __PRELOAD__");
-
-    // Caller timeoutMs wakes immediately
-    const t1 = Date.now();
-    await assert.rejects(
-      () => transport.request("app.Posts", "Slow", enc.encode(""), { timeoutMs: 25 }),
-      (err) => err?.name === "TimeoutError",
-    );
-    assert.ok(Date.now() - t1 < 150, "timeoutMs should wake immediately without waiting on __PRELOAD__");
-
-    // Inherited default timeoutMs from createRpcTransport wakes immediately when per-call timeoutMs is omitted
-    globalThis.window.__PRELOAD_METHODS__ = ["Posts/Slow"];
-    globalThis.window.__PRELOAD__ = neverSettles;
-    const rpcT = withPreload(
-      createRpcTransport({
-        url: "/rpc",
-        timeoutMs: 25,
-        fetch: async () => new Response(enc.encode("net"), { status: 200 }),
-      }),
-    );
-    const t2 = Date.now();
-    await assert.rejects(
-      () => rpcT.request("app.Posts", "Slow", enc.encode("")),
-      (err) => err?.name === "TimeoutError",
-    );
-    assert.ok(Date.now() - t2 < 150, "transport default timeoutMs should wake while __PRELOAD__ is pending");
-
-    releaseBatch(null);
-  } finally {
-    delete globalThis.window;
-  }
-});
-
 test("hydratePreloaded decodes binary batch zero-copy and clears global", async () => {
   const decode = (bytes) => Buffer.from(bytes).toString("utf8");
   const buf = encodeBinaryBatch([
@@ -1763,11 +1613,11 @@ test("Router: prefetch joins in-flight RPCs, caches fresh results, respects stal
         factory: ({ slug }) => ({
           kind: "doc",
           slug,
-          rpcs: [{ method: "GetDoc", params: { slug: ":slug" } }],
+          rpcs: [{ method: "Docs/GetDoc", params: { slug: ":slug" } }],
         }),
       },
     ],
-    { windowAPI: w, rpc, staleTimeMs: 5000 },
+    { windowAPI: w, rpc: { Docs: rpc }, staleTimeMs: 5000 },
   );
 
   await router.loadInitial();
@@ -1794,7 +1644,7 @@ test("Router: prefetch joins in-flight RPCs, caches fresh results, respects stal
   assert.equal(router.current().slug, "slow");
 
   // 4. invalidate() clears cachedRpcs so revisit re-fetches
-  router.invalidate("GetDoc");
+  router.invalidate("Docs/GetDoc");
   await router.navigate("/docs/a");
   assert.deepEqual(calls, ["a", "b", "slow", "a"]);
 

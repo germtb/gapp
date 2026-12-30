@@ -18,15 +18,7 @@ func RunCodegen(args []string) error {
 	fs := flag.NewFlagSet("codegen", flag.ContinueOnError)
 	projectFlag := fs.String("project", ".", "Project root directory (reads gapp.json if present)")
 	clientFlag := fs.String("client", "", "Only generate for a specific named client from gapp.json")
-	backendFlag := fs.String("backend", "", "Server language: go or rust (auto-detected if empty)")
 	protoFlag := fs.String("proto", "", "Proto directory or file path")
-	goOutFlag := fs.String("go-out", "", "Go server output directory override")
-	rustOutFlag := fs.String("rust-out", "", "Rust server output directory override")
-	tsOutFlag := fs.String("ts-out", "", "TypeScript client output directory override")
-	swiftOutFlag := fs.String("swift-out", "", "Swift client output directory override")
-	kotlinOutFlag := fs.String("kotlin-out", "", "Kotlin client output directory override")
-	routesDirFlag := fs.String("routes-dir", "", "Routes directory override for preload scanning")
-	preloadOutFlag := fs.String("preload-out", "", "Preload routes output path override")
 	preloadOnlyFlag := fs.Bool("preload-only", false, "Only generate preload routes, skip proto compilation")
 
 	if err := fs.Parse(args); err != nil {
@@ -43,79 +35,14 @@ func RunCodegen(args []string) error {
 	}
 
 	serverLang := layout.Server.Lang
-	if setFlags["backend"] {
-		serverLang = *backendFlag
-	}
 	protoPath := layout.Proto
 	if setFlags["proto"] {
 		protoPath = *protoFlag
 	}
-
 	serverOut := layout.Server.Out
-	if serverLang == "rust" && setFlags["rust-out"] {
-		serverOut = *rustOutFlag
-	} else if serverLang == "go" && setFlags["go-out"] {
-		serverOut = *goOutFlag
-	} else if setFlags["backend"] && *backendFlag != layout.Server.Lang {
-		if serverLang == "rust" {
-			serverOut = filepath.Join(layout.Server.Dir, "src", "generated")
-		} else {
-			serverOut = filepath.Join(layout.Server.Dir, "generated")
-		}
-	}
-
 	preloadOut := layout.Server.PreloadOut
-	if setFlags["preload-out"] {
-		preloadOut = *preloadOutFlag
-	} else if (serverLang == "rust" && setFlags["rust-out"]) || (serverLang == "go" && setFlags["go-out"]) || setFlags["backend"] {
-		if serverLang == "rust" {
-			preloadOut = filepath.Join(serverOut, "preload_routes.rs")
-		} else {
-			preloadOut = filepath.Join(serverOut, "preload_routes.go")
-		}
-	}
 
-	// Build client list applying optional --client / --ts-out / --swift-out CLI overrides
 	clients := append([]resolvedClient(nil), layout.Clients...)
-	if setFlags["ts-out"] {
-		updated := false
-		for i := range clients {
-			if clients[i].Lang == "ts" {
-				clients[i].Out = *tsOutFlag
-				updated = true
-				break
-			}
-		}
-		if !updated {
-			clients = append(clients, resolvedClient{Name: "web", Lang: "ts", Out: *tsOutFlag})
-		}
-	}
-	if setFlags["swift-out"] {
-		updated := false
-		for i := range clients {
-			if clients[i].Lang == "swift" {
-				clients[i].Out = *swiftOutFlag
-				updated = true
-				break
-			}
-		}
-		if !updated {
-			clients = append(clients, resolvedClient{Name: "swift", Lang: "swift", Out: *swiftOutFlag})
-		}
-	}
-	if setFlags["kotlin-out"] {
-		updated := false
-		for i := range clients {
-			if clients[i].Lang == "kotlin" {
-				clients[i].Out = *kotlinOutFlag
-				updated = true
-				break
-			}
-		}
-		if !updated {
-			clients = append(clients, resolvedClient{Name: "kotlin", Lang: "kotlin", Out: *kotlinOutFlag})
-		}
-	}
 	if *clientFlag != "" {
 		var filtered []resolvedClient
 		for _, c := range clients {
@@ -342,14 +269,7 @@ func RunCodegen(args []string) error {
 
 	// Step 4: Scan TypeScript client route directories and emit server preload routes file
 	if preloadOut != "" && *clientFlag == "" {
-		var routeDirs []string
-		if setFlags["routes-dir"] {
-			if *routesDirFlag != "" {
-				routeDirs = []string{*routesDirFlag}
-			}
-		} else {
-			routeDirs = layout.routeDirs()
-		}
+		routeDirs := layout.routeDirs()
 
 		var routes []codegen.RoutePreload
 		var globals []codegen.RpcSpec

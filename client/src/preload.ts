@@ -1,19 +1,9 @@
 import type { StoreRegistry } from "./registry";
-import {
-  TRANSPORT_DEFAULT_TIMEOUT_MS,
-  createDeadlineSignal,
-  makeAbortError,
-  raceWithSignal,
-  shortServiceName,
-  type RpcCallOptions,
-  type RpcTransport,
-} from "./rpcTransport";
 import type { DecodedRpc } from "./store";
 
 declare global {
   interface Window {
     __PRELOAD_INLINE__?: string;
-    __PRELOAD_METHODS__?: string[];
     __PRELOAD__?: Promise<ArrayBuffer | null>;
   }
 }
@@ -121,19 +111,7 @@ function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
-
-/**
- * Synchronously decodes and consumes inline HTML preloads (`window.__PRELOAD_INLINE__`).
- * Useful for seeding any client cache or store before first render.
- */
-export function readInlinePreloads(
+function decodeInline(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
   options?: Omit<HydratePreloadOptions, "router">,
@@ -157,127 +135,6 @@ export function readInlinePreloads(
   }
 }
 
-export type WithPreloadOptions = {
-  /** Default deadline in ms when waiting on `/__preload` (defaults to transport's `timeoutMs` if created via `createRpcTransport`). */
-  timeoutMs?: number;
-};
-
-/**
- * Wraps any `RpcTransport` to consume in-flight parallel `/__preload` binary frames one-shot.
- * Works with any client router, cache, or plain generated service client without requiring StoreRegistry.
- */
-export function withPreload(
-  transport: RpcTransport,
-  preloadOptions?: WithPreloadOptions,
-): RpcTransport {
-  const defaultTimeoutMs =
-    preloadOptions?.timeoutMs ??
-    (transport as { [TRANSPORT_DEFAULT_TIMEOUT_MS]?: number })[
-      TRANSPORT_DEFAULT_TIMEOUT_MS
-    ] ??
-    0;
-  const hasWin = typeof window !== "undefined";
-  const methodsHint = hasWin ? window.__PRELOAD_METHODS__ : undefined;
-  const hasExplicitMethods = Array.isArray(methodsHint);
-  const pendingMethods = new Set<string>(hasExplicitMethods ? methodsHint : []);
-  // In Vite dev mode (gappPreloadPlugin), __PRELOAD__ is injected without __PRELOAD_METHODS__.
-  let unknownMethods = !hasExplicitMethods && hasWin && window.__PRELOAD__ !== undefined;
-  if (hasWin) {
-    delete window.__PRELOAD_METHODS__;
-  }
-
-  let batchPromise: Promise<Map<string, RawPreloadFrame[]>> | null = null;
-  const loadBatch = (): Promise<Map<string, RawPreloadFrame[]>> => {
-    if (!batchPromise) {
-      const pending =
-        typeof window !== "undefined" ? window.__PRELOAD__ : undefined;
-      if (typeof window !== "undefined") {
-        delete window.__PRELOAD__;
-      }
-      batchPromise = pending
-        ? pending
-            .then((buf) => {
-              const byMethod = new Map<string, RawPreloadFrame[]>();
-              if (buf && buf.byteLength > 0) {
-                for (const frame of parseRawFrames(buf)) {
-                  const list = byMethod.get(frame.method);
-                  if (list) list.push(frame);
-                  else byMethod.set(frame.method, [frame]);
-                }
-              }
-              if (unknownMethods) {
-                unknownMethods = false;
-                for (const m of byMethod.keys()) pendingMethods.add(m);
-              }
-              return byMethod;
-            })
-            .catch(() => {
-              unknownMethods = false;
-              return new Map<string, RawPreloadFrame[]>();
-            })
-        : Promise.resolve().then(() => {
-            unknownMethods = false;
-            return new Map<string, RawPreloadFrame[]>();
-          });
-    }
-    return batchPromise;
-  };
-
-  return {
-    async request(
-      service: string,
-      method: string,
-      data: Uint8Array,
-      options?: RpcCallOptions,
-    ): Promise<Uint8Array> {
-      const shortSvc = service ? shortServiceName(service) : "";
-      const fullMethod =
-        shortSvc && !method.includes("/") ? `${shortSvc}/${method}` : method;
-      if (!unknownMethods && !pendingMethods.has(fullMethod)) {
-        return transport.request(service, method, data, options);
-      }
-
-      const timeoutMs =
-        options?.timeoutMs !== undefined ? options.timeoutMs : defaultTimeoutMs;
-      const startMs = timeoutMs > 0 ? Date.now() : 0;
-      const { signal, cleanup } = createDeadlineSignal(options?.signal, timeoutMs);
-      let batch: Map<string, RawPreloadFrame[]>;
-      try {
-        batch = await raceWithSignal(loadBatch(), signal);
-      } finally {
-        cleanup();
-      }
-
-      const entries = batch.get(fullMethod);
-      if (entries && entries.length > 0) {
-        const idx = entries.findIndex((e) => bytesEqual(e.req, data));
-        if (idx !== -1) {
-          const [hit] = entries.splice(idx, 1);
-          if (entries.length === 0) {
-            batch.delete(fullMethod);
-            pendingMethods.delete(fullMethod);
-          }
-          return hit!.resp;
-        }
-      } else {
-        pendingMethods.delete(fullMethod);
-      }
-
-      if (timeoutMs > 0) {
-        const remaining = timeoutMs - (Date.now() - startMs);
-        if (remaining <= 0) {
-          throw makeAbortError("TimeoutError", "The operation timed out.");
-        }
-        return transport.request(service, method, data, {
-          ...options,
-          timeoutMs: remaining,
-        });
-      }
-      return transport.request(service, method, data, options);
-    },
-  };
-}
-
 async function decodeParallel(
   requestDecoders: DecoderMap,
   responseDecoders: DecoderMap,
@@ -287,7 +144,6 @@ async function decodeParallel(
   const pending = window.__PRELOAD__;
   if (!pending) return [];
   delete window.__PRELOAD__;
-  delete window.__PRELOAD_METHODS__;
 
   try {
     const buf = await pending;
@@ -306,9 +162,9 @@ async function decodeParallel(
 }
 
 /**
- * Hydrates server-preloaded RPCs into `registry` in a single call:
- * 1. Synchronously decodes and hydrates inline HTML preloads (`window.__PRELOAD_INLINE__`) before returning.
- * 2. Asynchronously awaits and hydrates parallel `/__preload` entries, then invokes `router.loadInitial()` if provided.
+ * Hydrates server-preloaded RPCs into `registry`:
+ * 1. Synchronously decodes inline HTML preloads (`window.__PRELOAD_INLINE__`) before returning.
+ * 2. Awaits parallel `/__preload` entries, hydrates them into `registry`, and runs `router.loadInitial()`.
  */
 export function hydratePreloaded(
   registry: StoreRegistry,
@@ -316,7 +172,7 @@ export function hydratePreloaded(
   responseDecoders: DecoderMap,
   options?: HydratePreloadOptions,
 ): Promise<DecodedRpc[]> {
-  const inline = readInlinePreloads(requestDecoders, responseDecoders, options);
+  const inline = decodeInline(requestDecoders, responseDecoders, options);
   if (inline.length > 0) {
     registry.hydrate(inline);
   }

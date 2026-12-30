@@ -7,7 +7,6 @@ import {
   createRpcProxy,
   createRpcTransport,
   hydratePreloaded,
-  readInlinePreloads,
   type DecoderMap,
   type HydratePreloadOptions,
   type LoadingTarget,
@@ -53,12 +52,6 @@ export const responseDecoders: DecoderMap = {
   "Docs/GetDoc": (bytes) => DocPage.decode(bytes),
   "Docs/SearchDocs": (bytes) => SearchResponse.decode(bytes),
 };
-
-export function readInline(
-  options?: Omit<HydratePreloadOptions, "router">,
-) {
-  return readInlinePreloads(requestDecoders, responseDecoders, options);
-}
 
 /** Creates an isolated gapp client owning its transport, typed rpc/streams, and store registration. */
 export function createClient(config?: AppClientConfig | RpcTransport) {

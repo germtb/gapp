@@ -609,21 +609,14 @@ export class Router<Metadata> {
   ): { target: Record<string, any>; methodName: string } | null {
     if (!this.rpc) return null;
     const slash = fullMethod.lastIndexOf("/");
-    if (slash !== -1) {
-      const svc = fullMethod.slice(0, slash);
-      const short = fullMethod.slice(slash + 1);
-      const svcClient = this.rpc[svc];
-      if (svcClient && typeof svcClient[short] === "function") {
-        return { target: svcClient, methodName: short };
-      }
-      if (typeof this.rpc[short] === "function") {
-        return { target: this.rpc, methodName: short };
-      }
-      return null;
+    if (slash === -1) return null;
+    const svc = fullMethod.slice(0, slash);
+    const methodName = fullMethod.slice(slash + 1);
+    const svcClient = this.rpc[svc];
+    if (svcClient && typeof svcClient[methodName] === "function") {
+      return { target: svcClient, methodName };
     }
-    return typeof this.rpc[fullMethod] === "function"
-      ? { target: this.rpc, methodName: fullMethod }
-      : null;
+    return null;
   }
 
   private recordCache(key: string, ttlMs: number, commit?: () => void): void {

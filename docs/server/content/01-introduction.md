@@ -2,41 +2,19 @@
 slug: introduction
 title: Introduction
 section: Getting Started
-description: Native UI on every platform, one protobuf core underneath — why gapp exists alongside web full-stack, cross-platform UI, and bare RPC tools.
+description: Architecture overview of gapp — one protobuf schema, one server, native UI and unified RPC stores on every platform.
 ---
 
 # Introduction
 
-**gapp** is a **unified application framework** built on one thesis: **native UI on every platform, one protobuf core underneath.**
+**gapp** keeps native UI and navigation on every platform (React or Vanilla JS on the web, SwiftUI on Apple platforms, Compose on Android and Desktop) while unifying your schema, transport, stores, auth, WebSockets, and web preloading around one `.proto` contract and a gapp server.
 
-Write each client in the UI toolkit that belongs on that platform — React or Vanilla JS on the web, SwiftUI on Apple platforms, Compose on Android and Desktop — while unifying your schema, transport, stores, auth, WebSockets, and web preloading around a single `.proto` contract and a gapp server.
+## How the pieces fit together
 
-## Why gapp
+1. **[Protobuf](/docs/protobuf)**: Define unary and streaming RPCs once in `proto/*.proto`. `gapp codegen` compiles typed server interfaces and client stubs with no `protoc` install.
+2. **Server ([Go](/docs/go), [Rust](/docs/rust), or any language)**: Implements your handlers over `POST /rpc/<Service>/<Method>` and `GET /ws/<Service>/<Method>`, serves static Vite assets, and runs route preloads on `GET /`.
+3. **[Clients](/docs/clients) and [Stores](/docs/stores)**: Every client (`createClient` on Web, `GappClient` on Swift and Kotlin) shares the same per-call options, automatic `isLoading` tracking, and reactive `Store` / `GappStore` dispatch.
+4. **[WebSockets](/docs/websockets)**: Streaming RPCs (`In -> stream Out` and `stream In -> stream Out`) compile to binary-protobuf WebSockets whose incoming frames flow into the same stores.
+5. **[Preloading](/docs/preloading) and [Routing](/docs/routing)** *(Web)*: On initial page load, your server batches route RPCs into a parallel `/__preload` binary stream (or frame-0 inline `<head>` bootstrap) while the browser downloads JS.
 
-Shipping one product across web, mobile, and desktop usually forces a choice between three models:
-
-- **Web full-stack frameworks** (Next.js, Remix, tRPC) assume the browser is your only client. The moment you ship a mobile or desktop app, your architecture splits in two.
-- **Cross-platform UI frameworks** (Flutter, React Native) unify code by replacing native widgets, trading away platform feel and shipping heavy web bundles.
-- **Bare RPC libraries** (gRPC, ConnectRPC) stop at transport pipes, leaving every app to build web cold-load preloading, reactive store updates, WebSocket reconnect lifecycles, and auth cookie plumbing.
-
-gapp takes the middle path: **keep native UI and navigation on every platform, unify the domain RPC core beneath it.**
-
-Design small, composable domain RPCs once in `.proto`. Web clients batch them into one parallel `/__preload` round-trip, while Swift and Kotlin clients call the exact same RPCs through `GappStore`.
-
-## What gapp gives you
-
-1. **One language-agnostic contract**: Define unary RPCs and binary WebSocket messages once in `.proto`. Any language with a Protobuf compiler can implement a gapp server or client via the plain HTTP + Protobuf [Wire Protocol](/docs/wire-protocol), alongside first-party SDKs under **Servers**, **Web**, and **Native**.
-2. **Typed binary WebSockets**: Full-duplex protobuf frames across server, browser, and native apps with header, cookie, or subprotocol auth, handshake and heartbeat deadlines, and jittered reconnects.
-3. **Fast web cold loads**: For web clients, your gapp server serves built Vite assets directly and overlaps binary route preloading (`/__preload`) with JS download — with optional frame-0 inline hydration (`preload: "inline"`) and buffered hover prefetching.
-4. **Minimal, inspectable footprint**: One server handles RPCs, WebSockets, and static assets directly (~12–25 MB RSS on compiled backends), 13 KB gzipped web runtime with zero runtime dependencies, and `gapp call` for JSON CLI inspection of binary endpoints.
-
-> **Note:** This documentation site itself runs on a gapp server + `aidos-ui` — using inline `ListDocs` preloading for the sidebar, parallel binary `/__preload` for each page, and live protobuf `SearchDocs` for `⌘K`.
-
-## Footprint
-
-| Metric | Value |
-|---|---|
-| Shared contract | 1 `.proto` schema across server, web, and native |
-| Web runtime (`@gapp/client` + `@gapp/react`) | **13.0 KB gzipped** (0 runtime dependencies) |
-| Server memory (idle compiled binary) | **~12–25 MB RSS** |
-| Wire encoding | Binary `application/x-protobuf` |
+> This documentation site runs on a gapp server + `aidos-ui` — using inline `Docs/ListDocs` for the sidebar, parallel binary `/__preload` for each page, and live protobuf `Docs/SearchDocs` for `⌘K`.

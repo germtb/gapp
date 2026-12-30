@@ -84,15 +84,7 @@ Add Client Options:
 Codegen Options:
   --project <dir>        Project root directory (reads gapp.json if present)
   --client <name>        Only generate for one named client from gapp.json
-  --backend go|rust      Server language override (auto-detected if omitted)
-  --proto <dir|file>     Proto directory or file (default: proto)
-  --go-out <dir>         Go server output directory override
-  --rust-out <dir>       Rust server output directory override
-  --ts-out <dir>         TypeScript client output directory override
-  --swift-out <dir>      Swift client output directory override
-  --kotlin-out <dir>     Kotlin client output directory override
-  --routes-dir <dir>     Routes directory override for preload scanning
-  --preload-out <path>   Preload routes output path override
+  --proto <dir|file>     Proto directory or file override (default: proto)
   --preload-only         Only regenerate preload routes
 
 Run Options:

@@ -11,8 +11,6 @@ The `kotlin/` Gradle library (`com.github.germtb:gapp` via JitPack) targets **An
 
 ## Installation
 
-Add JitPack to `repositories` and depend on `com.github.germtb:gapp:v0.10.0`:
-
 ```kotlin
 repositories {
     mavenCentral()
@@ -24,35 +22,12 @@ dependencies {
 }
 ```
 
-Or scaffold a Kotlin target alongside your server and other clients:
+Add a `kotlin` entry under `clients` in [`gapp.json`](/docs/configuration) (or run `gapp add client kotlin`). Protobuf message classes compile from `proto/` via Google's `protobuf-gradle-plugin`, while `gapp codegen` emits `GappService.kt`.
 
-```bash
-gapp init myapp --server go --clients react,ios,kotlin
-# Or add to an existing project:
-gapp add client kotlin
-```
+## Platform notes
 
-In [`gapp.json`](/docs/configuration):
+See [Clients](/docs/clients), [Stores](/docs/stores), and [WebSockets](/docs/websockets) for the shared API. Kotlin-specific behavior:
 
-```json
-{
-  "clients": {
-    "kotlin": {
-      "lang": "kotlin",
-      "dir": "kotlin",
-      "out": "kotlin/src/main/kotlin/generated",
-      "package": "com.example.myapp"
-    }
-  }
-}
-```
-
-`gapp codegen` emits `GappService.kt` (unary `suspend fun` methods, `<Service>RpcEvent` sealed interfaces, and typed `GappWebSocket` stream methods). Protobuf message classes compile automatically from `proto/` via Google's `protobuf-gradle-plugin`.
-
-## RPCs, stores, and Compose
-
-`GappClient` and `GappStore` follow the unified cross-platform API documented in [Clients](/docs/clients) and [Stores](/docs/stores):
-
-- **Compose and Coroutines**: `GappStore` exposes a thread-safe `StateFlow<State>` ready for `collectAsState()` in Jetpack Compose and Compose Desktop.
-- **Lazy shared `OkHttpClient`**: `GappClient.defaultHttpClient` is initialized lazily and shared across clients by default, or inject your own `httpClient`.
-- **Foreground reconnect**: Generated streaming methods return a `GappWebSocket` inheriting `GappClient`'s `baseUrl`, `authToken`, and `headers` — call `ws.probe()` on foreground resume or network switch to wake backoff immediately.
+- **Compose and Coroutines**: `GappStore.state` and `GappClient.loading` expose thread-safe `StateFlow`s ready for `collectAsState()` on Android and Compose Desktop.
+- **Lazy shared `OkHttpClient`**: `GappClient.defaultHttpClient` initializes lazily and is shared across clients by default, or inject your own `httpClient`.
+- **Foreground reconnect**: Call `ws.probe()` on foreground resume or network switch to wake reconnect backoff immediately.

@@ -813,7 +813,7 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 	pe := NewPreloadEngine(PreloadEngineConfig{
 		Dispatcher:     d,
 		PreloadTimeout: 30 * time.Millisecond,
-		AllowedMethods: []string{"app.Posts/Get", "app.Slow/Wait", "app.Safe</script>/Ping"},
+		AllowedMethods: []string{"app.Posts/Get", "app.Slow/Wait"},
 		HeadFunc: func(_ *http.Request, _ string, _ map[string]string) PageMeta {
 			return PageMeta{Title: "Only Title"} // empty Description must still emit og:title!
 		},
@@ -827,7 +827,6 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 			},
 			{Pattern: "/slow", Rpcs: []RpcSpec{{Method: "app.Slow/Wait", Inline: true}}},
 			{Pattern: "/slow-parallel", Rpcs: []RpcSpec{{Method: "app.Slow/Wait"}}},
-			{Pattern: "/escape", Rpcs: []RpcSpec{{Method: "app.Safe</script>/Ping"}}},
 		},
 	})
 
@@ -837,18 +836,15 @@ func TestPreloadOgTitlePreloadMethodsAndTimeout(t *testing.T) {
 	if !strings.Contains(htmlBody, `<meta property="og:title" content="Only Title">`) {
 		t.Fatalf("missing og:title when Description empty: %s", htmlBody)
 	}
-	if !strings.Contains(htmlBody, `window.__PRELOAD_METHODS__=["app.Posts/Get"];`) {
-		t.Fatalf("missing or leaked window.__PRELOAD_METHODS__: %s", htmlBody)
-	}
-	if strings.Contains(htmlBody, "app.Blocked/Secret") {
-		t.Fatalf("blocked method leaked into __PRELOAD_METHODS__: %s", htmlBody)
+	if !strings.Contains(htmlBody, `window.__PRELOAD__=fetch(`) {
+		t.Fatalf("missing window.__PRELOAD__: %s", htmlBody)
 	}
 
-	// </script> in method name must be escaped as \u003c
-	wEsc := httptest.NewRecorder()
-	pe.ServeHTML(wEsc, httptest.NewRequest(http.MethodGet, "/escape", nil))
-	if strings.Contains(wEsc.Body.String(), `"app.Safe</script>/Ping"`) {
-		t.Fatalf("unescaped </script> in __PRELOAD_METHODS__: %s", wEsc.Body.String())
+	wPre := httptest.NewRecorder()
+	pe.HandlePreloadEndpoint(wPre, httptest.NewRequest(http.MethodGet, "/__preload?path=/post", nil))
+	entries := decodePreloadBatch(t, wPre.Body.Bytes())
+	if len(entries) != 1 || entries[0].method != "app.Posts/Get" {
+		t.Fatalf("AllowedMethods did not filter /__preload: %+v", entries)
 	}
 
 	start := time.Now()

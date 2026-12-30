@@ -30,15 +30,16 @@ func TestKotlinLiveServerE2E(t *testing.T) {
 	kotlinDir := filepath.Join(root, "kotlin")
 	genOut := filepath.Join(kotlinDir, "src", "test", "kotlin", "dev", "gapp", "testproto")
 
-	// Regenerate GappService.kt using the real gapp CLI so codegen output is compile- and runtime-verified!
-	cg := exec.Command("go", "run", ".", "codegen",
-		"--proto", filepath.Join(kotlinDir, "src", "test", "proto"),
-		"--kotlin-out", genOut,
-		"--client", "kotlin",
-	)
+	// Regenerate GappService.kt using real gapp codegen via gapp.json!
+	cfgDir := t.TempDir()
+	cfgJSON := `{"proto":"` + filepath.Join(kotlinDir, "src", "test", "proto") + `","clients":{"kotlin":{"lang":"kotlin","out":"` + genOut + `"}}}`
+	if err := os.WriteFile(filepath.Join(cfgDir, "gapp.json"), []byte(cfgJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cg := exec.Command("go", "run", ".", "codegen", "--project", cfgDir, "--client", "kotlin")
 	cg.Dir = filepath.Join(root, "cmd", "gapp")
 	if out, err := cg.CombinedOutput(); err != nil {
-		t.Fatalf("gapp codegen --kotlin-out failed: %v\n%s", err, out)
+		t.Fatalf("gapp codegen --client kotlin failed: %v\n%s", err, out)
 	}
 
 	// Start a real Go gapp server speaking the exact test.echo.Echo wire schema

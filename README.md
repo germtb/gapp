@@ -2,17 +2,16 @@
 
 **Unified app framework** — *native UI on every platform, one protobuf core underneath.*
 
-Keep real native UI everywhere (web, iOS, macOS, Android, desktop) unified around a single `.proto` contract, one gapp server, batched binary web preloading without Node SSR, and typed binary WebSockets.
+Keep real native UI everywhere (web, iOS, macOS, Android, desktop) unified around a single `.proto` contract, one gapp server, batched binary web preloading, and typed binary WebSockets.
 
 > Live docs (running on a gapp server): **https://gapp.5-222-32-14.nip.io**
 
 ## Features
 
-- **Single `.proto` contract, zero `protoc` required** — Compiles `proto/` with embedded `protocompile` / `protox` into Go interfaces, Rust Axum/Prost traits (`gapp-build`), TypeScript (`RpcCallOptions`, `createRouter`, `streams`), Swift (`GappCallOptions`, `Identifiable`), and Kotlin (`GappClient`, `GappWebSocket`) over canonical `POST /rpc/<pkg>.<Service>/<Method>` and `GET /ws/<pkg>.<Service>/<Method>`
-- **Batched binary preloading without Node SSR** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`). Works via one-line `hydrate(router)` or transport-level `withPreload(transport)`
-- **Typed binary WebSockets & streaming RPCs** — Codegen'd bidirectional and server-streaming RPCs over full-duplex protobuf WebSockets across Go (`HandleWs`), Rust (`GappApp::ws`), TypeScript (`createRpcWebSocket`), Swift (`GappWebSocket`), and Kotlin (`GappWebSocket`) with header/cookie/subprotocol auth (never `?token=` in URLs), deadlines, and jittered reconnect
-- **Light client-side runtime** — `@gapp/client` (11.2 KB gz, 0 deps) + `@gapp/react` (1.8 KB gz), or bring your own client router/query layer with `withPreload(transport)` + `readInline()`
-- **Production defaults** — Pooled gzip (`gapp.Compress`, WebSocket-safe), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers (including preload cookie forwarding), and `gapp call` CLI inspector
+- **Single `.proto` contract, zero `protoc` required** — Compiles `proto/` with embedded `protocompile` / `protox` into Go interfaces, Rust Axum/Prost traits (`gapp-build`), TypeScript (`createClient`, `createRouter`, `streams`), Swift (`GappClient`, `GappStore`, `Identifiable`), and Kotlin (`GappClient`, `GappStore`, `GappWebSocket`) over `POST /rpc/<Service>/<Method>` and `GET /ws/<Service>/<Method>`
+- **Batched binary web preloading** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`), wired with `hydrate(client, router)`
+- **Unified reactive stores & streaming RPCs** — `Store` / `GappStore` observes both unary RPCs and incoming WebSocket stream frames across Web, Swift (`Observation`), and Kotlin (`StateFlow`), with automatic per-RPC `isLoading` tracking on the client and jittered Fibonacci reconnect
+- **Minimal runtime footprint** — `@gapp/client` + `@gapp/react` (~13 KB gz, 0 runtime deps), pooled gzip (`gapp.Compress`), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers, and `gapp call` CLI inspector
 
 ## Quick Start
 
@@ -58,10 +57,10 @@ myapp/
 | `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, WebSockets, observability, gzip, static assets, auth/cookie helpers |
 | `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`, MSRV 1.88) — wire-identical to Go |
 | `rust/gapp-build/` (`gapp-build` crate) | Single-source `build.rs` Prost integration reading `gapp.json` (0 runtime deps, supports shared model crates) |
-| `swift/` (`Gapp` SPM package) | Swift client (`iOS 16+` / `macOS 13+` / Linux HTTP) — `GappClient`, `GappWebSocket`, end-to-end deadlines |
-| `kotlin/` (`com.github.germtb:gapp`) | Kotlin client (Android / Compose Desktop / JVM 17+ via JitPack) — `GappClient`, `GappWebSocket`, coroutine deadlines |
-| `@gapp/client` | Client runtime — stores, RPC transport (`RpcCallOptions`), router, binary preload, WebSockets (0 runtime deps) |
-| `@gapp/react` | React bindings — `RouterProvider`, `Link`, `RouteView`, `useStore`, `useCurrentRoute`, `useIsNavigating`, router hooks |
+| `swift/` (`Gapp` SPM package) | Swift client (`iOS 17+` / `macOS 14+` / Linux HTTP) — `GappClient`, `GappStore`, `GappWebSocket`, end-to-end deadlines |
+| `kotlin/` (`com.github.germtb:gapp`) | Kotlin client (Android / Compose Desktop / JVM 17+ via JitPack) — `GappClient`, `GappStore`, `GappWebSocket`, coroutine deadlines |
+| `@gapp/client` | Web runtime — `Store`, `Router`, binary preload `hydrate`, RPC transport, WebSockets (0 runtime deps) |
+| `@gapp/react` | React bindings — `RouterProvider`, `Link`, `useStore`, `useIsLoading`, `useCurrentRoute`, `useIsNavigating`, router hooks |
 
 ## Preloading & Global RPCs
 

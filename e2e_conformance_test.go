@@ -58,33 +58,50 @@ func TestCrossLanguageE2EConformance(t *testing.T) {
 	}
 	envWithTools := append(os.Environ(), "PATH="+extraPath)
 
-	// 4. Run real `gapp codegen` for Go + TS (+ Swift when installed) and Rust
+	// 4. Run real `gapp codegen` via gapp.json for Go + TS (+ Swift when installed) and Rust
 	tsGenDir := filepath.Join(tsDir, "src", "generated")
 	goGenDir := filepath.Join(goDir, "generated")
 	rustGenDir := filepath.Join(rustDir, "src", "generated")
 	swiftGenDir := filepath.Join(swiftDir, "Sources", "E2EClient", "Generated")
 
-	goCodegenArgs := []string{
-		"codegen",
-		"--backend", "go",
-		"--proto", protoFile,
-		"--go-out", goGenDir,
-		"--ts-out", tsGenDir,
-		"--routes-dir", filepath.Join(tsDir, "src", "nonexistent-routes"),
+	writeTempCfg := func(cfg map[string]any) string {
+		d := t.TempDir()
+		raw, _ := json.Marshal(cfg)
+		if err := os.WriteFile(filepath.Join(d, "gapp.json"), raw, 0644); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	goClients := map[string]any{
+		"web": map[string]any{
+			"lang":   "ts",
+			"dir":    tsDir,
+			"out":    tsGenDir,
+			"routes": "",
+		},
 	}
 	if hasSwift {
-		goCodegenArgs = append(goCodegenArgs, "--swift-out", swiftGenDir)
+		goClients["swift"] = map[string]any{
+			"lang": "swift",
+			"out":  swiftGenDir,
+		}
 	}
-	runCmd(t, tsDir, envWithTools, gappBin, goCodegenArgs...)
+	goCfgDir := writeTempCfg(map[string]any{
+		"proto":   protoFile,
+		"server":  map[string]any{"lang": "go", "dir": goDir, "out": goGenDir},
+		"clients": goClients,
+	})
+	runCmd(t, tsDir, envWithTools, gappBin, "codegen", "--project", goCfgDir)
 
-	runCmd(t, tsDir, envWithTools, gappBin,
-		"codegen",
-		"--backend", "rust",
-		"--proto", protoFile,
-		"--rust-out", rustGenDir,
-		"--ts-out", tsGenDir,
-		"--routes-dir", filepath.Join(tsDir, "src", "nonexistent-routes"),
-	)
+	rustCfgDir := writeTempCfg(map[string]any{
+		"proto":  protoFile,
+		"server": map[string]any{"lang": "rust", "dir": rustDir, "out": rustGenDir},
+		"clients": map[string]any{
+			"web": map[string]any{"lang": "ts", "dir": tsDir, "out": tsGenDir, "routes": ""},
+		},
+	})
+	runCmd(t, tsDir, envWithTools, gappBin, "codegen", "--project", rustCfgDir)
 
 	// 5. Compile all 4 real targets from generated artifacts
 	goServerBin := filepath.Join(t.TempDir(), "e2e-go-server")

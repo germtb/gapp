@@ -530,7 +530,6 @@ async fn preload_global_inline_and_parallel_overlap() {
     assert!(html_cookie.contains("session=refreshed-alice"), "missing refreshed cookie: {html_cookie}");
     let h_auth = String::from_utf8(axum::body::to_bytes(r_auth.into_body(), 16 * 1024).await.unwrap().to_vec()).unwrap();
     assert!(h_auth.contains("window.__PRELOAD_INLINE__=\""), "{h_auth}");
-    assert!(h_auth.contains(r#"window.__PRELOAD_METHODS__=["cards.Events/HallOfFame"];"#), "{h_auth}");
     assert!(h_auth.contains("window.__PRELOAD__=fetch("), "{h_auth}");
 
     // In-flight /__preload?id=... forwards parallel RPC Set-Cookie
@@ -618,49 +617,42 @@ async fn rpc_response_headers_and_multiple_set_cookies() {
 }
 
 #[tokio::test]
-async fn preload_allowed_methods_filters_and_escapes_preload_methods_js() {
+async fn preload_allowed_methods_filters_preload_execution() {
     let mut d = Dispatcher::new();
     d.handle("app.Posts/Get", |_ctx, _: StrMsg| async {
         Ok(StrMsg { value: "ok".into() })
     });
+    d.handle("app.Blocked/Secret", |_ctx, _: StrMsg| async {
+        Ok(StrMsg { value: "secret".into() })
+    });
     let mut allowed = std::collections::HashSet::new();
     allowed.insert("app.Posts/Get".to_string());
-    allowed.insert("app.Safe</script>/Ping".to_string());
 
     let engine = PreloadEngine::new(PreloadEngineConfig {
         dispatcher: Some(d.into_shared()),
         allowed_methods: Some(allowed),
-        routes: vec![
-            RouteSpec {
-                pattern: "/post".into(),
-                rpcs: vec![
-                    RpcSpec { method: "app.Posts/Get".into(), params: std::collections::HashMap::new(), inline: false },
-                    RpcSpec { method: "app.Blocked/Secret".into(), params: std::collections::HashMap::new(), inline: false },
-                ],
-            },
-            RouteSpec {
-                pattern: "/escape".into(),
-                rpcs: vec![
-                    RpcSpec { method: "app.Safe</script>/Ping".into(), params: std::collections::HashMap::new(), inline: false },
-                ],
-            },
-        ],
+        routes: vec![RouteSpec {
+            pattern: "/post".into(),
+            rpcs: vec![
+                RpcSpec { method: "app.Posts/Get".into(), params: std::collections::HashMap::new(), inline: false },
+                RpcSpec { method: "app.Blocked/Secret".into(), params: std::collections::HashMap::new(), inline: false },
+            ],
+        }],
         ..Default::default()
     });
-    let app = axum::Router::new().fallback({
+    let app = axum::Router::new().route("/__preload", axum::routing::get({
         let e = Arc::clone(&engine);
-        move |req| Arc::clone(&e).serve_html(req)
-    });
+        move |req| Arc::clone(&e).handle_preload_endpoint(req)
+    }));
 
-    let resp = app.clone().oneshot(Request::get("/post").body(Body::empty()).unwrap()).await.unwrap();
-    let html = String::from_utf8(axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
-    assert!(html.contains(r#"window.__PRELOAD_METHODS__=["app.Posts/Get"];"#), "html: {html}");
-    assert!(!html.contains("app.Blocked/Secret"), "blocked method leaked: {html}");
-
-    let resp_esc = app.oneshot(Request::get("/escape").body(Body::empty()).unwrap()).await.unwrap();
-    let html_esc = String::from_utf8(axum::body::to_bytes(resp_esc.into_body(), 64 * 1024).await.unwrap().to_vec()).unwrap();
-    assert!(!html_esc.contains(r#""app.Safe</script>/Ping""#), "unescaped </script>: {html_esc}");
-    assert!(html_esc.contains(r#"\u003c/script\u003e"#), "missing escaped script tag: {html_esc}");
+    let resp = app
+        .oneshot(Request::get("/__preload?path=/post").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bin = axum::body::to_bytes(resp.into_body(), 64 * 1024).await.unwrap();
+    let body = String::from_utf8_lossy(&bin);
+    assert!(body.contains("app.Posts/Get"), "missing allowed method: {body}");
+    assert!(!body.contains("app.Blocked/Secret"), "blocked method leaked: {body}");
 }
 
 #[tokio::test]

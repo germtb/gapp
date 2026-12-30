@@ -6,8 +6,6 @@ export type RpcProxyOptions = {
   registry: StoreRegistry;
   /** Optional proto service name (auto-detected from ts-proto client's `.service` field if omitted). */
   service?: string;
-  /** Drop out-of-order responses for the same method (`true` = all methods, or a Set of method names). */
-  latestOnly?: boolean | Set<string>;
   onError?: (
     error: Error,
     info: { service?: string; method: string; fullMethod: string },
@@ -55,7 +53,7 @@ export function createRpcProxy<T extends object>(
   client: T,
   options: RpcProxyOptions,
 ): T {
-  const { registry, latestOnly = false, onError } = options;
+  const { registry, onError } = options;
   const rawService =
     options.service ??
     (typeof (client as { service?: unknown }).service === "string"
@@ -66,12 +64,6 @@ export function createRpcProxy<T extends object>(
   const wrapped = new Map<string, Function>();
   let nextSeq = 0;
   const activeCalls = new Map<string, { latest: number; count: number }>();
-
-  const shouldDropStale = (method: string, override?: boolean): boolean => {
-    if (override !== undefined) return override;
-    if (typeof latestOnly === "boolean") return latestOnly;
-    return latestOnly.has(method);
-  };
 
   const invoke = async (
     target: T,
@@ -90,8 +82,7 @@ export function createRpcProxy<T extends object>(
     } else {
       activeCalls.set(seqKey, { latest: seq, count: 1 });
     }
-    const dropStale = shouldDropStale(
-      prop,
+    const dropStale = Boolean(
       callOpts?.callOptions?.latestOnly ?? callOpts?.suppressStale,
     );
 

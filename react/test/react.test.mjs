@@ -61,12 +61,14 @@ test("useCurrentRoute and useIsNavigating reflect route and pending state", asyn
       { path: "/", factory: () => ({ title: "Home" }) },
       {
         path: "/next",
-        factory: () => ({ title: "Next", rpcs: [{ method: "Load" }] }),
+        factory: () => ({ title: "Next", rpcs: [{ method: "App/Load" }] }),
       },
     ],
     {
       rpc: {
-        Load: () => new Promise((r) => { resolveRpc = r; }),
+        App: {
+          Load: () => new Promise((r) => { resolveRpc = r; }),
+        },
       },
     },
   );

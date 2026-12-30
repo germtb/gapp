@@ -425,14 +425,14 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	usedIdents := map[string]bool{
 		"Router": true, "Store": true, "StoreRegistry": true,
 		"createRpcProxy": true, "createRpcTransport": true, "createRpcWebSocket": true,
-		"hydratePreloaded": true, "readInlinePreloads": true,
-		"DecoderMap": true, "HydratePreloadOptions": true, "LoadingTarget": true, "Result": true, "Route": true, "RouterOptions": true,
+		"hydratePreloaded": true,
+		"DecoderMap":       true, "HydratePreloadOptions": true, "LoadingTarget": true, "Result": true, "Route": true, "RouterOptions": true,
 		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
 		"RpcWebSocket": true, "RpcWebSocketConfig": true,
 		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppClient": true, "AppRouterOptions": true,
 		"StreamOptions": true, "deriveWsUrl": true, "CLIENT_INTERNAL": true,
 		"createClient": true, "createRouter": true, "hydrate": true,
-		"requestDecoders": true, "responseDecoders": true, "readInline": true,
+		"requestDecoders": true, "responseDecoders": true,
 	}
 
 	for _, fd := range req.ProtoFile {
@@ -561,7 +561,6 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		b.WriteString("  createRpcWebSocket,\n")
 	}
 	b.WriteString("  hydratePreloaded,\n")
-	b.WriteString("  readInlinePreloads,\n")
 	b.WriteString("  type DecoderMap,\n")
 	b.WriteString("  type HydratePreloadOptions,\n")
 	b.WriteString("  type LoadingTarget,\n")
@@ -650,11 +649,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	for _, r := range rpcs {
 		b.WriteString(fmt.Sprintf("  %q: (bytes) => %s.decode(bytes),\n", r.qualified, r.respType))
 	}
-	b.WriteString("};\n\nexport function readInline(\n")
-	b.WriteString("  options?: Omit<HydratePreloadOptions, \"router\">,\n")
-	b.WriteString(") {\n")
-	b.WriteString("  return readInlinePreloads(requestDecoders, responseDecoders, options);\n")
-	b.WriteString("}\n")
+	b.WriteString("};\n")
 
 	if len(streamServices) > 0 {
 		b.WriteString("\nfunction deriveWsUrl(rpcUrl: string | (() => string), qualifiedMethod: string): string {\n")

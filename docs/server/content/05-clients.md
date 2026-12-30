@@ -165,4 +165,74 @@ fun SaveButton(client: GappClient, tasks: TasksClient) {
 - **Single end-to-end deadline**: Timeouts cover async `authToken` / `headers`, network I/O, and response decoding — settling immediately on timeout or cancellation.
 - **Server deadline propagation**: Clients with an active timeout send `Gapp-Timeout-Ms` so servers cancel slow work if the client's budget expires (without overriding explicit caller headers).
 - **Cancellation vs timeouts**: Explicit caller cancellation (`AbortError`, `CancellationError`, `CancellationException`) is suppressed from [Stores](/docs/stores); timeouts (`TimeoutError`, `URLError.timedOut`, `TimeoutCancellationException`) and structured server errors (`RpcError`, `GappRpcError`, `GappRpcException`) propagate to stores so loading states recover cleanly.
-- **Typed error codes**: All clients decode structured JSON error envelopes (`VALIDATION_ERROR`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `ALREADY_EXISTS`, `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`) with optional `details` maps. See [Wire Protocol](/docs/wire-protocol).
+- **Typed error codes**: All clients decode structured JSON error envelopes (`VALIDATION_ERROR`, `UNAUTHENTICATED`, `PERMISSION_DENIED`, `NOT_FOUND`, `ALREADY_EXISTS`, `RATE_LIMITED`, `UNAVAILABLE`, `INTERNAL`) with optional field-keyed `details` maps. See [Wire Protocol](/docs/wire-protocol).
+
+## Field validation errors
+
+Return field-keyed `details` from your handler and render them directly on each client:
+
+### Go
+
+```go
+if strings.TrimSpace(req.Title) == "" {
+	return nil, gapp.ErrValidation("invalid task").WithDetails(map[string]string{
+		"title": "Title is required",
+	})
+}
+```
+
+### Rust
+
+```rust
+if req.title.trim().is_empty() {
+    return Err(
+        RpcError::validation("invalid task").with_details([("title", "Title is required")]),
+    );
+}
+```
+
+### Web
+
+```ts
+try {
+  await client.rpc.Tasks.CreateTask({ title });
+} catch (err) {
+  if (err instanceof RpcError && err.code === "VALIDATION_ERROR") {
+    setFieldErrors(err.details ?? {});
+  }
+}
+```
+
+### Swift
+
+```swift
+do {
+    _ = try await tasks.createTask(.with { $0.title = title })
+} catch let err as GappRpcError where err.code == .validationError {
+    titleError = err.details["title"] ?? err.message
+}
+```
+
+### Kotlin
+
+```kotlin
+try {
+    tasks.createTask(CreateTaskRequest.newBuilder().setTitle(title).build())
+} catch (err: GappRpcException) {
+    if (err.code == GappErrorCode.VALIDATION_ERROR) {
+        titleError = err.details["title"] ?: err.message
+    }
+}
+```
+
+## Testing
+
+Server handlers are plain typed Go methods or Rust `async fn`s that can be called directly in unit tests. On Web, pass a mock transport into `createClient(...)` for isolated store and router tests:
+
+```ts
+const testClient = createClient({
+  request: async () => TaskList.encode({ tasks: [] }).finish(),
+});
+const store = testClient.register(new TaskStore({ tasks: [] }, testClient.rpc.Tasks));
+const router = createRouter([tasksRoute], { client: testClient });
+```

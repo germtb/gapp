@@ -339,7 +339,6 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		"export const requestDecoders: DecoderMap",
 		"export const responseDecoders: DecoderMap",
 		"export function createRouter<Metadata>(",
-		"export function readInline(",
 		"export function hydrate(",
 		"register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),",
 		"isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),",

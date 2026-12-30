@@ -11,33 +11,13 @@ The `Gapp` SwiftPM package targets **iOS 17+**, **macOS 14+**, and **Linux** (HT
 
 ## Installation
 
-Add `https://github.com/germtb/gapp` (`v0.10.0`) in SwiftPM or XcodeGen, and configure a Swift client in [`gapp.json`](/docs/configuration):
+Add `https://github.com/germtb/gapp` (`v0.10.0`) in SwiftPM or XcodeGen (or scaffold with `gapp add client ios` — see [`gapp.json`](/docs/configuration)).
 
-```json
-{
-  "clients": {
-    "ios": {
-      "lang": "swift",
-      "dir": "ios",
-      "out": "ios/Sources/App/Generated"
-    }
-  }
-}
-```
+## Platform notes
 
-Or scaffold a SwiftUI target directly:
+See [Clients](/docs/clients), [Stores](/docs/stores), and [WebSockets](/docs/websockets) for the shared API. Swift-specific behavior:
 
-```bash
-gapp init myapp --server go --clients react,ios
-# Or add to an existing project:
-gapp add client ios
-```
-
-## RPCs, stores, and SwiftUI
-
-`GappClient` and `GappStore` follow the unified cross-platform API documented in [Clients](/docs/clients) and [Stores](/docs/stores):
-
-- **SwiftUI Observation**: `GappStore` is `@MainActor` and conforms to `Observation.Observable`, so views track `taskStore.state` directly and ignore unrelated services.
-- **Automatic `Identifiable`**: Generated `GappService.swift` conforms messages with scalar `id` fields to `Identifiable` (custom fields configurable via `identityFields` in `gapp.json`), respects `option swift_prefix`, and matches `protoc-gen-swift`'s `Visibility=Public|Internal|Package`.
+- **SwiftUI Observation**: `GappClient` and `GappStore` conform to `Observation.Observable`, so views track `taskStore.state` and `tasks.isLoading(.createTask)` directly and ignore unrelated services.
+- **Automatic `Identifiable`**: Generated `GappService.swift` conforms messages with scalar `id` fields to `Identifiable` (custom fields via `identityFields` in `gapp.json`), respects `option swift_prefix`, and matches `protoc-gen-swift`'s `Visibility=Public|Internal|Package`.
 - **Wall-clock deadlines**: Both `GappClient` and `GappWebSocket` enforce end-to-end deadlines across async `authToken` / `headers` callbacks and network I/O.
 - **Server-first WebSocket frames**: `GappWebSocket` handles unsolicited binary frames sent immediately after HTTP `101` open.

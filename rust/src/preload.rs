@@ -101,7 +101,6 @@ struct CompiledRoute {
     segments: Vec<CompiledSegment>,
     inline_rpcs: Vec<RpcSpec>,
     parallel_rpcs: Vec<RpcSpec>,
-    parallel_methods_js: Vec<u8>,
 }
 
 #[derive(Clone, Default)]
@@ -126,7 +125,6 @@ pub struct PreloadEngine {
     routes: Vec<CompiledRoute>,
     global_inline: Vec<RpcSpec>,
     global_parallel: Vec<RpcSpec>,
-    global_methods_js: Vec<u8>,
     dispatcher: Option<Arc<Dispatcher>>,
     build_request: Option<BuildRequestFn>,
     head_func: Option<HeadFn>,
@@ -184,7 +182,6 @@ impl PreloadEngine {
         } else {
             config.preload_timeout
         };
-        let global_methods_js = build_preload_methods_js(&global_parallel);
 
         let mut sorted = config.routes;
         sorted.sort_by(compare_route_spec);
@@ -197,7 +194,6 @@ impl PreloadEngine {
             routes,
             global_inline,
             global_parallel,
-            global_methods_js,
             dispatcher: config.dispatcher,
             build_request: config.build_request,
             head_func: config.head_func,
@@ -235,17 +231,17 @@ impl PreloadEngine {
             StatusCode::OK
         };
 
-        let (inline_specs, parallel_specs, parallel_methods_js): (&[RpcSpec], &[RpcSpec], &[u8]) =
+        let (inline_specs, parallel_specs): (&[RpcSpec], &[RpcSpec]) =
             if self.dispatcher.is_some() {
                 if let Some((r, _)) = &matched {
-                    (&r.inline_rpcs, &r.parallel_rpcs, &r.parallel_methods_js)
+                    (&r.inline_rpcs, &r.parallel_rpcs)
                 } else if self.routes.is_empty() {
-                    (&self.global_inline, &self.global_parallel, &self.global_methods_js)
+                    (&self.global_inline, &self.global_parallel)
                 } else {
-                    (&[], &[], &[])
+                    (&[], &[])
                 }
             } else {
-                (&[], &[], &[])
+                (&[], &[])
             };
 
         if inline_specs.is_empty() && parallel_specs.is_empty() && self.head_func.is_none() {
@@ -293,7 +289,6 @@ impl PreloadEngine {
             self.head_prefix.len()
                 + self.head_suffix.len()
                 + inline_b64.as_ref().map_or(0, String::len)
-                + parallel_methods_js.len()
                 + 256,
         );
         if let Some(head_fn) = &self.head_func {
@@ -319,9 +314,7 @@ impl PreloadEngine {
                 format!("{path}?{raw_query}")
             };
             let escaped = query_escape(&full_path);
-            buf.extend_from_slice(b"<script>");
-            buf.extend_from_slice(parallel_methods_js);
-            buf.extend_from_slice(br#"window.__PRELOAD__=fetch("/__preload?"#);
+            buf.extend_from_slice(br#"<script>window.__PRELOAD__=fetch("/__preload?"#);
             if let Some(tok) = preload_id {
                 buf.extend_from_slice(b"id=");
                 buf.extend_from_slice(tok.as_bytes());
@@ -733,40 +726,6 @@ fn append_page_meta(dst: &mut Vec<u8>, prefix: &[u8], meta: &PageMeta) {
     }
 }
 
-fn build_preload_methods_js(specs: &[RpcSpec]) -> Vec<u8> {
-    if specs.is_empty() {
-        return Vec::new();
-    }
-    let mut out = String::from("window.__PRELOAD_METHODS__=[");
-    let mut seen = HashSet::with_capacity(specs.len());
-    let mut first = true;
-    for s in specs {
-        if !seen.insert(s.method.as_str()) {
-            continue;
-        }
-        if !first {
-            out.push(',');
-        }
-        first = false;
-        out.push('"');
-        for ch in s.method.chars() {
-            match ch {
-                '\\' => out.push_str(r"\\"),
-                '"' => out.push_str(r#"\""#),
-                '<' => out.push_str(r"\u003c"),
-                '>' => out.push_str(r"\u003e"),
-                '&' => out.push_str(r"\u0026"),
-                '\n' => out.push_str(r"\n"),
-                '\r' => out.push_str(r"\r"),
-                _ => out.push(ch),
-            }
-        }
-        out.push('"');
-    }
-    out.push_str("];");
-    out.into_bytes()
-}
-
 fn compile_route(
     spec: RouteSpec,
     global_inline: &[RpcSpec],
@@ -809,13 +768,11 @@ fn compile_route(
             parallel_rpcs.push(r.clone());
         }
     }
-    let parallel_methods_js = build_preload_methods_js(&parallel_rpcs);
     CompiledRoute {
         spec,
         segments,
         inline_rpcs,
         parallel_rpcs,
-        parallel_methods_js,
     }
 }
 

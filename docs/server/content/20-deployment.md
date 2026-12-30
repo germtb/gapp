@@ -46,6 +46,33 @@ Load balancing is completely external (Cloudflare, Caddy, AWS ALB, Fly.io, nginx
 - **WebSockets `/ws/*`**: Standard L7 proxies pin each upgraded connection automatically. For cross-replica broadcasts, use Redis / NATS / Postgres `LISTEN` in your handler.
 - **Caching**: `/assets/*` sends `Cache-Control: public, max-age=31536000, immutable` (edge-cacheable). HTML and `/__preload` send `Cache-Control: no-store` so authenticated data is never cached across visitors. Ensure SSL/redirect rules don't `301`/`302` redirect `/rpc/*` requests.
 
+## CORS for split origins
+
+When your web app and gapp server run on different origins (`app.example.com` → `api.example.com`), pass the same `CORSConfig` to both `Dispatcher` and `WsConfig`, and pass `url: "https://api.example.com/rpc"` (plus `credentials: "include"` for cross-origin cookies) to `createClient()`:
+
+### Go
+
+```go
+cors := gapp.CORSConfig{
+	AllowedOrigins: []string{"https://app.example.com"},
+	ExposedHeaders: []string{"X-Request-ID"},
+}
+d := gapp.NewDispatcher(gapp.WithCORS(cors))
+wsCfg := gapp.WsConfig{CORS: &cors, Auth: verifyWs}
+```
+
+### Rust
+
+```rust
+let cors = gapp::CorsConfig {
+    allowed_origins: vec!["https://app.example.com".into()],
+    exposed_headers: vec!["X-Request-ID".into()],
+    ..Default::default()
+};
+let mut d = Dispatcher::new().with_cors(cors.clone());
+let ws_cfg = gapp::WsConfig::default().with_cors(cors).with_auth(verify_ws);
+```
+
 ## Health checks
 
 - Mount `/health` returning `200 {"status":"ok"}` for container and load-balancer checks.
