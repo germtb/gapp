@@ -138,3 +138,84 @@ val taskStore = client.register(TaskStore())
 ```
 
 For multi-service stores on Swift or Kotlin, pass raw `GappRpcEvent` as the `Event` type (`RawGappRpcEventParser` in Kotlin).
+
+## Streaming events
+
+Streaming RPCs arrive in the same `reduceRpc` hook as unary RPCs. Match the streaming RPC method first, then switch on the message's `oneof` event variant:
+
+```protobuf
+message RoomEvent {
+  oneof payload {
+    ChatMessage posted = 1;
+    string deleted_id = 2;
+  }
+}
+```
+
+### Web
+
+```ts
+class ChatStore extends Store<ChatState, ChatRpcEvent> {
+  reduceRpc(state: ChatState, ev: ChatRpcEvent): ChatState {
+    if (!ev.result.ok) return state;
+    if (ev.method === "ListMessages") {
+      return { ...state, messages: ev.result.value.messages };
+    }
+    if (ev.method === "Watch") {
+      const msg = ev.result.value;
+      if (msg.posted) return { ...state, messages: [...state.messages, msg.posted] };
+      if (msg.deletedId) {
+        return { ...state, messages: state.messages.filter((m) => m.id !== msg.deletedId) };
+      }
+    }
+    return state;
+  }
+}
+```
+
+### Swift
+
+```swift
+final class ChatStore: GappStore<ChatState, ChatRpcEvent, Never> {
+    override func reduceRpc(_ state: ChatState, _ event: ChatRpcEvent) -> ChatState {
+        var next = state
+        switch event {
+        case .listMessages(_, .success(let res)):
+            next.messages = res.messages
+        case .watch(let ev):
+            switch ev.payload {
+            case .posted(let msg):
+                next.messages.append(msg)
+            case .deletedID(let id):
+                next.messages.removeAll { $0.id == id }
+            case nil:
+                break
+            }
+        default:
+            break
+        }
+        return next
+    }
+}
+```
+
+### Kotlin
+
+```kotlin
+class ChatStore : GappStore<ChatState, ChatRpcEvent, Nothing>(ChatState(), ChatRpcEvent) {
+    override fun reduceRpc(state: ChatState, event: ChatRpcEvent): ChatState = when (event) {
+        is ChatRpcEvent.ListMessages -> event.result.fold(
+            onSuccess = { state.copy(messages = it.messagesList) },
+            onFailure = { state },
+        )
+        is ChatRpcEvent.Watch -> when (event.message.payloadCase) {
+            RoomEvent.PayloadCase.POSTED ->
+                state.copy(messages = state.messages + event.message.posted)
+            RoomEvent.PayloadCase.DELETED_ID ->
+                state.copy(messages = state.messages.filterNot { it.id == event.message.deletedId })
+            else -> state
+        }
+        else -> state
+    }
+}
+```
