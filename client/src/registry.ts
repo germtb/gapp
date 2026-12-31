@@ -8,6 +8,8 @@ export type LoadingTarget<Method extends string = string> =
   | ((...args: any[]) => any)
   | Record<string, any>;
 
+export type LoadingRequestOf<T> = T extends (req: infer R, ...rest: any[]) => any ? R : unknown;
+
 type RegisteredStore = {
   applyRpc(event: any): void;
   applyRpcBatch(events: any[]): void;
@@ -35,8 +37,10 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   private stores = new Set<RegisteredStore>();
   private hydratedMethods = new Set<string>();
   private hydratedKeys = new Map<string, RpcEvent>();
+  private dispatchedKeys = new Set<string>();
   private hydratedReplay: Array<{ fullMethod: string; event: RpcEvent }> = [];
-  private pendingCounts = new Map<string, number>();
+  private pendingRequests = new Map<string, Map<number, unknown>>();
+  private nextPendingId = 0;
   private loadingListeners = createCallbackSet<void>();
 
   register<S extends RegisteredStore>(store: S): S {
@@ -57,14 +61,20 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   }
 
   dispatchRpc(event: RpcEvent): void {
-    // Drop superseded initial preload entries so late stores never replay stale data after a live RPC
-    if (this.hydratedReplay.length > 0 && event && typeof event === "object") {
-      const ev = event as { fullMethod?: string; method?: string };
+    // Track live dispatched keys (so `once: true` declarations satisfied during `beforeInitialLoad` aren't re-fetched)
+    // and drop superseded initial preload entries so late stores never replay stale data after a live RPC.
+    if (event && typeof event === "object") {
+      const ev = event as { fullMethod?: string; method?: string; request?: unknown; result?: { ok?: boolean } };
       const key = ev.fullMethod ?? ev.method;
       if (key) {
-        this.hydratedReplay = this.hydratedReplay.filter(
-          (e) => !matchesRpcMethod(e.fullMethod, key),
-        );
+        if (ev.result?.ok) {
+          this.dispatchedKeys.add(canonicalRpcKey(key, ev.request ?? {}));
+        }
+        if (this.hydratedReplay.length > 0) {
+          this.hydratedReplay = this.hydratedReplay.filter(
+            (e) => !matchesRpcMethod(e.fullMethod, key),
+          );
+        }
       }
     }
     for (const store of this.stores) {
@@ -85,47 +95,67 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   }
 
   /** @internal */
-  startLoading(fullMethod: string): void {
-    const prev = this.pendingCounts.get(fullMethod) ?? 0;
-    this.pendingCounts.set(fullMethod, prev + 1);
-    if (prev === 0) {
-      this.loadingListeners.call();
+  startLoading(fullMethod: string, request?: unknown): number {
+    const id = ++this.nextPendingId;
+    let bucket = this.pendingRequests.get(fullMethod);
+    if (!bucket) {
+      bucket = new Map();
+      this.pendingRequests.set(fullMethod, bucket);
     }
+    bucket.set(id, request);
+    this.loadingListeners.call();
+    return id;
   }
 
   /** @internal */
-  endLoading(fullMethod: string): void {
-    const prev = this.pendingCounts.get(fullMethod) ?? 0;
-    if (prev <= 1) {
-      if (this.pendingCounts.delete(fullMethod)) {
-        this.loadingListeners.call();
-      }
-    } else {
-      this.pendingCounts.set(fullMethod, prev - 1);
+  endLoading(fullMethod: string, id: number): void {
+    const bucket = this.pendingRequests.get(fullMethod);
+    if (!bucket || !bucket.delete(id)) return;
+    if (bucket.size === 0) {
+      this.pendingRequests.delete(fullMethod);
     }
+    this.loadingListeners.call();
   }
 
-  isLoading(target?: LoadingTarget): boolean {
-    if (target === undefined) return this.pendingCounts.size > 0;
+  isLoading<T extends LoadingTarget>(
+    target?: T,
+    predicate?: (request: LoadingRequestOf<T>) => boolean,
+  ): boolean {
+    const matchesBucket = (bucket: Map<number, unknown> | undefined): boolean => {
+      if (!bucket || bucket.size === 0) return false;
+      if (!predicate) return true;
+      for (const req of bucket.values()) {
+        if (predicate(req as LoadingRequestOf<T>)) return true;
+      }
+      return false;
+    };
+
+    if (target === undefined) {
+      if (!predicate) return this.pendingRequests.size > 0;
+      for (const bucket of this.pendingRequests.values()) {
+        if (matchesBucket(bucket)) return true;
+      }
+      return false;
+    }
     if (typeof target === "function") {
       const m = (target as unknown as Record<symbol, unknown>)[GAPP_METHOD];
-      return typeof m === "string" && (this.pendingCounts.get(m) ?? 0) > 0;
+      return typeof m === "string" && matchesBucket(this.pendingRequests.get(m));
     }
     if (typeof target === "object" && target !== null) {
       const svc = (target as unknown as Record<symbol, unknown>)[GAPP_SERVICE];
       if (typeof svc === "string") {
         const prefix = svc + "/";
-        for (const k of this.pendingCounts.keys()) {
-          if (k.startsWith(prefix)) return true;
+        for (const [k, bucket] of this.pendingRequests) {
+          if (k.startsWith(prefix) && matchesBucket(bucket)) return true;
         }
       }
       return false;
     }
     if (typeof target === "string") {
-      if (target.includes("/")) return (this.pendingCounts.get(target) ?? 0) > 0;
+      if (target.includes("/")) return matchesBucket(this.pendingRequests.get(target));
       const prefix = target + "/";
-      for (const k of this.pendingCounts.keys()) {
-        if (k === target || k.startsWith(prefix)) return true;
+      for (const [k, bucket] of this.pendingRequests) {
+        if ((k === target || k.startsWith(prefix)) && matchesBucket(bucket)) return true;
       }
     }
     return false;
@@ -134,6 +164,10 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
   subscribeLoading = (callback: () => void): (() => void) => {
     return this.loadingListeners.add(callback);
   };
+
+  wasDispatched(method: string, request?: unknown): boolean {
+    return this.dispatchedKeys.has(canonicalRpcKey(method, request ?? {}));
+  }
 
   hydrate(decoded: DecodedRpc[]): void {
     if (decoded.length === 0) return;
@@ -189,6 +223,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     if (!method) {
       this.hydratedMethods.clear();
       this.hydratedKeys.clear();
+      this.dispatchedKeys.clear();
       this.hydratedReplay.length = 0;
       return;
     }
@@ -197,6 +232,9 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     }
     for (const k of Array.from(this.hydratedKeys.keys())) {
       if (matchesRpcMethod(k, method)) this.hydratedKeys.delete(k);
+    }
+    for (const k of Array.from(this.dispatchedKeys)) {
+      if (matchesRpcMethod(k, method)) this.dispatchedKeys.delete(k);
     }
     this.hydratedReplay = this.hydratedReplay.filter(
       (e) => !matchesRpcMethod(e.fullMethod, method),

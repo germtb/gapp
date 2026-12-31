@@ -23,6 +23,7 @@ go install github.com/germtb/gapp/cmd/gapp@v0.10.0
 | `gapp run [path]` | Run server + web client dev server + file watchers (`-p`/`--port`, `--client`) |
 | `gapp build [path]` | Build production server binary + web assets (`-o`, `--client`) |
 | `gapp call <url> <Service/Method> [json]` | Invoke any binary protobuf RPC with JSON input/output (`--project`, `--proto`, `-H`) |
+| `gapp doctor` | Validate `gapp.json`, toolchains, preload methods, generated file staleness, and runtime version alignment (`--project`) |
 
 ## Examples
 

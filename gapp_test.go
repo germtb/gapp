@@ -920,4 +920,31 @@ func TestUnavailableDeadlineAndCORSDefaults(t *testing.T) {
 	if wSlow.Code != http.StatusServiceUnavailable || !strings.Contains(wSlow.Body.String(), `"UNAVAILABLE"`) {
 		t.Fatalf("Slow deadline: code=%d body=%s", wSlow.Code, wSlow.Body.String())
 	}
+
+	// 4. RpcSourceFromContext / IsPreload distinguishes HTTP vs Preload
+	Handle(d, "app.Svc/Source", func(ctx context.Context, _ *wrapperspb.StringValue) (*wrapperspb.StringValue, error) {
+		if IsPreload(ctx) {
+			return wrapperspb.String("preload"), nil
+		}
+		return wrapperspb.String(RpcSourceFromContext(ctx).String()), nil
+	})
+	wSrc := httptest.NewRecorder()
+	d.ServeHTTP(wSrc, newRpcReq("/rpc/app.Svc/Source", nil))
+	var httpSrc wrapperspb.StringValue
+	_ = proto.Unmarshal(wSrc.Body.Bytes(), &httpSrc)
+	if httpSrc.Value != "http" {
+		t.Fatalf("HTTP source = %q, want http", httpSrc.Value)
+	}
+	pe := NewPreloadEngine(PreloadEngineConfig{
+		Dispatcher: d,
+		Routes:     []RouteSpec{{Pattern: "/src", Rpcs: []RpcSpec{{Method: "app.Svc/Source"}}}},
+	})
+	wPreSrc := httptest.NewRecorder()
+	pe.HandlePreloadEndpoint(wPreSrc, httptest.NewRequest(http.MethodGet, "/__preload?path=/src", nil))
+	entries := decodePreloadBatch(t, wPreSrc.Body.Bytes())
+	var preSrc wrapperspb.StringValue
+	_ = proto.Unmarshal(entries[0].resp, &preSrc)
+	if preSrc.Value != "preload" {
+		t.Fatalf("Preload source = %q, want preload", preSrc.Value)
+	}
 }

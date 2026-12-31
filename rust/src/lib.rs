@@ -7,7 +7,6 @@ pub mod ws;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::Router;
 use axum::body::Body;
 use axum::extract::Request;
 use axum::response::Response;
@@ -18,6 +17,7 @@ use tower::ServiceExt;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 
+pub use axum::Router;
 pub use auth::{
     async_auth_middleware, auth_middleware, auth_token, bearer_token, has_auth_token,
     insert_auth_token, require_auth,

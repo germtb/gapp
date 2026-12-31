@@ -176,11 +176,17 @@ class GappClientTest {
 
             val slowApi = EchoClient(slowClient)
             val cancelJob = launch {
-                slowApi.say(options = GappCallOptions(timeoutMs = 5_000))
+                slowApi.say(
+                    request = EchoMsg.newBuilder().setText("target-1").build(),
+                    options = GappCallOptions(timeoutMs = 5_000),
+                )
             }
             delay(20)
             assertTrue(slowApi.isLoading(EchoClient.Method.Say))
+            assertTrue(slowApi.isLoading(EchoClient.Method.Say) { it.text == "target-1" })
+            assertFalse(slowApi.isLoading(EchoClient.Method.Say) { it.text == "other" })
             assertTrue(EchoClient.Method.Say in slowClient.loading.value)
+            assertTrue(slowClient.loading.value.isLoading(EchoClient.Method.Say) { it.text == "target-1" })
             cancelJob.cancel()
             cancelJob.join()
             assertEquals(listOf("TimeoutCancellationException"), slowStore.state.value.errors)
@@ -222,23 +228,22 @@ class GappClientTest {
         val gotWelcome = CompletableDeferred<String>()
         val gotEcho = CompletableDeferred<String>()
         val gotClosed = CompletableDeferred<Int>()
-        lateinit var ws: GappWebSocket<EchoMsg, EchoMsg>
-        ws = api.connect(
+        val ws = api.connect(
             pingIntervalMs = 5_000L,
             maxReconnectAttempts = 1,
             onOpen = { socket, _ ->
                 socket.send(EchoMsg.newBuilder().setText("ping-kt").build())
             },
-            onMessage = { msg ->
+            onMessage = { socket, msg ->
                 when {
                     msg.text.startsWith("welcome:") -> gotWelcome.complete(msg.text)
                     msg.text.startsWith("echo:") -> {
                         gotEcho.complete(msg.text)
-                        ws.send(EchoMsg.newBuilder().setText("kick").build())
+                        socket.send(EchoMsg.newBuilder().setText("kick").build())
                     }
                 }
             },
-            onClose = { code, _ -> gotClosed.complete(code) },
+            onClose = { _, code, _ -> gotClosed.complete(code) },
         )
         ws.connect()
 

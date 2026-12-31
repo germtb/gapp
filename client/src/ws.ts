@@ -38,10 +38,10 @@ export type RpcWebSocketConfig<In, Out> = {
   shouldReconnect?: (info: WsCloseInfo) => boolean;
   /** Invoked each time the socket opens (`reconnected: true` after recovering from a disconnect). */
   onOpen?: (info: { reconnected: boolean; ws: RpcWebSocket<In, Out> }) => void;
-  onMessage?: (message: In) => void;
-  onClose?: (info: WsCloseInfo) => void;
-  onStateChange?: (state: WsState) => void;
-  onError?: (error: Error) => void;
+  onMessage?: (message: In, ws: RpcWebSocket<In, Out>) => void;
+  onClose?: (info: WsCloseInfo & { ws: RpcWebSocket<In, Out> }) => void;
+  onStateChange?: (state: WsState, ws: RpcWebSocket<In, Out>) => void;
+  onError?: (error: Error, ws: RpcWebSocket<In, Out>) => void;
   /** Invoked when the server closes the socket with unauthorized code `4401`. */
   onUnauthorized?: (error: RpcError) => void | Promise<void>;
   /** Optional WebSocket constructor override (defaults to globalThis.WebSocket). */
@@ -49,7 +49,10 @@ export type RpcWebSocketConfig<In, Out> = {
 };
 
 export interface RpcWebSocket<In, Out> {
+  /** Starts a fresh logical connection (`reconnected` resets to `false`). */
   connect(): void;
+  /** Immediately reconnects the current logical session while preserving `reconnected: true` on the next `onOpen`. */
+  reconnect(): void;
   send(message: Out): void;
   close(code?: number, reason?: string): void;
   state(): WsState;
@@ -129,8 +132,8 @@ export function createRpcWebSocket<In, Out>(
 
   const messageSubs = createCallbackSet<In>();
   const stateSubs = createCallbackSet<WsState>();
-  if (config.onMessage) messageSubs.add(config.onMessage);
-  if (config.onStateChange) stateSubs.add(config.onStateChange);
+  if (config.onMessage) messageSubs.add((msg) => config.onMessage!(msg, api));
+  if (config.onStateChange) stateSubs.add((st) => config.onStateChange!(st, api));
 
   let currentState: WsState = "closed";
   let socket: WebSocket | null = null;
@@ -237,7 +240,7 @@ export function createRpcWebSocket<In, Out>(
         }
         const err = new Error("WebSocket handshake timed out");
         err.name = "TimeoutError";
-        config.onError?.(err);
+        config.onError?.(err, api);
         scheduleReconnectOrClose(seq);
       }, handshakeTimeoutMs);
       handshakeTimer = localHandshakeTimer;
@@ -268,7 +271,7 @@ export function createRpcWebSocket<In, Out>(
     } catch (rawErr) {
       clearLocalHandshake();
       if (!isCurrent(seq) || timedOut) return;
-      config.onError?.(toError(rawErr));
+      config.onError?.(toError(rawErr), api);
       scheduleReconnectOrClose(seq);
       return;
     }
@@ -291,14 +294,14 @@ export function createRpcWebSocket<In, Out>(
           const decoded = config.decode(bytes);
           messageSubs.call(decoded);
         } catch (err) {
-          config.onError?.(toError(err));
+          config.onError?.(toError(err), api);
         }
       });
     });
 
     ws.addEventListener("error", () => {
       if (!isCurrent(seq) || socket !== ws || timedOut) return;
-      config.onError?.(new Error("WebSocket connection error"));
+      config.onError?.(new Error("WebSocket connection error"), api);
     });
 
     ws.addEventListener("close", (ev: CloseEvent) => {
@@ -312,7 +315,7 @@ export function createRpcWebSocket<In, Out>(
         reason: typeof ev?.reason === "string" ? ev.reason : "",
         wasClean: Boolean(ev?.wasClean),
       };
-      config.onClose?.(closeInfo);
+      config.onClose?.({ ...closeInfo, ws: api });
       if (closeInfo.code === 4401) {
         void config.onUnauthorized?.(
           new RpcError("UNAUTHENTICATED", closeInfo.reason || "WebSocket unauthorized", 401),
@@ -322,23 +325,31 @@ export function createRpcWebSocket<In, Out>(
     });
   };
 
+  const startConnection = (preserveSession: boolean) => {
+    intentionalClose = false;
+    hasOpenedOnce = preserveSession;
+    attempt = 0;
+    const seq = ++connectSeq;
+    clearTimers();
+    if (socket) {
+      const old = socket;
+      socket = null;
+      try {
+        old.close(1000, "reconnect");
+      } catch {}
+    }
+    bindOnline();
+    setState(preserveSession ? "reconnecting" : "connecting");
+    void openSocket(seq);
+  };
+
   const api: RpcWebSocket<In, Out> = {
     connect() {
-      intentionalClose = false;
-      hasOpenedOnce = false;
-      attempt = 0;
-      const seq = ++connectSeq;
-      clearTimers();
-      if (socket) {
-        const old = socket;
-        socket = null;
-        try {
-          old.close(1000, "reconnect");
-        } catch {}
-      }
-      bindOnline();
-      setState("connecting");
-      void openSocket(seq);
+      startConnection(false);
+    },
+
+    reconnect() {
+      startConnection(true);
     },
 
     send(message: Out) {

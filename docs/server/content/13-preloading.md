@@ -38,28 +38,37 @@ export const router = createRouter(
   ],
   {
     client,
-    // App-wide RPC loaded once, hydrated synchronously on frame 0
-    globalRpcs: [{ method: "Account/GetMe", preload: "inline" }],
+    // App-wide RPC loaded once, hydrated synchronously on frame 0 (never re-run on revalidate)
+    globalRpcs: [{ method: "Account/GetMe", preload: "inline", once: true }],
   },
 );
 ```
 
 ## Hydrating on the client
 
-Call `hydrate(client, router)` once in `main.tsx`, right before mounting your UI:
+Call `hydrate(client, router)` once in `main.tsx`, right before mounting your UI. Use `beforeInitialLoad` when startup needs a one-time bootstrap step (such as creating a guest session via `POST`) between preload hydration and `router.loadInitial()`:
 
 ```tsx
 import { client } from "./client";
 import { hydrate } from "./generated/preload";
 import { router } from "./routes";
 
-hydrate(client, router);
+hydrate(client, router, {
+  beforeInitialLoad: async () => {
+    if (!accountStore.getState().user) {
+      await client.rpc.Account.Bootstrap({});
+    }
+  },
+});
 createRoot(document.getElementById("root")!).render(<App />);
 ```
 
-`hydrate()` executes in two steps automatically:
-1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning — so the very first render already has frame-0 data.
-2. **Asynchronously** awaits parallel `window.__PRELOAD__`, hydrates it into your stores, and calls `router.loadInitial()` for any remaining unhydrated or `preload: false` route RPCs.
+`hydrate()` runs in three ordered steps:
+1. **Synchronously** decodes `window.__PRELOAD_INLINE__` into your stores before returning.
+2. **Asynchronously** awaits parallel `window.__PRELOAD__` and hydrates it into your stores.
+3. Awaits optional `beforeInitialLoad()`, then calls `router.loadInitial()` for any remaining route RPCs (`once: true` declarations already satisfied by preload or `beforeInitialLoad` are skipped on initial load and `router.revalidate()` until `router.invalidate()`).
+
+On the server, handlers can inspect `gapp.IsPreload(ctx)` (Go) or `ctx.source == RpcSource::Preload` (Rust) to guarantee read-only behavior during speculative `GET /` preloads.
 
 ## Configuration and production notes
 

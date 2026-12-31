@@ -706,4 +706,29 @@ async fn unavailable_deadline_and_cors_defaults() {
     assert_eq!(slow.status(), StatusCode::SERVICE_UNAVAILABLE);
     let slow_body = String::from_utf8(axum::body::to_bytes(slow.into_body(), 4096).await.unwrap().to_vec()).unwrap();
     assert!(slow_body.contains("\"UNAVAILABLE\""), "body={slow_body}");
+
+    // 4. RpcContext.source distinguishes Http vs Preload
+    let mut d2 = Dispatcher::new();
+    d2.handle("app.Svc/Source", |ctx: gapp::RpcContext, _: StrMsg| async move {
+        Ok(StrMsg {
+            value: ctx.source.as_str().to_string(),
+        })
+    });
+    let shared = d2.into_shared();
+    let preload = PreloadEngine::new(PreloadEngineConfig {
+        dispatcher: Some(Arc::clone(&shared)),
+        routes: vec![RouteSpec {
+            pattern: "/src".into(),
+            rpcs: vec![RpcSpec { method: "app.Svc/Source".into(), ..Default::default() }],
+        }],
+        ..Default::default()
+    });
+    let app2 = GappApp::new(shared).preload(preload).into_router();
+    let http_resp = app2.clone().oneshot(rpc_post("/rpc/app.Svc/Source", &StrMsg::default())).await.unwrap();
+    let http_msg = StrMsg::decode(axum::body::to_bytes(http_resp.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(http_msg.value, "http");
+
+    let pre_resp = app2.oneshot(Request::get("/__preload?path=/src").body(Body::empty()).unwrap()).await.unwrap();
+    let pre_bin = axum::body::to_bytes(pre_resp.into_body(), 4096).await.unwrap();
+    assert!(String::from_utf8_lossy(&pre_bin).contains("preload"));
 }

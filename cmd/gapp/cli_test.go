@@ -341,7 +341,7 @@ service Greeter { rpc SayHello(HelloReq) returns (Router); }
 		"export function createRouter<Metadata>(",
 		"export function hydrate(",
 		"register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),",
-		"isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),",
+		"isLoading: <T extends LoadingTarget<RpcMethod>>(target?: T, predicate?: (request: LoadingRequestOf<T>) => boolean): boolean => registry.isLoading(target, predicate),",
 		"[CLIENT_INTERNAL]: { registry, serviceClients },",
 	} {
 		if !strings.Contains(ts, want) {
@@ -542,7 +542,7 @@ service Chat {
 		"type ChatStreamServer interface",
 		"Connect(ctx context.Context, conn *gapp.WsConn[ClientEvent, *ServerEvent, *ClientEvent])",
 		"Watch(ctx context.Context, req *WatchReq, conn *gapp.WsConn[WatchReq, *ServerEvent, *WatchReq])",
-		"func RegisterChatStreams(mux *http.ServeMux, cfg gapp.WsConfig, srv ChatStreamServer)",
+		"func ChatStreams(cfg gapp.WsConfig, srv ChatStreamServer) http.Handler",
 		`"/ws/Chat/Connect"`,
 		`"/ws/Chat/Watch"`,
 	} {
@@ -574,7 +574,7 @@ func (chatSrv) Connect(ctx context.Context, conn *gapp.WsConn[pb.ClientEvent, *p
 func (chatSrv) Watch(ctx context.Context, req *pb.WatchReq, conn *gapp.WsConn[pb.WatchReq, *pb.ServerEvent, *pb.WatchReq]) {}
 func main() {
 	mux := http.NewServeMux()
-	pb.RegisterChatStreams(mux, gapp.WsConfig{}, chatSrv{})
+	mux.Handle("/ws/Chat/", pb.ChatStreams(gapp.WsConfig{}, chatSrv{}))
 }
 `), 0644)
 	tidy := exec.Command("go", "mod", "tidy")
@@ -594,7 +594,7 @@ func main() {
 		"pub trait ChatStreamServer",
 		"fn connect(&self, conn: WsConn<",
 		"fn watch(&self, req:",
-		"pub fn register_chat_streams<S: ChatStreamServer>",
+		"pub fn chat_streams<S: ChatStreamServer>(cfg: WsConfig, srv: Arc<S>) -> Router",
 		`"/ws/Chat/Connect"`,
 		`"/ws/Chat/Watch"`,
 	} {

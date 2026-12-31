@@ -1973,11 +1973,13 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
   assert.equal(store.getState().last, "init");
   assert.deepEqual(seen, ["ok:Tasks/Search:init"]);
 
-  // Per-call latestOnly drops stale slow response AND client/registry tracks loading via typed method/service refs!
+  // Per-call latestOnly drops stale slow response AND supports request-specific loading predicates!
   const pSlow = tasksRpc.Search({ q: "slow" }, { latestOnly: true });
   assert.equal(registry.isLoading(), true);
   assert.equal(registry.isLoading(tasksRpc), true);
   assert.equal(registry.isLoading(tasksRpc.Search), true);
+  assert.equal(registry.isLoading(tasksRpc.Search, (r) => r.q === "slow"), true);
+  assert.equal(registry.isLoading(tasksRpc.Search, (r) => r.q === "other"), false);
   assert.equal(registry.isLoading(accountRpc), false);
   await tasksRpc.Search({ q: "fast" }, { latestOnly: true });
   assert.equal(registry.isLoading(tasksRpc.Search), true, "slow call still in flight");
@@ -2033,11 +2035,21 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
     send() {}
     close() {}
   }
+  let closeWs = null;
+  let stateWs = null;
+  const openFlags = [];
   const ws = createRpcWebSocket({
     url: "ws://example/ws/test",
     encode: (x) => x,
     decode: (b) => b,
     WebSocket: Close4401Ws,
+    onOpen: ({ reconnected }) => openFlags.push(reconnected),
+    onClose: (info) => {
+      closeWs = info.ws;
+    },
+    onStateChange: (_st, sock) => {
+      stateWs = sock;
+    },
     onUnauthorized: (err) => {
       unauthErr = err;
     },
@@ -2047,4 +2059,82 @@ test("per-call latestOnly, service-scoped Store filtering, and WS 4401 onUnautho
   assert.equal(unauthErr?.code, "UNAUTHENTICATED");
   assert.equal(unauthErr?.message, "expired");
   assert.equal(ws.state(), "closed");
+  assert.equal(closeWs, ws);
+  assert.equal(stateWs, ws);
+
+  // Explicit ws.reconnect() preserves reconnected: true on next onOpen!
+  ws.reconnect();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(openFlags, [false, true]);
+});
+
+test("hydrate beforeInitialLoad and once:true global RPCs skip revalidate until invalidate", async () => {
+  const registry = new StoreRegistry();
+  const order = [];
+  let sessionCalls = 0;
+  let listCalls = 0;
+
+  const accountRpc = createRpcProxy(
+    {
+      service: "Account",
+      Session: async () => {
+        sessionCalls++;
+        order.push("session");
+        return { user: "guest-1" };
+      },
+    },
+    { registry },
+  );
+  const tasksRpc = createRpcProxy(
+    {
+      service: "Tasks",
+      ListTasks: async () => {
+        listCalls++;
+        order.push("list");
+        return { tasks: [] };
+      },
+    },
+    { registry },
+  );
+
+  const win = {
+    getPathname: () => "/tasks",
+    getSearch: () => "",
+    getState: () => null,
+    navigate: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const router = new Router(
+    [{ path: "/tasks", factory: () => ({ rpcs: [{ method: "Tasks/ListTasks" }] }) }],
+    {
+      windowAPI: win,
+      registry,
+      rpc: { Account: accountRpc, Tasks: tasksRpc },
+      globalRpcs: [{ method: "Account/Session", preload: "inline", once: true }],
+    },
+  );
+
+  await hydratePreloaded(registry, {}, {}, {
+    router,
+    beforeInitialLoad: async () => {
+      order.push("before");
+      await accountRpc.Session({});
+    },
+  });
+  assert.deepEqual(order, ["before", "session", "list"]);
+  assert.equal(sessionCalls, 1);
+  assert.equal(listCalls, 1);
+
+  // revalidate() re-runs route RPCs but does NOT re-run `once: true` bootstrap RPC
+  await router.revalidate();
+  assert.equal(sessionCalls, 1);
+  assert.equal(listCalls, 2);
+
+  // invalidate() clears `once: true` so next revalidate runs it again
+  router.invalidate();
+  await router.revalidate();
+  assert.equal(sessionCalls, 2);
+  assert.equal(listCalls, 3);
+  router.cleanup();
 });

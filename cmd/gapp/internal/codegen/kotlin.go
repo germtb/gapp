@@ -96,6 +96,7 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 		}
 	}
 	if hasUnary {
+		b.WriteString("import com.google.protobuf.MessageLite\n")
 		b.WriteString("import dev.gapp.GappMethod\n")
 	}
 	if hasStreams {
@@ -157,17 +158,14 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 			}
 		}
 		if len(unary) > 0 {
-			b.WriteString("    enum class Method(override val wireName: String) : GappMethod {\n")
-			for i, m := range unary {
-				sep := ","
-				if i == len(unary)-1 {
-					sep = ";"
-				}
-				b.WriteString(fmt.Sprintf("        %s(%q)%s\n", m.protoName, svc.fullService+"/"+m.protoName, sep))
+			b.WriteString("    object Method {\n")
+			for _, m := range unary {
+				b.WriteString(fmt.Sprintf("        val %s = GappMethod(%q, %s::class.java)\n", m.protoName, svc.fullService+"/"+m.protoName, m.inType))
 			}
 			b.WriteString("    }\n\n")
-			b.WriteString("    fun isLoading(method: Method? = null): Boolean =\n")
-			b.WriteString(fmt.Sprintf("        if (method != null) client.isLoading(method) else client.isServiceLoading(%q)\n\n", svc.fullService))
+			b.WriteString(fmt.Sprintf("    fun isLoading(): Boolean = client.isServiceLoading(%q)\n\n", svc.fullService))
+			b.WriteString("    fun <Req : MessageLite> isLoading(method: GappMethod<Req>, predicate: ((Req) -> Boolean)? = null): Boolean =\n")
+			b.WriteString("        client.isLoading(method, predicate)\n\n")
 		}
 		for _, m := range svc.methods {
 			qualified := svc.fullService + "/" + m.protoName
@@ -178,13 +176,13 @@ func GenerateKotlinService(req *pluginpb.CodeGeneratorRequest, protoFiles []stri
 				))
 			} else if m.bidi {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((%s) -> Unit)? = null,\n        onClose: ((Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocketState) -> Unit)? = null,\n        onError: ((Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
-					m.kotlinName, m.outType, m.inType, m.outType, m.outType, m.inType, qualified, m.outType,
+					"    fun %s(\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((GappWebSocket<%s, %s>, %s) -> Unit)? = null,\n        onClose: ((GappWebSocket<%s, %s>, Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocket<%s, %s>, GappWebSocketState) -> Unit)? = null,\n        onError: ((GappWebSocket<%s, %s>, Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
+					m.kotlinName, m.outType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, qualified, m.outType,
 				))
 			} else {
 				b.WriteString(fmt.Sprintf(
-					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((%s) -> Unit)? = null,\n        onClose: ((Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocketState) -> Unit)? = null,\n        onError: ((Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
-					m.kotlinName, m.inType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, qualified, m.outType,
+					"    fun %s(\n        request: %s = %s.getDefaultInstance(),\n        handshakeTimeoutMs: Long = 10_000L,\n        pingIntervalMs: Long = 15_000L,\n        reconnect: Boolean = true,\n        maxReconnectAttempts: Int? = null,\n        backoffMs: Long = 500L,\n        maxBackoffMs: Long = 15_000L,\n        jitter: Double = 0.5,\n        onOpen: ((GappWebSocket<%s, %s>, Boolean) -> Unit)? = null,\n        onMessage: ((GappWebSocket<%s, %s>, %s) -> Unit)? = null,\n        onClose: ((GappWebSocket<%s, %s>, Int, String) -> Unit)? = null,\n        onStateChange: ((GappWebSocket<%s, %s>, GappWebSocketState) -> Unit)? = null,\n        onError: ((GappWebSocket<%s, %s>, Throwable) -> Unit)? = null,\n    ): GappWebSocket<%s, %s> = client.webSocket(\n        %q,\n        %s.parser(),\n        initialMessage = request,\n        handshakeTimeoutMs = handshakeTimeoutMs,\n        pingIntervalMs = pingIntervalMs,\n        reconnect = reconnect,\n        maxReconnectAttempts = maxReconnectAttempts,\n        backoffMs = backoffMs,\n        maxBackoffMs = maxBackoffMs,\n        jitter = jitter,\n        onOpen = onOpen,\n        onMessage = onMessage,\n        onClose = onClose,\n        onStateChange = onStateChange,\n        onError = onError,\n    )\n\n",
+					m.kotlinName, m.inType, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, qualified, m.outType,
 				))
 			}
 		}

@@ -21,7 +21,7 @@ public final class GappWebSocket<
     public let handshakeTimeoutMs: Int
     public let pingIntervalMs: Int
     public let pingTimeoutMs: Int
-    public let reconnect: Bool
+    public let autoReconnect: Bool
     public let maxReconnectAttempts: Int?
     public let backoffMs: Int
     public let maxBackoffMs: Int
@@ -33,10 +33,10 @@ public final class GappWebSocket<
     private let shouldReconnectClose: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)?
     private let initialMessage: Out?
     private let onOpenCallback: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)?
-    private let onMessageCallback: (@Sendable (In) -> Void)?
-    private let onCloseCallback: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)?
-    private let onStateChangeCallback: (@Sendable (GappWebSocketState) -> Void)?
-    private let onErrorCallback: (@Sendable (Error) -> Void)?
+    private let onMessageCallback: (@Sendable (GappWebSocket<In, Out>, In) -> Void)?
+    private let onCloseCallback: (@Sendable (GappWebSocket<In, Out>, URLSessionWebSocketTask.CloseCode, String?) -> Void)?
+    private let onStateChangeCallback: (@Sendable (GappWebSocket<In, Out>, GappWebSocketState) -> Void)?
+    private let onErrorCallback: (@Sendable (GappWebSocket<In, Out>, Error) -> Void)?
     private let onUnauthorized: (@Sendable (GappRpcError) async -> Void)?
     private let onStoreMessage: (@Sendable (In) -> Void)?
 
@@ -79,10 +79,10 @@ public final class GappWebSocket<
         shouldReconnect: (@Sendable (URLSessionWebSocketTask.CloseCode) -> Bool)? = nil,
         session: URLSession = .shared,
         onOpen: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)? = nil,
-        onMessage: (@Sendable (In) -> Void)? = nil,
-        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
-        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
-        onError: (@Sendable (Error) -> Void)? = nil,
+        onMessage: (@Sendable (GappWebSocket<In, Out>, In) -> Void)? = nil,
+        onClose: (@Sendable (GappWebSocket<In, Out>, URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
+        onStateChange: (@Sendable (GappWebSocket<In, Out>, GappWebSocketState) -> Void)? = nil,
+        onError: (@Sendable (GappWebSocket<In, Out>, Error) -> Void)? = nil,
         onUnauthorized: (@Sendable (GappRpcError) async -> Void)? = nil,
         onStoreMessage: (@Sendable (In) -> Void)? = nil
     ) {
@@ -93,7 +93,7 @@ public final class GappWebSocket<
         self.handshakeTimeoutMs = handshakeTimeoutMs
         self.pingIntervalMs = pingIntervalMs
         self.pingTimeoutMs = pingTimeoutMs
-        self.reconnect = reconnect
+        self.autoReconnect = reconnect
         self.maxReconnectAttempts = maxReconnectAttempts
         self.backoffMs = backoffMs
         self.maxBackoffMs = maxBackoffMs
@@ -111,26 +111,37 @@ public final class GappWebSocket<
 
     public var state: GappWebSocketState { withLock { $0.status } }
 
+    /// Starts a fresh logical connection (`reconnected` resets to `false`).
     public func connect() {
+        startConnection(preserveSession: false)
+    }
+
+    /// Immediately reconnects the current logical session, preserving `reconnected == true` on the next `onOpen`.
+    public func reconnect() {
+        startConnection(preserveSession: true)
+    }
+
+    private func startConnection(preserveSession: Bool) {
         let onOpen = self.onOpenCallback
         let onMessage = self.onMessageCallback
         let onClose = self.onCloseCallback
         let onStateChange = self.onStateChangeCallback
         let onError = self.onErrorCallback
+        let initialStatus: GappWebSocketState = preserveSession ? .reconnecting : .connecting
         let (gen, oldWs, oldLoop, oldPing, changed) = withLock { s -> (UInt64, URLSessionWebSocketTask?, Task<Void, Never>?, Task<Void, Never>?, Bool) in
             let prevStatus = s.status
-            let (g, w, l, p) = s.reset(status: .connecting)
-            return (g, w, l, p, prevStatus != .connecting)
+            let (g, w, l, p) = s.reset(status: initialStatus)
+            return (g, w, l, p, prevStatus != initialStatus)
         }
         oldPing?.cancel()
         oldLoop?.cancel()
         oldWs?.cancel(with: .normalClosure, reason: nil)
-        if changed { onStateChange?(.connecting) }
+        if changed { onStateChange?(self, initialStatus) }
 
         let runner = Task { [weak self] in
             guard let self else { return }
             var attempt = 0
-            var hasOpenedOnce = false
+            var hasOpenedOnce = preserveSession
 
             while !Task.isCancelled && self.isCurrent(gen) {
                 let ws: URLSessionWebSocketTask
@@ -176,7 +187,7 @@ public final class GappWebSocket<
                     }
                 } catch {
                     let failure = error as? HandshakeFailure
-                    if self.isCurrent(gen) { onError?(failure?.underlying ?? error) }
+                    if self.isCurrent(gen) { onError?(self, failure?.underlying ?? error) }
                     if failure?.httpStatus == 401, self.isCurrent(gen), let onUnauthorized = self.onUnauthorized {
                         let err = GappRpcError(
                             code: .unauthenticated,
@@ -208,7 +219,7 @@ public final class GappWebSocket<
                     do {
                         try await ws.send(.data(try initial.serializedData()))
                     } catch {
-                        if self.isCurrent(gen) { onError?(error) }
+                        if self.isCurrent(gen) { onError?(self, error) }
                         ws.cancel(with: .goingAway, reason: nil)
                         continue
                     }
@@ -226,10 +237,10 @@ public final class GappWebSocket<
                                 let msg = try In(serializedBytes: data)
                                 if self.isCurrent(gen) {
                                     self.onStoreMessage?(msg)
-                                    onMessage?(msg)
+                                    onMessage?(self, msg)
                                 }
                             } catch {
-                                if self.isCurrent(gen) { onError?(error) }
+                                if self.isCurrent(gen) { onError?(self, error) }
                             }
                         }
                     } catch {
@@ -238,7 +249,7 @@ public final class GappWebSocket<
                             if code != .invalid {
                                 receivedClose = true
                                 let reason = ws.closeReason.flatMap { String(data: $0, encoding: .utf8) }
-                                onClose?(code, reason)
+                                onClose?(self, code, reason)
                                 if code.rawValue == 4401, let onUnauthorized = self.onUnauthorized {
                                     let err = GappRpcError(
                                         code: .unauthenticated,
@@ -248,7 +259,7 @@ public final class GappWebSocket<
                                     await onUnauthorized(err)
                                 }
                             } else {
-                                onError?(error)
+                                onError?(self, error)
                             }
                         }
                         break
@@ -314,17 +325,17 @@ public final class GappWebSocket<
 
     private func isCurrent(_ gen: UInt64) -> Bool { withLock { $0.generation == gen } }
 
-    private func transition(_ next: GappWebSocketState, gen: UInt64, notify: (@Sendable (GappWebSocketState) -> Void)?) {
+    private func transition(_ next: GappWebSocketState, gen: UInt64, notify: (@Sendable (GappWebSocket<In, Out>, GappWebSocketState) -> Void)?) {
         let changed = withLock { s -> Bool in
             guard s.generation == gen, s.status != next else { return false }
             s.status = next
             return true
         }
-        if changed { notify?(next) }
+        if changed { notify?(self, next) }
     }
 
     private func canRetry(attempt: Int, gen: UInt64) -> Bool {
-        guard reconnect && isCurrent(gen) else { return false }
+        guard autoReconnect && isCurrent(gen) else { return false }
         return maxReconnectAttempts.map { attempt < $0 } ?? true
     }
 

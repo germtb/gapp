@@ -46,6 +46,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
 			os.Exit(1)
 		}
+	case "doctor":
+		if err := cmd.RunDoctor(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "gapp: %v\n", err)
+			os.Exit(1)
+		}
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -68,6 +73,7 @@ Commands:
   run [path]               Start gapp server and web client dev server
   build [path]             Build for production
   call                     Invoke a binary protobuf RPC from the CLI with JSON input/output
+  doctor                   Validate gapp.json, toolchains, preloads, generated files, and versions
   help                     Show this help message
 
 Init Options:

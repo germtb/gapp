@@ -359,7 +359,7 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 	b.WriteString("use std::sync::Arc;\n\n")
 	b.WriteString("use bytes::Bytes;\n")
 	if hasStreams {
-		b.WriteString("use gapp::{Dispatcher, GappApp, RpcContext, RpcError, WsConfig, WsConn};\n")
+		b.WriteString("use gapp::{Dispatcher, Router, RpcContext, RpcError, WsConfig, WsConn, ws_route};\n")
 	} else {
 		b.WriteString("use gapp::{Dispatcher, RpcContext, RpcError};\n")
 	}
@@ -403,22 +403,23 @@ func GenerateRustService(req *pluginpb.CodeGeneratorRequest, protoFiles []string
 			}
 			b.WriteString("}\n\n")
 
-			b.WriteString(fmt.Sprintf("pub fn register_%s_streams<S: %sStreamServer>(mut app: GappApp, cfg: WsConfig, srv: Arc<S>) -> GappApp {\n", svc.rustName, svc.name))
+			b.WriteString(fmt.Sprintf("pub fn %s_streams<S: %sStreamServer>(cfg: WsConfig, srv: Arc<S>) -> Router {\n", svc.rustName, svc.name))
+			b.WriteString("    let mut router = Router::new();\n")
 			for _, m := range svc.streams {
 				wsPath := "/ws/" + m.qualified
 				if m.bidi {
 					b.WriteString(fmt.Sprintf(
-						"    {\n        let s = Arc::clone(&srv);\n        app = app.ws(%q, cfg.clone(), move |conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move { s.%s(conn).await }\n        });\n    }\n",
+						"    {\n        let s = Arc::clone(&srv);\n        router = router.route(%q, ws_route(cfg.clone(), move |conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move { s.%s(conn).await }\n        }));\n    }\n",
 						wsPath, m.inType, m.outType, m.rustName,
 					))
 				} else {
 					b.WriteString(fmt.Sprintf(
-						"    {\n        let s = Arc::clone(&srv);\n        app = app.ws(%q, cfg.clone(), move |mut conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move {\n                if let Some(Ok(req)) = conn.recv().await {\n                    s.%s(req, conn).await;\n                }\n            }\n        });\n    }\n",
+						"    {\n        let s = Arc::clone(&srv);\n        router = router.route(%q, ws_route(cfg.clone(), move |mut conn: WsConn<%s, %s>| {\n            let s = Arc::clone(&s);\n            async move {\n                if let Some(Ok(req)) = conn.recv().await {\n                    s.%s(req, conn).await;\n                }\n            }\n        }));\n    }\n",
 						wsPath, m.inType, m.outType, m.rustName,
 					))
 				}
 			}
-			b.WriteString("    app\n}\n")
+			b.WriteString("    router\n}\n")
 		}
 	}
 

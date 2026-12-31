@@ -10,7 +10,7 @@ use gapp::{Dispatcher, GappApp, RpcContext, RpcError, async_auth_middleware, bea
 use generated as pb;
 use generated::service::{
     AccountServer, CollectionServer, DecksServer, LeagueServer, MatchStreamServer, SealedServer,
-    register_account, register_collection, register_decks, register_league, register_match_streams,
+    match_streams, register_account, register_collection, register_decks, register_league,
     register_sealed,
 };
 
@@ -429,7 +429,8 @@ async fn main() {
         }
     });
 
-    let app = register_match_streams(GappApp::new(d.into_shared()), ws_cfg, Arc::clone(&state))
+    let app = GappApp::new(d.into_shared())
+        .merge(match_streams(ws_cfg, Arc::clone(&state)))
         .merge(debug_routes)
         .into_router();
 

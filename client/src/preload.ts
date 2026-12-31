@@ -21,6 +21,8 @@ export type RpcDeclaration<Method extends string = string> = {
   preload?: boolean | "inline";
   /** Client-side freshness window in ms across route transitions (`Infinity` caches until invalidated). */
   staleTimeMs?: number;
+  /** Satisfy once on startup (via preload, `beforeInitialLoad`, or initial load); skip on navigations and `revalidate()` until `invalidate()`. */
+  once?: boolean;
 };
 
 export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
@@ -28,6 +30,8 @@ export type DecoderMap = Record<string, (bytes: Uint8Array) => unknown>;
 export type HydratePreloadOptions = {
   /** Optional router whose `loadInitial()` runs after parallel preloads settle. */
   router?: { loadInitial(): Promise<void> };
+  /** Runs after inline and parallel preloads hydrate, right before `router.loadInitial()` (e.g. guest session bootstrap). */
+  beforeInitialLoad?: () => void | Promise<void>;
   onError?: (error: unknown, method: string) => void;
 };
 
@@ -181,6 +185,9 @@ export function hydratePreloaded(
     async (parallel) => {
       if (parallel.length > 0) {
         registry.hydrate(parallel);
+      }
+      if (options?.beforeInitialLoad) {
+        await options.beforeInitialLoad();
       }
       if (options?.router) {
         await options.router.loadInitial();

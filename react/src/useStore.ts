@@ -1,5 +1,11 @@
 import { useRef, useSyncExternalStore } from "react";
-import { GAPP_REGISTRY, type LoadingTarget, type Store, type StoreRegistry } from "@gapp/client";
+import {
+  GAPP_REGISTRY,
+  type LoadingRequestOf,
+  type LoadingTarget,
+  type Store,
+  type StoreRegistry,
+} from "@gapp/client";
 
 // Shallow equality comparator for derived object/array selectors (prevents redundant re-renders).
 export function shallowEqual<T>(a: T, b: T): boolean {
@@ -74,19 +80,26 @@ export function useStore<State, Selection = State>(
 }
 
 type LoadingClient = {
-  isLoading(target?: LoadingTarget): boolean;
+  isLoading<T extends LoadingTarget>(
+    target?: T,
+    predicate?: (request: LoadingRequestOf<T>) => boolean,
+  ): boolean;
   subscribeLoading(callback: () => void): () => void;
 };
 
 const noopSubscribe = () => () => {};
 
 /**
- * Subscribes to whether a client, service, or RPC method is currently in flight:
+ * Subscribes to whether a client, service, or RPC method (optionally filtered by request predicate) is in flight:
  * - `useIsLoading(client.rpc.Tasks.CreateTask)`
+ * - `useIsLoading(client.rpc.Decks.SaveDeck, (req) => req.id === deck.id)`
  * - `useIsLoading(client.rpc.Tasks)`
  * - `useIsLoading(client)`
  */
-export function useIsLoading(target: LoadingClient | LoadingTarget): boolean {
+export function useIsLoading<T extends LoadingClient | LoadingTarget>(
+  target: T,
+  predicate?: (request: LoadingRequestOf<T>) => boolean,
+): boolean {
   const isClient =
     typeof target === "object" &&
     target !== null &&
@@ -99,14 +112,19 @@ export function useIsLoading(target: LoadingClient | LoadingTarget): boolean {
   if (isClient) {
     const client = target as LoadingClient;
     subscribe = client.subscribeLoading;
-    getSnapshot = () => client.isLoading();
+    getSnapshot = () =>
+      client.isLoading(undefined, predicate as ((req: unknown) => boolean) | undefined);
   } else {
     const registry = (target as Record<symbol, unknown> | null | undefined)?.[
       GAPP_REGISTRY
     ] as StoreRegistry | undefined;
     if (registry) {
       subscribe = registry.subscribeLoading;
-      getSnapshot = () => registry.isLoading(target as LoadingTarget);
+      getSnapshot = () =>
+        registry.isLoading(
+          target as LoadingTarget,
+          predicate as ((req: unknown) => boolean) | undefined,
+        );
     }
   }
 

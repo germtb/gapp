@@ -287,12 +287,14 @@ struct E2EClient {
             let errsAfterTimeout = await MainActor.run { errStore.state }
             expect(errsAfterTimeout.count == 1, "expected timeout to reach registered GappStore, got \(errsAfterTimeout)")
 
-            // B. Task cancellation cancels in-flight RPC cleanly and is suppressed from GappStore!
+            // B. Task cancellation cancels in-flight RPC cleanly, clears typed predicate isLoading, and fires reduceCancelRpc!
             await MainActor.run { errStore.state = [] }
             let slowTask = Task {
                 try await account.slow(.with { $0.delayMs = 500 }, options: .init(timeoutMs: 5_000))
             }
             try await Task.sleep(nanoseconds: 30_000_000)
+            expect(account.isLoading(.slow) { $0.delayMs == 500 }, "expected typed isLoading(.slow) predicate true")
+            expect(!account.isLoading(.slow) { $0.delayMs == 999 }, "expected non-matching predicate false")
             slowTask.cancel()
             do {
                 _ = try await slowTask.value
@@ -333,6 +335,7 @@ struct E2EClient {
             // D. Generated streaming RPCs (factory-style bidi Connect + server-streaming Watch -> GappStore)
             #if !canImport(FoundationNetworking)
             let wsBox = WsResultBox()
+            var activeWs: GappWebSocket<Cards_MatchServerEvent, Cards_MatchClientEvent>?
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 let ws = match.connect(
                     reconnect: false,
@@ -342,26 +345,24 @@ struct E2EClient {
                             try? await socket.send(.with { $0.playCardID = "brass_bolt" })
                         }
                     },
-                    onMessage: { msg in
+                    onMessage: { socket, msg in
                         let count = wsBox.append(msg)
                         if count == 3 {
+                            socket.close()
                             cont.resume()
                         }
                     },
-                    onError: { err in
+                    onError: { socket, err in
                         if wsBox.count() < 3 {
+                            socket.close()
                             cont.resume(throwing: err)
                         }
                     }
                 )
+                activeWs = ws
                 ws.connect()
-                Task {
-                    while wsBox.count() < 3 {
-                        try? await Task.sleep(nanoseconds: 10_000_000)
-                    }
-                    ws.close()
-                }
             }
+            activeWs?.close()
             let wsEvents = wsBox.all()
             expect(wsEvents.count == 3, "expected 3 WS events")
             expect(wsEvents[0].pongTs == 1, "WS server-first frame mismatch")

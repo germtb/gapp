@@ -362,7 +362,8 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 			}
 			b.WriteString("}\n\n")
 
-			b.WriteString(fmt.Sprintf("func Register%sStreams(mux *http.ServeMux, cfg gapp.WsConfig, srv %sStreamServer) {\n", svc.name, svc.name))
+			b.WriteString(fmt.Sprintf("func %sStreams(cfg gapp.WsConfig, srv %sStreamServer) http.Handler {\n", svc.name, svc.name))
+			b.WriteString("\tmux := http.NewServeMux()\n")
 			for _, m := range svc.streams {
 				wsPath := "/ws/" + m.qualified
 				if m.bidi {
@@ -375,7 +376,7 @@ func GenerateServiceGo(req *pluginpb.CodeGeneratorRequest, protoFile, packageNam
 					b.WriteString("\t}))\n")
 				}
 			}
-			b.WriteString("}\n")
+			b.WriteString("\treturn mux\n}\n")
 		}
 	}
 
@@ -426,7 +427,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 		"Router": true, "Store": true, "StoreRegistry": true,
 		"createRpcProxy": true, "createRpcTransport": true, "createRpcWebSocket": true,
 		"hydratePreloaded": true,
-		"DecoderMap":       true, "HydratePreloadOptions": true, "LoadingTarget": true, "Result": true, "Route": true, "RouterOptions": true,
+		"DecoderMap":       true, "HydratePreloadOptions": true, "LoadingRequestOf": true, "LoadingTarget": true, "Result": true, "Route": true, "RouterOptions": true,
 		"RpcDeclaration": true, "RpcTransport": true, "RpcTransportConfig": true,
 		"RpcWebSocket": true, "RpcWebSocketConfig": true,
 		"RpcMethod": true, "AppRpcDeclaration": true, "AppClientConfig": true, "AppClient": true, "AppRouterOptions": true,
@@ -563,6 +564,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	b.WriteString("  hydratePreloaded,\n")
 	b.WriteString("  type DecoderMap,\n")
 	b.WriteString("  type HydratePreloadOptions,\n")
+	b.WriteString("  type LoadingRequestOf,\n")
 	b.WriteString("  type LoadingTarget,\n")
 	if len(rpcs) > 0 {
 		b.WriteString("  type Result,\n")
@@ -708,9 +710,9 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 					b.WriteString(fmt.Sprintf("          url: url ?? (() => deriveWsUrl(rpcUrl, %q)),\n", m.qualified))
 					b.WriteString(fmt.Sprintf("          encode: (msg) => %s.encode(%s.fromPartial(msg)).finish(),\n", m.reqType, m.reqType))
 					b.WriteString(fmt.Sprintf("          decode: (bytes) => %s.decode(bytes),\n", m.respType))
-					b.WriteString("          onMessage: (msg) => {\n")
+					b.WriteString("          onMessage: (msg, ws) => {\n")
 					b.WriteString(fmt.Sprintf("            registry.dispatchRpc({ service: %q, method: %q, fullMethod: %q, result: { ok: true, value: msg } });\n", ss.fullName, m.methodName, m.qualified))
-					b.WriteString("            onMessage?.(msg);\n")
+					b.WriteString("            onMessage?.(msg, ws);\n")
 					b.WriteString("          },\n")
 					b.WriteString("        });\n")
 					b.WriteString("      },\n")
@@ -729,9 +731,9 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 					b.WriteString("            ws.send(initMsg);\n")
 					b.WriteString("            onOpen?.(info);\n")
 					b.WriteString("          },\n")
-					b.WriteString("          onMessage: (msg) => {\n")
+					b.WriteString("          onMessage: (msg, ws) => {\n")
 					b.WriteString(fmt.Sprintf("            registry.dispatchRpc({ service: %q, method: %q, fullMethod: %q, request: initMsg, result: { ok: true, value: msg } });\n", ss.fullName, m.methodName, m.qualified))
-					b.WriteString("            onMessage?.(msg);\n")
+					b.WriteString("            onMessage?.(msg, ws);\n")
 					b.WriteString("          },\n")
 					b.WriteString("        });\n")
 					b.WriteString("        return ws;\n")
@@ -750,7 +752,7 @@ func GeneratePreloadTS(req *pluginpb.CodeGeneratorRequest, protoFiles ...string)
 	}
 	b.WriteString("    register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),\n")
 	b.WriteString("    unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),\n")
-	b.WriteString("    isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),\n")
+	b.WriteString("    isLoading: <T extends LoadingTarget<RpcMethod>>(target?: T, predicate?: (request: LoadingRequestOf<T>) => boolean): boolean => registry.isLoading(target, predicate),\n")
 	b.WriteString("    subscribeLoading: registry.subscribeLoading,\n")
 	b.WriteString("    [CLIENT_INTERNAL]: { registry, serviceClients },\n")
 	b.WriteString("  };\n")

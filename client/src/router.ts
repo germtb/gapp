@@ -374,6 +374,7 @@ export class Router<Metadata> {
   private activeRoutePattern: string | null;
   private completedGlobalKeys = new Set<string>();
   private completedRpcKeys = new Set<string>();
+  private completedOnceKeys = new Set<string>();
   private cachedRpcs = new Map<string, CachedRpc>();
   private inFlightRpcs = new Map<string, InFlightRpc>();
   private pending = false;
@@ -646,15 +647,22 @@ export class Router<Metadata> {
     key: string,
     isGlobal: boolean,
   ): boolean {
+    if (decl.once && this.completedOnceKeys.has(key)) return true;
     const bucket = isGlobal ? this.completedGlobalKeys : this.completedRpcKeys;
     if (bucket.has(key)) return true;
     const hydrated = this.registry?.consumeHydratedEvent(decl.method, req);
     if (hydrated !== undefined) {
       bucket.add(key);
+      if (decl.once) this.completedOnceKeys.add(key);
       const ttl = decl.staleTimeMs ?? this.staleTimeMs;
       if (!isGlobal && ttl > 0) {
         this.recordCache(key, ttl, () => this.registry?.dispatchRpc(hydrated));
       }
+      return true;
+    }
+    if (decl.once && this.registry?.wasDispatched(decl.method, req)) {
+      bucket.add(key);
+      this.completedOnceKeys.add(key);
       return true;
     }
     return false;
@@ -713,6 +721,9 @@ export class Router<Metadata> {
               replay?.();
             }
             (isGlobal ? this.completedGlobalKeys : this.completedRpcKeys).add(key);
+            if (decl.once) {
+              this.completedOnceKeys.add(key);
+            }
             if (!isGlobal && ttl > 0) {
               this.recordCache(key, ttl, replay);
             }
@@ -761,6 +772,10 @@ export class Router<Metadata> {
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
       if (req === null) continue;
       const key = canonicalRpcKey(decl.method, req);
+
+      if (decl.once && this.isDependencySatisfied(decl, req, key, isGlobal)) {
+        continue;
+      }
 
       if (!forceRevalidate) {
         const existing = this.inFlightRpcs.get(key);
@@ -1031,6 +1046,7 @@ export class Router<Metadata> {
     if (!method) {
       this.completedRpcKeys.clear();
       this.completedGlobalKeys.clear();
+      this.completedOnceKeys.clear();
       this.cachedRpcs.clear();
       this.registry?.clearHydrated();
       for (const entry of this.inFlightRpcs.values()) {
@@ -1050,6 +1066,11 @@ export class Router<Metadata> {
     for (const k of Array.from(this.completedGlobalKeys)) {
       if (matchesRpcMethod(k, method)) {
         this.completedGlobalKeys.delete(k);
+      }
+    }
+    for (const k of Array.from(this.completedOnceKeys)) {
+      if (matchesRpcMethod(k, method)) {
+        this.completedOnceKeys.delete(k);
       }
     }
     for (const k of Array.from(this.cachedRpcs.keys())) {

@@ -95,6 +95,7 @@ var rpcMetaKey = rpcMetaKeyType{}
 
 type rpcMeta struct {
 	method     string
+	source     RpcSource
 	respHeader http.Header
 }
 
@@ -102,6 +103,17 @@ type rpcMeta struct {
 func RpcMethod(ctx context.Context) string {
 	m, _ := ctx.Value(rpcMetaKey).(rpcMeta)
 	return m.method
+}
+
+// RpcSourceFromContext returns whether the current RPC originated from HTTP or server-side Preload.
+func RpcSourceFromContext(ctx context.Context) RpcSource {
+	m, _ := ctx.Value(rpcMetaKey).(rpcMeta)
+	return m.source
+}
+
+// IsPreload reports whether the current RPC handler is running during server-side HTML/route preloading.
+func IsPreload(ctx context.Context) bool {
+	return RpcSourceFromContext(ctx) == RpcSourcePreload
 }
 
 // ResponseHeader returns the outgoing HTTP response headers for the current RPC,
@@ -342,7 +354,7 @@ func (d *Dispatcher) invokeAppend(r *http.Request, method string, body []byte, d
 	clear(dw.header)
 	defer discardWriterPool.Put(dw)
 
-	ctx := context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method, respHeader: dw.header})
+	ctx := context.WithValue(r.Context(), rpcMetaKey, rpcMeta{method: method, source: source, respHeader: dw.header})
 
 	var out []byte
 	var err error
@@ -572,7 +584,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		baseCtx, cancel = context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 	}
-	ctx := context.WithValue(baseCtx, rpcMetaKey, rpcMeta{method: method, respHeader: w.Header()})
+	ctx := context.WithValue(baseCtx, rpcMetaKey, rpcMeta{method: method, source: RpcSourceHTTP, respHeader: w.Header()})
 
 	// Fast path when no middleware wraps the handler
 	if len(d.middlewares) == 0 {

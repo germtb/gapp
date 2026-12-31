@@ -45,18 +45,18 @@ let preload = PreloadEngine::new(PreloadEngineConfig {
     ..Default::default()
 });
 
-let app = GappApp::new(dispatcher)
+let router = GappApp::new(dispatcher)
     .preload(preload)
     .mount_assets("/static", "public/static", CachePolicy::Immutable)
-    .health_path("/v1/health");
-let router = generated::service::register_chat_streams(app, ws_cfg, Arc::clone(&state))
+    .health_path("/v1/health")
+    .merge(generated::service::chat_streams(ws_cfg, Arc::clone(&state)))
     .merge(extra_axum_routes)
     .into_router();
 ```
 
 ## Observability in Axum middleware
 
-Every HTTP RPC response also attaches its resolved `gapp::RpcEvent` into `response.extensions()`. Outer Axum/Tower middleware can read `response.extensions().get::<gapp::RpcEvent>()` to log canonical method names (`Tasks/CreateTask`) instead of Axum's generic `/rpc/{*method}` route template.
+Every HTTP RPC response also attaches its resolved `gapp::RpcEvent` into `response.extensions()`. Outer Axum/Tower middleware can read `response.extensions().get::<gapp::RpcEvent>()` to log canonical method names (`Tasks/CreateTask`) instead of Axum's generic `/rpc/{*method}` route template. Inside handlers, `ctx.source` (`RpcSource::Http` vs `RpcSource::Preload`) reports whether the call originated from HTTP or a server-side preload.
 
 ## Single-source `gapp-build`
 

@@ -106,8 +106,9 @@ export function createRpcProxy<T extends object>(
       fullMethod,
       request,
     };
+    let loadingId = 0;
     if (!isBuffered) {
-      registry.startLoading(fullMethod);
+      loadingId = registry.startLoading(fullMethod, request);
       registry.dispatchSendRpc(sendEvent);
     }
 
@@ -159,7 +160,7 @@ export function createRpcProxy<T extends object>(
       throw error;
     } finally {
       if (!isBuffered) {
-        registry.endLoading(fullMethod);
+        registry.endLoading(fullMethod, loadingId);
       }
       const current = activeCalls.get(seqKey);
       if (current) {

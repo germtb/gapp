@@ -9,6 +9,7 @@ import {
   hydratePreloaded,
   type DecoderMap,
   type HydratePreloadOptions,
+  type LoadingRequestOf,
   type LoadingTarget,
   type Result,
   type Route,
@@ -73,7 +74,7 @@ export function createClient(config?: AppClientConfig | RpcTransport) {
     rpc,
     register: <S extends Store<any, any, any, any>>(store: S): S => registry.register(store),
     unregister: (store: Store<any, any, any, any>): void => registry.unregister(store),
-    isLoading: (target?: LoadingTarget<RpcMethod>): boolean => registry.isLoading(target),
+    isLoading: <T extends LoadingTarget<RpcMethod>>(target?: T, predicate?: (request: LoadingRequestOf<T>) => boolean): boolean => registry.isLoading(target, predicate),
     subscribeLoading: registry.subscribeLoading,
     [CLIENT_INTERNAL]: { registry, serviceClients },
   };

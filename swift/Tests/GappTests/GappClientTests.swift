@@ -169,11 +169,11 @@ final class GappWebSocketTests: XCTestCase {
             },
             handshakeTimeoutMs: 50,
             reconnect: false,
-            onStateChange: { st in
+            onStateChange: { _, st in
                 _ = states.append(st)
                 if st == .closed { closedExp.fulfill() }
             },
-            onError: { err in _ = errs.append(err) }
+            onError: { _, err in _ = errs.append(err) }
         )
         ws.connect()
         await fulfillment(of: [closedExp], timeout: 1.5)
@@ -204,7 +204,7 @@ final class GappWebSocketTests: XCTestCase {
                 maxReconnectAttempts: 3,
                 backoffMs: 50,
                 onOpen: { _, r in _ = opened.append(r) },
-                onStateChange: { st in
+                onStateChange: { _, st in
                     if st == .closed { closedExp.fulfill() }
                 },
                 onUnauthorized: { err in _ = unauthErrors.append(err) }
@@ -246,7 +246,7 @@ final class GappWebSocketTests: XCTestCase {
                         }
                     }
                 },
-                onMessage: { msg in
+                onMessage: { _, msg in
                     _ = received.append(msg.value)
                     if msg.value == "echo:after-reconnect" {
                         reconnectedExp.fulfill()
@@ -281,7 +281,7 @@ final class GappWebSocketTests: XCTestCase {
                     _ = openCount.append(true)
                     Task { try? await socket.send(.with { $0.value = "final-gen" }) }
                 },
-                onMessage: { msg in
+                onMessage: { _, msg in
                     if msg.value == "echo:final-gen" {
                         finalExp.fulfill()
                     }

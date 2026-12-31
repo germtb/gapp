@@ -418,7 +418,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/rpc", d)
 	mux.Handle("/rpc/", d)
-	generated.RegisterMatchStreams(mux, wsCfg, state)
+	mux.Handle("/ws/Match/", generated.MatchStreams(wsCfg, state))
 	mux.HandleFunc("/debug/observed", func(w http.ResponseWriter, _ *http.Request) {
 		state.mu.Lock()
 		out := append([]string(nil), state.observed...)

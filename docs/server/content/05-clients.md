@@ -109,16 +109,17 @@ Every client tracks in-flight RPC counts automatically per method — handling c
 import { useIsLoading } from "@gapp/react";
 import { client } from "../client";
 
-function SaveButton() {
-  const saving = useIsLoading(client.rpc.Tasks.CreateTask);
-  const anyTaskCall = useIsLoading(client.rpc.Tasks);
+function SaveButton({ deckId }: { deckId: string }) {
+  const savingThis = useIsLoading(client.rpc.Decks.SaveDeck, (req) => req.id === deckId);
+  const savingAny = useIsLoading(client.rpc.Decks.SaveDeck);
+  const anyDeckCall = useIsLoading(client.rpc.Decks);
   const anythingLoading = useIsLoading(client);
 
-  return <button disabled={saving}>{saving ? "Saving..." : "Save"}</button>;
+  return <button disabled={savingThis}>{savingThis ? "Saving..." : "Save"}</button>;
 }
 
 // Outside React (Vanilla JS):
-// client.isLoading(client.rpc.Tasks.CreateTask)
+// client.isLoading(client.rpc.Decks.SaveDeck, (req) => req.id === deckId)
 // client.subscribeLoading(() => render())
 ```
 
@@ -126,18 +127,21 @@ function SaveButton() {
 
 ```swift
 struct SaveButton: View {
-    let tasks: TasksClient
+    let decks: DecksClient
+    let deckID: String
 
     var body: some View {
+        let saving = decks.isLoading(.saveDeck) { $0.id == deckID }
         Button("Save") {
-            Task { _ = try? await tasks.createTask(.with { $0.title = "Ship" }) }
+            Task { _ = try? await decks.saveDeck(.with { $0.id = deckID }) }
         }
-        .disabled(tasks.isLoading(.createTask))
+        .disabled(saving)
     }
 }
 
-// Service-wide or client-wide checks (tracked automatically by SwiftUI Observation):
-// tasks.isLoading()
+// Method-wide, service-wide, or client-wide checks (tracked by SwiftUI Observation):
+// decks.isLoading(.saveDeck)
+// decks.isLoading()
 // client.isLoading()
 ```
 
@@ -145,18 +149,18 @@ struct SaveButton: View {
 
 ```kotlin
 @Composable
-fun SaveButton(client: GappClient, tasks: TasksClient) {
+fun SaveButton(client: GappClient, decks: DecksClient, deckId: String) {
     val loading by client.loading.collectAsState()
-    val saving = TasksClient.Method.CreateTask in loading
+    val saving = loading.isLoading(DecksClient.Method.SaveDeck) { it.id == deckId }
 
-    Button(onClick = { /* launch tasks.createTask(...) */ }, enabled = !saving) {
+    Button(onClick = { /* launch decks.saveDeck(...) */ }, enabled = !saving) {
         Text(if (saving) "Saving..." else "Save")
     }
 }
 
 // Imperative checks outside Compose:
-// tasks.isLoading(TasksClient.Method.CreateTask)
-// tasks.isLoading()
+// decks.isLoading(DecksClient.Method.SaveDeck) { it.id == deckId }
+// decks.isLoading()
 // client.isLoading()
 ```
 

@@ -1,6 +1,6 @@
 export { type Result } from "./result";
 export { Store, type DecodedRpc, type ServiceScope } from "./store";
-export { StoreRegistry, type LoadingTarget } from "./registry";
+export { StoreRegistry, type LoadingTarget, type LoadingRequestOf } from "./registry";
 export {
   Router,
   type Route,

@@ -7,6 +7,14 @@ import Observation
 #endif
 import SwiftProtobuf
 
+/// Typed RPC method descriptor carrying its protobuf request type for zero-cast loading predicates.
+public struct GappMethod<Req: SwiftProtobuf.Message>: Sendable {
+    public let wireName: String
+    public init(_ wireName: String) {
+        self.wireName = wireName
+    }
+}
+
 /// Per-call overrides for `GappClient.call` (e.g. shorter bootstrap timeout or skipping auth on login).
 public struct GappCallOptions: Sendable {
     public var timeoutMs: Int?
@@ -46,7 +54,8 @@ public final class GappClient: @unchecked Sendable {
     private let storeLock = NSLock()
     private var stores: [any GappStoreProtocol] = []
     private var latestSeq: [String: UInt64] = [:]
-    private var _pendingCounts: [String: Int] = [:]
+    private var _nextPendingID: UInt64 = 0
+    private var _pendingRequests: [String: [(UInt64, any SwiftProtobuf.Message)]] = [:]
 
     public init(
         baseURL: URL,
@@ -114,30 +123,46 @@ public final class GappClient: @unchecked Sendable {
         return cur == seq
     }
 
-    private var loadingSnapshot: [String: Int] {
+    private var loadingSnapshot: [String: [(UInt64, any SwiftProtobuf.Message)]] {
         #if canImport(Observation)
         _$observationRegistrar.access(self, keyPath: \.loadingSnapshot)
         #endif
         storeLock.lock()
-        let copy = _pendingCounts
+        let copy = _pendingRequests
         storeLock.unlock()
         return copy
     }
 
-    private func adjustPending(_ method: String, delta: Int) {
-        let flipped: Bool = {
+    private func startPending(_ method: String, request: any SwiftProtobuf.Message) -> UInt64 {
+        let id: UInt64 = {
             storeLock.lock()
             defer { storeLock.unlock() }
-            let prev = _pendingCounts[method] ?? 0
-            let next = max(0, prev + delta)
-            if next == 0 {
-                _pendingCounts.removeValue(forKey: method)
-            } else {
-                _pendingCounts[method] = next
-            }
-            return (prev > 0) != (next > 0)
+            _nextPendingID &+= 1
+            let nextID = _nextPendingID
+            _pendingRequests[method, default: []].append((nextID, request))
+            return nextID
         }()
-        if flipped {
+        #if canImport(Observation)
+        _$observationRegistrar.withMutation(of: self, keyPath: \.loadingSnapshot) {}
+        #endif
+        return id
+    }
+
+    private func endPending(_ method: String, id: UInt64) {
+        let removed: Bool = {
+            storeLock.lock()
+            defer { storeLock.unlock() }
+            guard var list = _pendingRequests[method] else { return false }
+            let before = list.count
+            list.removeAll { $0.0 == id }
+            if list.isEmpty {
+                _pendingRequests.removeValue(forKey: method)
+            } else {
+                _pendingRequests[method] = list
+            }
+            return list.count != before
+        }()
+        if removed {
             #if canImport(Observation)
             _$observationRegistrar.withMutation(of: self, keyPath: \.loadingSnapshot) {}
             #endif
@@ -146,11 +171,24 @@ public final class GappClient: @unchecked Sendable {
 
     /// Returns true while any RPC (or a specific `Service/Method`) on this client is in flight.
     public func isLoading(_ method: String? = nil) -> Bool {
-        let counts = loadingSnapshot
+        let active = loadingSnapshot
         if let method {
-            return (counts[method] ?? 0) > 0
+            return !(active[method]?.isEmpty ?? true)
         }
-        return !counts.isEmpty
+        return !active.isEmpty
+    }
+
+    /// Returns true while a typed `GappMethod<Req>` is in flight (optionally matching a request predicate).
+    public func isLoading<Req: SwiftProtobuf.Message>(
+        _ method: GappMethod<Req>,
+        where predicate: ((Req) -> Bool)? = nil
+    ) -> Bool {
+        guard let list = loadingSnapshot[method.wireName], !list.isEmpty else { return false }
+        guard let predicate else { return true }
+        return list.contains { entry in
+            guard let req = entry.1 as? Req else { return false }
+            return predicate(req)
+        }
     }
 
     /// Returns true while any RPC belonging to `service` (e.g. `"Tasks"`) is in flight.
@@ -167,8 +205,8 @@ public final class GappClient: @unchecked Sendable {
     ) async throws -> Resp {
         let seq = nextMethodSeq(method)
         let send = GappRpcSend(method: method, request: request)
-        adjustPending(method, delta: 1)
-        defer { adjustPending(method, delta: -1) }
+        let pendingID = startPending(method, request: request)
+        defer { endPending(method, id: pendingID) }
 
         let sendStores = snapshotStores()
         if !sendStores.isEmpty {
@@ -384,10 +422,10 @@ public final class GappClient: @unchecked Sendable {
         maxBackoffMs: Int = 15_000,
         jitter: Double = 0.5,
         onOpen: (@Sendable (GappWebSocket<In, Out>, Bool) -> Void)? = nil,
-        onMessage: (@Sendable (In) -> Void)? = nil,
-        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
-        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,
-        onError: (@Sendable (Error) -> Void)? = nil
+        onMessage: (@Sendable (GappWebSocket<In, Out>, In) -> Void)? = nil,
+        onClose: (@Sendable (GappWebSocket<In, Out>, URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,
+        onStateChange: (@Sendable (GappWebSocket<In, Out>, GappWebSocketState) -> Void)? = nil,
+        onError: (@Sendable (GappWebSocket<In, Out>, Error) -> Void)? = nil
     ) -> GappWebSocket<In, Out> {
         var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: true)!
         if comps.scheme == "https" {

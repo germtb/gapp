@@ -220,14 +220,16 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			}
 		}
 		if len(unary) > 0 {
-			b.WriteString(fmt.Sprintf("    %s enum Method: String, Sendable {\n", vis))
-			for _, m := range unary {
-				b.WriteString(fmt.Sprintf("        case %s = %q\n", m.swiftName, svc.fullService+"/"+m.protoName))
-			}
+			b.WriteString(fmt.Sprintf("    %s struct Method<Req: SwiftProtobuf.Message>: Sendable {\n", vis))
+			b.WriteString(fmt.Sprintf("        %s let descriptor: GappMethod<Req>\n", vis))
+			b.WriteString(fmt.Sprintf("        %s var wireName: String { descriptor.wireName }\n", vis))
+			b.WriteString("        fileprivate init(_ wireName: String) { self.descriptor = GappMethod(wireName) }\n")
 			b.WriteString("    }\n\n")
-			b.WriteString(fmt.Sprintf("    %s func isLoading(_ method: Method? = nil) -> Bool {\n", vis))
-			b.WriteString("        if let method { return client.isLoading(method.rawValue) }\n")
+			b.WriteString(fmt.Sprintf("    %s func isLoading() -> Bool {\n", vis))
 			b.WriteString(fmt.Sprintf("        return client.isServiceLoading(%q)\n", svc.fullService))
+			b.WriteString("    }\n\n")
+			b.WriteString(fmt.Sprintf("    %s func isLoading<Req: SwiftProtobuf.Message>(\n        _ method: Method<Req>,\n        where predicate: ((Req) -> Bool)? = nil\n    ) -> Bool {\n", vis))
+			b.WriteString("        return client.isLoading(method.descriptor, where: predicate)\n")
 			b.WriteString("    }\n\n")
 		}
 		b.WriteString(fmt.Sprintf("    %s init(client: GappClient) {\n", vis))
@@ -245,8 +247,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			} else if m.bidi {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (%s) -> Void)? = nil,\n        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
-					vis, m.swiftName, m.outType, m.inType, m.outType, m.outType, m.inType,
+					"    %s func %s(\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (GappWebSocket<%s, %s>, %s) -> Void)? = nil,\n        onClose: (@Sendable (GappWebSocket<%s, %s>, URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocket<%s, %s>, GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (GappWebSocket<%s, %s>, Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.outType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
 					"        return client.webSocket(%q, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter, onOpen: onOpen, onMessage: onMessage, onClose: onClose, onStateChange: onStateChange, onError: onError)\n",
@@ -256,8 +258,8 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			} else {
 				b.WriteString("\n    #if !canImport(FoundationNetworking)\n")
 				b.WriteString(fmt.Sprintf(
-					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (%s) -> Void)? = nil,\n        onClose: (@Sendable (URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
-					vis, m.swiftName, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType,
+					"    %s func %s(\n        _ request: %s = .init(),\n        handshakeTimeoutMs: Int = 10_000,\n        pingIntervalMs: Int = 15_000,\n        pingTimeoutMs: Int = 4_000,\n        reconnect: Bool = true,\n        maxReconnectAttempts: Int? = nil,\n        backoffMs: Int = 500,\n        maxBackoffMs: Int = 15_000,\n        jitter: Double = 0.5,\n        onOpen: (@Sendable (GappWebSocket<%s, %s>, Bool) -> Void)? = nil,\n        onMessage: (@Sendable (GappWebSocket<%s, %s>, %s) -> Void)? = nil,\n        onClose: (@Sendable (GappWebSocket<%s, %s>, URLSessionWebSocketTask.CloseCode, String?) -> Void)? = nil,\n        onStateChange: (@Sendable (GappWebSocket<%s, %s>, GappWebSocketState) -> Void)? = nil,\n        onError: (@Sendable (GappWebSocket<%s, %s>, Error) -> Void)? = nil\n    ) -> GappWebSocket<%s, %s> {\n",
+					vis, m.swiftName, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType, m.outType, m.inType,
 				))
 				b.WriteString(fmt.Sprintf(
 					"        return client.webSocket(%q, initialMessage: request, handshakeTimeoutMs: handshakeTimeoutMs, pingIntervalMs: pingIntervalMs, pingTimeoutMs: pingTimeoutMs, reconnect: reconnect, maxReconnectAttempts: maxReconnectAttempts, backoffMs: backoffMs, maxBackoffMs: maxBackoffMs, jitter: jitter, onOpen: onOpen, onMessage: onMessage, onClose: onClose, onStateChange: onStateChange, onError: onError)\n",
@@ -267,6 +269,11 @@ func GenerateSwiftService(req *pluginpb.CodeGeneratorRequest, protoFiles []strin
 			}
 		}
 		b.WriteString("}\n")
+		for _, m := range unary {
+			b.WriteString(fmt.Sprintf("\nextension %sClient.Method where Req == %s {\n", svc.name, m.inType))
+			b.WriteString(fmt.Sprintf("    %s static var %s: Self { Self(%q) }\n", vis, m.swiftName, svc.fullService+"/"+m.protoName))
+			b.WriteString("}\n")
+		}
 	}
 
 	if len(identDecls) > 0 {

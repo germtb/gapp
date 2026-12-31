@@ -6,6 +6,7 @@ import dev.gapp.GappCallOptions
 import dev.gapp.GappClient
 import dev.gapp.GappRpcEvent
 import dev.gapp.GappRpcEventParser
+import com.google.protobuf.MessageLite
 import dev.gapp.GappMethod
 import dev.gapp.GappWebSocket
 import dev.gapp.GappWebSocketState
@@ -62,14 +63,16 @@ sealed interface EchoRpcEvent {
 }
 
 class EchoClient(val client: GappClient) {
-    enum class Method(override val wireName: String) : GappMethod {
-        Say("Echo/Say"),
-        Bad("Echo/Bad"),
-        Secret("Echo/Secret");
+    object Method {
+        val Say = GappMethod("Echo/Say", dev.gapp.testproto.EchoMsg::class.java)
+        val Bad = GappMethod("Echo/Bad", dev.gapp.testproto.EchoMsg::class.java)
+        val Secret = GappMethod("Echo/Secret", dev.gapp.testproto.EchoMsg::class.java)
     }
 
-    fun isLoading(method: Method? = null): Boolean =
-        if (method != null) client.isLoading(method) else client.isServiceLoading("Echo")
+    fun isLoading(): Boolean = client.isServiceLoading("Echo")
+
+    fun <Req : MessageLite> isLoading(method: GappMethod<Req>, predicate: ((Req) -> Boolean)? = null): Boolean =
+        client.isLoading(method, predicate)
 
     suspend fun say(
         request: dev.gapp.testproto.EchoMsg = dev.gapp.testproto.EchoMsg.getDefaultInstance(),
@@ -95,10 +98,10 @@ class EchoClient(val client: GappClient) {
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
         onOpen: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Boolean) -> Unit)? = null,
-        onMessage: ((dev.gapp.testproto.EchoMsg) -> Unit)? = null,
-        onClose: ((Int, String) -> Unit)? = null,
-        onStateChange: ((GappWebSocketState) -> Unit)? = null,
-        onError: ((Throwable) -> Unit)? = null,
+        onMessage: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, dev.gapp.testproto.EchoMsg) -> Unit)? = null,
+        onClose: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, GappWebSocketState) -> Unit)? = null,
+        onError: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "Echo/Connect",
         dev.gapp.testproto.EchoMsg.parser(),
@@ -126,10 +129,10 @@ class EchoClient(val client: GappClient) {
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
         onOpen: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Boolean) -> Unit)? = null,
-        onMessage: ((dev.gapp.testproto.EchoMsg) -> Unit)? = null,
-        onClose: ((Int, String) -> Unit)? = null,
-        onStateChange: ((GappWebSocketState) -> Unit)? = null,
-        onError: ((Throwable) -> Unit)? = null,
+        onMessage: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, dev.gapp.testproto.EchoMsg) -> Unit)? = null,
+        onClose: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, GappWebSocketState) -> Unit)? = null,
+        onError: ((GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg>, Throwable) -> Unit)? = null,
     ): GappWebSocket<dev.gapp.testproto.EchoMsg, dev.gapp.testproto.EchoMsg> = client.webSocket(
         "Echo/Watch",
         dev.gapp.testproto.EchoMsg.parser(),

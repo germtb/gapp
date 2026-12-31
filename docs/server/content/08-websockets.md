@@ -56,7 +56,7 @@ func (s *ChatApp) Connect(
 	}
 }
 
-pb.RegisterChatStreams(mux, wsCfg, chatApp)
+mux.Handle("/ws/Chat/", limitMW(metricsMW(pb.ChatStreams(wsCfg, chatApp))))
 ```
 
 ### Rust
@@ -85,11 +85,10 @@ impl service::ChatStreamServer for ChatApp {
     }
 }
 
-let app = service::register_chat_streams(
-    gapp::GappApp::new(dispatcher),
-    ws_cfg,
-    Arc::clone(&chat_app),
-);
+let streams = service::chat_streams(ws_cfg, Arc::clone(&chat_app))
+    .route_layer(connection_limits)
+    .route_layer(metrics);
+let app = gapp::GappApp::new(dispatcher).merge(streams);
 ```
 
 ## Client streams and Store dispatch
@@ -152,7 +151,9 @@ ws.close()
 sub.close()
 ```
 
-`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional factory options across all clients. Decoded protobuf frames dispatch to registered stores (`reduceRpc`), while transport and decode errors are delivered to `onError`.
+`onMessage`, `onClose`, `onStateChange`, and `onError` are available as optional factory options across all clients — every callback receives the originating socket instance (`ws`) so replacing a connection never requires external generation IDs (`guard ws === self?.socket else { return }`). Decoded protobuf frames dispatch to registered stores (`reduceRpc`), while transport and decode errors are delivered to `onError`.
+
+- **`ws.connect()` vs `ws.reconnect()`**: `connect()` starts a fresh logical session (`reconnected` resets to `false`); `reconnect()` immediately tears down and reconnects the current logical session while preserving `reconnected == true` on the next `onOpen`.
 
 ## Reliability, auth, and tuning
 

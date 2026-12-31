@@ -56,6 +56,7 @@ pub struct RpcEvent {
 /// Context passed to RPC handlers and middleware (works identically for `/rpc/*` and `/__preload`).
 pub struct RpcContext {
     pub method: String,
+    pub source: RpcSource,
     pub headers: HeaderMap,
     pub extensions: Extensions,
     response_headers: Arc<Mutex<HeaderMap>>,
@@ -253,6 +254,7 @@ impl Dispatcher {
 
         let ctx = RpcContext {
             method,
+            source,
             headers,
             extensions,
             response_headers: Arc::clone(&response_headers),

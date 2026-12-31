@@ -44,7 +44,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     private val initialMessage: Out? = null,
     val handshakeTimeoutMs: Long = 10_000L,
     val pingIntervalMs: Long = 15_000L,
-    val reconnect: Boolean = true,
+    reconnect: Boolean = true,
     val maxReconnectAttempts: Int? = null,
     val backoffMs: Long = 500L,
     val maxBackoffMs: Long = 15_000L,
@@ -53,13 +53,15 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     httpClient: OkHttpClient = GappClient.defaultHttpClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val onOpen: ((GappWebSocket<In, Out>, Boolean) -> Unit)? = null,
-    private val onMessage: ((In) -> Unit)? = null,
-    private val onClose: ((Int, String) -> Unit)? = null,
-    private val onStateChange: ((GappWebSocketState) -> Unit)? = null,
-    private val onError: ((Throwable) -> Unit)? = null,
+    private val onMessage: ((GappWebSocket<In, Out>, In) -> Unit)? = null,
+    private val onClose: ((GappWebSocket<In, Out>, Int, String) -> Unit)? = null,
+    private val onStateChange: ((GappWebSocket<In, Out>, GappWebSocketState) -> Unit)? = null,
+    private val onError: ((GappWebSocket<In, Out>, Throwable) -> Unit)? = null,
     private val onUnauthorized: (suspend (GappRpcException) -> Unit)? = null,
     private val onStoreMessage: ((In) -> Unit)? = null,
 ) {
+    val autoReconnect: Boolean = reconnect
+
     // Shares the caller's connection/dispatcher pool while applying WebSocket ping keepalive
     private val wsClient: OkHttpClient = if (pingIntervalMs > 0L) {
         httpClient.newBuilder().pingInterval(pingIntervalMs, TimeUnit.MILLISECONDS).build()
@@ -77,7 +79,17 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
     var state: GappWebSocketState = GappWebSocketState.CLOSED
         private set
 
+    /** Starts a fresh logical connection (`reconnected` resets to `false`). */
     fun connect() {
+        startConnection(preserveSession = false)
+    }
+
+    /** Immediately reconnects the current logical session, preserving `reconnected == true` on the next `onOpen`. */
+    fun reconnect() {
+        startConnection(preserveSession = true)
+    }
+
+    private fun startConnection(preserveSession: Boolean) {
         val gen: Long
         val prevSocket: WebSocket?
         val prevJob: Job?
@@ -96,11 +108,11 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
 
         val runner = scope.launch {
             var attempt = 0
-            var hasOpenedOnce = false
+            var hasOpenedOnce = preserveSession
 
             while (isCurrent(gen)) {
                 transition(
-                    if (attempt == 0) GappWebSocketState.CONNECTING else GappWebSocketState.RECONNECTING,
+                    if (attempt == 0 && !preserveSession) GappWebSocketState.CONNECTING else GappWebSocketState.RECONNECTING,
                     gen,
                     onStateChange,
                 )
@@ -126,9 +138,9 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                                 try {
                                     val msg = parser.parseFrom(bytes.toByteArray())
                                     onStoreMessage?.invoke(msg)
-                                    onMessage?.invoke(msg)
+                                    onMessage?.invoke(this@GappWebSocket, msg)
                                 } catch (e: Throwable) {
-                                    if (isCurrent(gen)) onError?.invoke(e)
+                                    if (isCurrent(gen)) onError?.invoke(this@GappWebSocket, e)
                                 }
                             }
 
@@ -137,7 +149,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                             }
 
                             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                                if (isCurrent(gen)) onClose?.invoke(code, reason)
+                                if (isCurrent(gen)) onClose?.invoke(this@GappWebSocket, code, reason)
                                 closedSignal.complete(Triple(code, reason, true))
                             }
 
@@ -152,7 +164,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                                 if (!openSignal.isCompleted) {
                                     openSignal.completeExceptionally(t)
                                 } else {
-                                    if (isCurrent(gen)) onError?.invoke(t)
+                                    if (isCurrent(gen)) onError?.invoke(this@GappWebSocket, t)
                                     closedSignal.complete(Triple(null, "", false))
                                 }
                             }
@@ -205,7 +217,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                         }
                     }
                     if (isCurrent(gen)) {
-                        onError?.invoke(e)
+                        onError?.invoke(this@GappWebSocket, e)
                         unauthorizedReason?.let { msg ->
                             onUnauthorized?.invoke(
                                 GappRpcException(
@@ -283,7 +295,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
 
     private fun isCurrent(gen: Long): Boolean = synchronized(lock) { generation == gen }
 
-    private fun transition(next: GappWebSocketState, gen: Long, cb: ((GappWebSocketState) -> Unit)?) {
+    private fun transition(next: GappWebSocketState, gen: Long, cb: ((GappWebSocket<In, Out>, GappWebSocketState) -> Unit)?) {
         val changed = synchronized(lock) {
             if (generation != gen || state == next) false
             else {
@@ -291,11 +303,11 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
                 true
             }
         }
-        if (changed) cb?.invoke(next)
+        if (changed) cb?.invoke(this, next)
     }
 
     private fun canRetry(attempt: Int): Boolean {
-        if (!reconnect) return false
+        if (!autoReconnect) return false
         return maxReconnectAttempts == null || attempt < maxReconnectAttempts
     }
 

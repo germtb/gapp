@@ -23,13 +23,35 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Implemented by generated `<Service>Client.Method` enums for zero-string loading checks. */
-interface GappMethod {
-    val wireName: String
-}
+/** Typed RPC method descriptor carrying its protobuf request type for zero-cast loading predicates. */
+class GappMethod<Req : MessageLite>(
+    val wireName: String,
+    val reqClass: Class<Req>,
+)
 
-/** Enables `TasksClient.Method.CreateTask in loading` against [GappClient.loading]. */
-operator fun Set<String>.contains(method: GappMethod): Boolean = method.wireName in this
+/** Reactive snapshot of currently in-flight RPC requests exposed by [GappClient.loading]. */
+class GappLoadingState internal constructor(
+    private val active: Map<String, List<MessageLite>>,
+) {
+    fun isEmpty(): Boolean = active.isEmpty()
+    fun isNotEmpty(): Boolean = active.isNotEmpty()
+    operator fun contains(method: String): Boolean = active[method]?.isNotEmpty() == true
+    operator fun contains(method: GappMethod<*>): Boolean = active[method.wireName]?.isNotEmpty() == true
+
+    fun <Req : MessageLite> isLoading(
+        method: GappMethod<Req>,
+        predicate: ((Req) -> Boolean)? = null,
+    ): Boolean {
+        val reqs = active[method.wireName] ?: return false
+        if (predicate == null) return reqs.isNotEmpty()
+        return reqs.any { method.reqClass.isInstance(it) && predicate(method.reqClass.cast(it)) }
+    }
+
+    fun isServiceLoading(service: String): Boolean {
+        val prefix = "$service/"
+        return active.keys.any { it.startsWith(prefix) }
+    }
+}
 
 /** Per-call overrides for [GappClient.call]. */
 data class GappCallOptions(
@@ -56,11 +78,12 @@ class GappClient(
     private val stores = CopyOnWriteArrayList<GappStoreListener>()
     private val latestSeq = ConcurrentHashMap<String, AtomicLong>()
     private val pendingLock = Any()
-    private val pendingCounts = HashMap<String, Int>()
-    private val _loading = MutableStateFlow<Set<String>>(emptySet())
+    private var nextPendingId = 0L
+    private val pendingRequests = HashMap<String, MutableList<Pair<Long, MessageLite>>>()
+    private val _loading = MutableStateFlow(GappLoadingState(emptyMap()))
 
-    /** Reactive set of currently in-flight `Service/Method` wire names on this client. */
-    val loading: StateFlow<Set<String>> = _loading.asStateFlow()
+    /** Reactive snapshot of currently in-flight RPC requests on this client. */
+    val loading: StateFlow<GappLoadingState> = _loading.asStateFlow()
 
     /** Returns true while any RPC (or a specific `Service/Method`) on this client is in flight. */
     fun isLoading(method: String? = null): Boolean {
@@ -68,25 +91,39 @@ class GappClient(
         return if (method == null) active.isNotEmpty() else method in active
     }
 
-    /** Returns true while a typed generated [GappMethod] is in flight. */
-    fun isLoading(method: GappMethod): Boolean = method.wireName in _loading.value
+    /** Returns true while a typed [GappMethod] is in flight (optionally matching a request predicate). */
+    fun <Req : MessageLite> isLoading(
+        method: GappMethod<Req>,
+        predicate: ((Req) -> Boolean)? = null,
+    ): Boolean = _loading.value.isLoading(method, predicate)
 
     /** Returns true while any RPC belonging to `service` (e.g. `"Tasks"`) is in flight. */
-    fun isServiceLoading(service: String): Boolean {
-        val prefix = "$service/"
-        return _loading.value.any { it.startsWith(prefix) }
+    fun isServiceLoading(service: String): Boolean = _loading.value.isServiceLoading(service)
+
+    private fun startPending(method: String, request: MessageLite): Long {
+        synchronized(pendingLock) {
+            val id = ++nextPendingId
+            pendingRequests.getOrPut(method) { ArrayList() }.add(id to request)
+            publishLoadingLocked()
+            return id
+        }
     }
 
-    private fun adjustPending(method: String, delta: Int) {
+    private fun endPending(method: String, id: Long) {
         synchronized(pendingLock) {
-            val prev = pendingCounts[method] ?: 0
-            val next = (prev + delta).coerceAtLeast(0)
-            if (prev == next) return
-            if (next == 0) pendingCounts.remove(method) else pendingCounts[method] = next
-            if ((prev > 0) != (next > 0)) {
-                _loading.value = pendingCounts.keys.toSet()
-            }
+            val list = pendingRequests[method] ?: return
+            if (!list.removeAll { it.first == id }) return
+            if (list.isEmpty()) pendingRequests.remove(method)
+            publishLoadingLocked()
         }
+    }
+
+    private fun publishLoadingLocked() {
+        val snap = HashMap<String, List<MessageLite>>(pendingRequests.size)
+        for ((k, v) in pendingRequests) {
+            snap[k] = v.map { it.second }
+        }
+        _loading.value = GappLoadingState(snap)
     }
 
     /** Registers a [GappStore] to receive RPC lifecycle events from this client and returns it. */
@@ -112,7 +149,7 @@ class GappClient(
         val seqCounter = latestSeq.computeIfAbsent(method) { AtomicLong(0L) }
         val seq = seqCounter.incrementAndGet()
         val send = GappRpcSend(method, request)
-        adjustPending(method, 1)
+        val pendingId = startPending(method, request)
         if (stores.isNotEmpty()) {
             for (store in stores) {
                 store.handleSendRpc(send)
@@ -147,7 +184,7 @@ class GappClient(
             }
             throw err
         } finally {
-            adjustPending(method, -1)
+            endPending(method, pendingId)
         }
     }
 
@@ -172,10 +209,10 @@ class GappClient(
         maxBackoffMs: Long = 15_000L,
         jitter: Double = 0.5,
         onOpen: ((GappWebSocket<In, Out>, Boolean) -> Unit)? = null,
-        onMessage: ((In) -> Unit)? = null,
-        onClose: ((Int, String) -> Unit)? = null,
-        onStateChange: ((GappWebSocketState) -> Unit)? = null,
-        onError: ((Throwable) -> Unit)? = null,
+        onMessage: ((GappWebSocket<In, Out>, In) -> Unit)? = null,
+        onClose: ((GappWebSocket<In, Out>, Int, String) -> Unit)? = null,
+        onStateChange: ((GappWebSocket<In, Out>, GappWebSocketState) -> Unit)? = null,
+        onError: ((GappWebSocket<In, Out>, Throwable) -> Unit)? = null,
     ): GappWebSocket<In, Out> {
         val trimmed = baseUrl.trimEnd('/')
         val wsBase = when {
