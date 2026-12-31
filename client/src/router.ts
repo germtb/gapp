@@ -21,20 +21,11 @@ type ExtractParams<S extends string> = S extends `${infer Head}/${infer Rest}`
 export type QueryParamValue = string | number | boolean | string[];
 
 type UrlArgs<Path extends string> = {} extends ExtractParams<Path>
-  ? [
-      params?: ExtractParams<Path>,
-      queryParams?: Record<string, QueryParamValue>,
-    ]
-  : [
-      params: ExtractParams<Path>,
-      queryParams?: Record<string, QueryParamValue>,
-    ];
+  ? [params?: ExtractParams<Path>, queryParams?: Record<string, QueryParamValue>]
+  : [params: ExtractParams<Path>, queryParams?: Record<string, QueryParamValue>];
 
 export type Route<Path extends string, Metadata> = {
-  factory: (
-    props: ExtractParams<Path>,
-    query: Record<string, string>,
-  ) => Metadata;
+  factory: (props: ExtractParams<Path>, query: Record<string, string>) => Metadata;
   path: Path;
 };
 
@@ -53,9 +44,7 @@ export type SearchParamPatch = Record<
   string | number | boolean | string[] | null | undefined
 >;
 
-export type SearchParamUpdater =
-  | SearchParamPatch
-  | ((params: URLSearchParams) => void);
+export type SearchParamUpdater = SearchParamPatch | ((params: URLSearchParams) => void);
 
 export type UpdateSearchParamsOptions = {
   /** Replace current history entry instead of pushing (default: true). */
@@ -97,60 +86,46 @@ export type RouterOptions = {
   onRpcError?: (error: Error, decl: RpcDeclaration) => void;
 };
 
-type WrappedHistoryState = {
-  __gapp: true;
-  key: string;
-  state: unknown;
+type UrlParts = { pathname: string; search: string; hash: string };
+type WrappedHistoryState = { __gapp: true; key: string; state: unknown };
+type CompiledRoute<Metadata> = { route: Route<any, Metadata>; parts: string[] };
+type CachedRpc = { expiresAt: number; commit?: () => void };
+type InFlightRpc = {
+  abort: AbortController;
+  promise: Promise<unknown>;
+  invalidated: boolean;
+  global: boolean;
+  prefetch: boolean;
+};
+type MatchResult<Metadata> = {
+  pattern: string | null;
+  metadata: Metadata | null;
+  params: Record<string, string | undefined>;
+  searchParams: URLSearchParams;
 };
 
 let keyCounter = 0;
-function nextHistoryKey(): string {
-  keyCounter += 1;
-  return `g${Date.now().toString(36)}_${keyCounter.toString(36)}`;
-}
+const nextHistoryKey = () => `g${Date.now().toString(36)}_${(++keyCounter).toString(36)}`;
 
-function isWrappedState(v: unknown): v is WrappedHistoryState {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    (v as WrappedHistoryState).__gapp === true &&
-    typeof (v as WrappedHistoryState).key === "string"
-  );
-}
+const isWrappedState = (v: unknown): v is WrappedHistoryState =>
+  typeof v === "object" &&
+  v !== null &&
+  (v as WrappedHistoryState).__gapp === true &&
+  typeof (v as WrappedHistoryState).key === "string";
 
-function wrapState(key: string, state: unknown): WrappedHistoryState {
-  return { __gapp: true, key, state };
-}
+const unwrapState = (raw: unknown, fallbackKey: string): { key: string; state: unknown } =>
+  isWrappedState(raw) ? { key: raw.key, state: raw.state } : { key: fallbackKey, state: raw ?? undefined };
 
-function unwrapState(
-  raw: unknown,
-  fallbackKey: string,
-): { key: string; state: unknown } {
-  if (isWrappedState(raw)) {
-    return { key: raw.key, state: raw.state };
-  }
-  return { key: fallbackKey, state: raw ?? undefined };
-}
-
-function splitUrl(url: string): {
-  pathname: string;
-  search: string;
-  hash: string;
-} {
-  let rest = url;
-  let hash = "";
-  const h = rest.indexOf("#");
-  if (h !== -1) {
-    hash = rest.slice(h);
-    rest = rest.slice(0, h);
-  }
-  let search = "";
-  const q = rest.indexOf("?");
-  if (q !== -1) {
-    search = rest.slice(q);
-    rest = rest.slice(0, q);
-  }
-  return { pathname: rest || "/", search, hash };
+function splitUrl(url: string): UrlParts {
+  const h = url.indexOf("#");
+  const hash = h === -1 ? "" : url.slice(h);
+  const noHash = h === -1 ? url : url.slice(0, h);
+  const q = noHash.indexOf("?");
+  return {
+    pathname: (q === -1 ? noHash : noHash.slice(0, q)) || "/",
+    search: q === -1 ? "" : noHash.slice(q),
+    hash,
+  };
 }
 
 function defaultWindowAPI(): WindowAPI {
@@ -160,36 +135,29 @@ function defaultWindowAPI(): WindowAPI {
       getSearch: () => window.location.search,
       getHash: () => window.location.hash,
       getState: () => window.history.state,
-      navigate: (to: string, replace?: boolean, state?: unknown) => {
-        if (replace) {
-          window.history.replaceState(state ?? null, "", to);
-        } else {
-          window.history.pushState(state ?? null, "", to);
-        }
-      },
-      go: (delta: number) => window.history.go(delta),
+      navigate: (to, replace, state) =>
+        replace
+          ? window.history.replaceState(state ?? null, "", to)
+          : window.history.pushState(state ?? null, "", to),
+      go: (delta) => window.history.go(delta),
       addEventListener: (type, listener) => window.addEventListener(type, listener),
-      removeEventListener: (type, listener) =>
-        window.removeEventListener(type, listener),
+      removeEventListener: (type, listener) => window.removeEventListener(type, listener),
     };
   }
 
-  // Complete in-memory history stack for Node tests / SSR
-  type Entry = { pathname: string; search: string; hash: string; state: unknown };
-  const entries: Entry[] = [
+  // In-memory history stack for Node tests
+  const entries: Array<UrlParts & { state: unknown }> = [
     { pathname: "/", search: "", hash: "", state: null },
   ];
   let idx = 0;
   const listeners = new Set<() => void>();
-
   return {
     getPathname: () => entries[idx]!.pathname,
     getSearch: () => entries[idx]!.search,
     getHash: () => entries[idx]!.hash,
     getState: () => entries[idx]!.state,
-    navigate: (to: string, replace?: boolean, state?: unknown) => {
-      const parsed = splitUrl(to);
-      const entry: Entry = { ...parsed, state: state ?? null };
+    navigate: (to, replace, state) => {
+      const entry = { ...splitUrl(to), state: state ?? null };
       if (replace) {
         entries[idx] = entry;
       } else {
@@ -198,35 +166,15 @@ function defaultWindowAPI(): WindowAPI {
         idx = entries.length - 1;
       }
     },
-    go: (delta: number) => {
+    go: (delta) => {
       const next = idx + delta;
       if (next < 0 || next >= entries.length) return;
       idx = next;
       for (const fn of Array.from(listeners)) fn();
     },
-    addEventListener: (type, listener) => {
-      if (type === "popstate") listeners.add(listener);
-    },
-    removeEventListener: (type, listener) => {
-      if (type === "popstate") listeners.delete(listener);
-    },
+    addEventListener: (type, listener) => { if (type === "popstate") listeners.add(listener); },
+    removeEventListener: (type, listener) => { if (type === "popstate") listeners.delete(listener); },
   };
-}
-
-function queryToRecord(params: URLSearchParams): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of params.entries()) {
-    out[k] = v;
-  }
-  return out;
-}
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
 }
 
 function splitPattern(pattern: string): string[] {
@@ -234,58 +182,37 @@ function splitPattern(pattern: string): string[] {
   return trimmed === "" ? [] : trimmed.split("/");
 }
 
-function segmentRank(seg: string): number {
-  if (!seg.startsWith(":")) return 3;
-  return seg.endsWith("?") ? 1 : 2;
-}
+const segmentRank = (seg: string) => (!seg.startsWith(":") ? 3 : seg.endsWith("?") ? 1 : 2);
 
-type CompiledRoute<Metadata> = {
-  route: Route<any, Metadata>;
-  parts: string[];
-};
-
-function compareRoutes<Metadata>(
-  a: CompiledRoute<Metadata>,
-  b: CompiledRoute<Metadata>,
-): number {
+function compareRoutes<Metadata>(a: CompiledRoute<Metadata>, b: CompiledRoute<Metadata>): number {
   const n = Math.min(a.parts.length, b.parts.length);
   for (let i = 0; i < n; i++) {
     const diff = segmentRank(b.parts[i]!) - segmentRank(a.parts[i]!);
     if (diff !== 0) return diff;
   }
-  if (a.parts.length !== b.parts.length) {
-    return a.parts.length - b.parts.length;
-  }
+  if (a.parts.length !== b.parts.length) return a.parts.length - b.parts.length;
   return a.route.path < b.route.path ? -1 : a.route.path > b.route.path ? 1 : 0;
 }
 
-function matchPattern(
-  patternParts: string[],
-  pathParts: string[],
-): Record<string, string | undefined> | null {
+function matchPattern(patternParts: string[], pathParts: string[]): Record<string, string | undefined> | null {
   const params: Record<string, string | undefined> = {};
   let pi = 0;
-
   for (const pp of patternParts) {
     if (pp.startsWith(":")) {
       const optional = pp.endsWith("?");
       const name = optional ? pp.slice(1, -1) : pp.slice(1);
       if (pi < pathParts.length) {
-        params[name] = safeDecode(pathParts[pi]!);
+        try { params[name] = decodeURIComponent(pathParts[pi]!); } catch { params[name] = pathParts[pi]!; }
         pi++;
       } else if (!optional) {
         return null;
       } else {
         params[name] = undefined;
       }
-    } else {
-      if (pi >= pathParts.length || pathParts[pi] !== pp) {
-        return null;
-      }
-      pi++;
+    } else if (pi >= pathParts.length || pathParts[pi++] !== pp) {
+      return null;
     }
   }
-
   return pi === pathParts.length ? params : null;
 }
 
@@ -301,8 +228,7 @@ function substituteRpcParams(
   for (const [key, tmpl] of Object.entries(rpcParams)) {
     if (tmpl.startsWith("?")) {
       const optional = tmpl.endsWith("?");
-      const qKey = optional ? tmpl.slice(1, -1) : tmpl.slice(1);
-      const val = searchParams.get(qKey);
+      const val = searchParams.get(optional ? tmpl.slice(1, -1) : tmpl.slice(1));
       if (val === null || val === "") {
         if (optional) continue;
         return null;
@@ -310,18 +236,13 @@ function substituteRpcParams(
       out[key] = val;
       continue;
     }
-
     let missing = false;
-    const replaced = tmpl.replace(PARAM_TOKEN_RE, (tok, name: string) => {
+    out[key] = tmpl.replace(PARAM_TOKEN_RE, (tok, name: string) => {
       const val = routeParams[name];
-      if (val === undefined) {
-        missing = true;
-        return tok;
-      }
+      if (val === undefined) { missing = true; return tok; }
       return val;
     });
     if (missing) return null;
-    out[key] = replaced;
   }
   return out;
 }
@@ -331,29 +252,16 @@ function detectRegistry(rpc?: Record<string, any>): StoreRegistry | undefined {
   const direct = (rpc as Record<PropertyKey, any>)[GAPP_REGISTRY];
   if (direct) return direct as StoreRegistry;
   for (const val of Object.values(rpc)) {
-    if (val && typeof val === "object") {
-      const reg = (val as Record<PropertyKey, any>)[GAPP_REGISTRY];
-      if (reg) return reg as StoreRegistry;
-    }
+    const reg = val && typeof val === "object" ? (val as Record<PropertyKey, any>)[GAPP_REGISTRY] : undefined;
+    if (reg) return reg as StoreRegistry;
   }
   return undefined;
 }
 
+const extractRouteRpcs = (metadata: unknown): RpcDeclaration[] | undefined =>
+  metadata && typeof metadata === "object" ? (metadata as { rpcs?: RpcDeclaration[] }).rpcs : undefined;
+
 const MAX_CACHED_RPC_KEYS = 256;
-
-type CachedRpc = {
-  expiresAt: number;
-  /** Replays the buffered response into StoreRegistry when navigation commits. */
-  commit?: () => void;
-};
-
-type InFlightRpc = {
-  abort: AbortController;
-  promise: Promise<unknown>;
-  invalidated: boolean;
-  global: boolean;
-  prefetch: boolean;
-};
 
 export class Router<Metadata> {
   private windowAPI: WindowAPI;
@@ -368,10 +276,10 @@ export class Router<Metadata> {
   private registered: Set<Route<any, Metadata>>;
   private subscribers = createCallbackSet<Metadata | null>();
 
-  private currentUrl: string;
-  private currentLocation: LocationSnapshot;
-  private currentSnapshot: Metadata | null;
-  private activeRoutePattern: string | null;
+  private currentUrl = "/";
+  private currentLocation!: LocationSnapshot;
+  private currentSnapshot: Metadata | null = null;
+  private activeRoutePattern: string | null = null;
   private completedGlobalKeys = new Set<string>();
   private completedRpcKeys = new Set<string>();
   private completedOnceKeys = new Set<string>();
@@ -380,13 +288,8 @@ export class Router<Metadata> {
   private pending = false;
   private navSeq = 0;
 
-  constructor(
-    routes: Route<any, Metadata>[],
-    options?: RouterOptions,
-  ) {
-    if (routes.length === 0) {
-      throw new Error("At least one route is required.");
-    }
+  constructor(routes: Route<any, Metadata>[], options?: RouterOptions) {
+    if (routes.length === 0) throw new Error("At least one route is required.");
 
     this.windowAPI = options?.windowAPI ?? defaultWindowAPI();
     this.rpc = options?.rpc as Record<string, any> | undefined;
@@ -402,47 +305,28 @@ export class Router<Metadata> {
       .map((route) => ({ route, parts: splitPattern(route.path) }))
       .sort(compareRoutes);
 
-    const { pathname, search, hash } = this.readWindowParts();
-    this.currentUrl = pathname + search + hash;
+    const parts = this.readWindowParts();
+    const url = parts.pathname + parts.search + parts.hash;
     const rawState = this.windowAPI.getState?.();
     const { key, state } = unwrapState(rawState, nextHistoryKey());
     if (!isWrappedState(rawState)) {
       // Persist initial history entry identity so Back restores the exact same key
-      this.windowAPI.navigate(this.currentUrl, true, wrapState(key, state));
+      this.windowAPI.navigate(url, true, { __gapp: true, key, state });
     }
-
-    const initial = this.matchFull(this.currentUrl);
-    this.currentSnapshot = initial.metadata;
-    this.activeRoutePattern = initial.pattern;
-    this.currentLocation = {
-      pathname,
-      search,
-      hash,
-      key,
-      state,
-      params: initial.params,
-      query: initial.searchParams,
-    };
-
+    this.applyMatch(parts, this.matchFull(url), key, state);
     this.windowAPI.addEventListener("popstate", this.onPopstate);
   }
 
   cleanup(): void {
     this.navSeq++;
-    for (const entry of this.inFlightRpcs.values()) {
-      entry.abort.abort();
-    }
+    for (const entry of this.inFlightRpcs.values()) entry.abort.abort();
     this.inFlightRpcs.clear();
     this.pending = false;
     this.windowAPI.removeEventListener("popstate", this.onPopstate);
     this.subscribers.clear();
   }
 
-  private readWindowParts(): {
-    pathname: string;
-    search: string;
-    hash: string;
-  } {
+  private readWindowParts(): UrlParts {
     return {
       pathname: this.windowAPI.getPathname(),
       search: this.windowAPI.getSearch?.() ?? "",
@@ -450,12 +334,22 @@ export class Router<Metadata> {
     };
   }
 
+  private applyMatch(parts: UrlParts, match: MatchResult<Metadata>, key: string, state: unknown): void {
+    this.currentUrl = parts.pathname + parts.search + parts.hash;
+    this.currentSnapshot = match.metadata;
+    this.activeRoutePattern = match.pattern;
+    this.currentLocation = {
+      ...parts,
+      key,
+      state,
+      params: match.params,
+      query: match.searchParams,
+    };
+  }
+
   private onPopstate = (): void => {
     const { pathname, search, hash } = this.readWindowParts();
-    const { key, state } = unwrapState(
-      this.windowAPI.getState?.(),
-      nextHistoryKey(),
-    );
+    const { key, state } = unwrapState(this.windowAPI.getState?.(), nextHistoryKey());
     void this.transitionTo(pathname + search + hash, false, false, state, key, false);
   };
 
@@ -468,9 +362,7 @@ export class Router<Metadata> {
     if (!Array.isArray(rpcs)) return keys;
     for (const decl of rpcs) {
       const req = substituteRpcParams(decl.params, routeParams, searchParams);
-      if (req !== null) {
-        keys.add(canonicalRpcKey(decl.method, req));
-      }
+      if (req !== null) keys.add(canonicalRpcKey(decl.method, req));
     }
     return keys;
   }
@@ -484,39 +376,18 @@ export class Router<Metadata> {
     forceRevalidate: boolean,
   ): Promise<void> {
     const seq = ++this.navSeq;
-
     const targetParts = splitUrl(to);
-    const targetUrl =
-      targetParts.pathname + targetParts.search + targetParts.hash;
-    const match = this.matchFull(targetUrl);
+    const match = this.matchFull(targetParts.pathname + targetParts.search + targetParts.hash);
+    const sameRoute = !forceRevalidate && match.pattern !== null && match.pattern === this.activeRoutePattern;
+    const routeRpcs = extractRouteRpcs(match.metadata);
+    const nextGlobalKeys = this.computeKeys(this.globalRpcs, match.params, match.searchParams);
+    const nextRouteKeys = this.computeKeys(routeRpcs, match.params, match.searchParams);
 
-    const sameRoute =
-      !forceRevalidate &&
-      match.pattern !== null &&
-      match.pattern === this.activeRoutePattern;
-
-    const routeRpcs =
-      match.metadata && typeof match.metadata === "object"
-        ? (match.metadata as { rpcs?: RpcDeclaration[] }).rpcs
-        : undefined;
-    const nextGlobalKeys = this.computeKeys(
-      this.globalRpcs,
-      match.params,
-      match.searchParams,
-    );
-    const nextRouteKeys = this.computeKeys(
-      routeRpcs,
-      match.params,
-      match.searchParams,
-    );
-
-    // Abort obsolete in-flight RPCs; preserve surviving global RPCs and matching prefetches!
-    for (const [key, entry] of Array.from(this.inFlightRpcs.entries())) {
+    // Abort obsolete in-flight RPCs; preserve surviving global RPCs and matching prefetches
+    for (const [key, entry] of this.inFlightRpcs) {
       const keep = entry.global
         ? !forceRevalidate && nextGlobalKeys.has(key)
-        : !forceRevalidate &&
-          nextRouteKeys.has(key) &&
-          (sameRoute || entry.prefetch);
+        : !forceRevalidate && nextRouteKeys.has(key) && (sameRoute || entry.prefetch);
       if (!keep) {
         entry.invalidated = true;
         entry.abort.abort();
@@ -527,7 +398,7 @@ export class Router<Metadata> {
     if (forceRevalidate) {
       this.completedGlobalKeys.clear();
     } else {
-      for (const k of Array.from(this.completedGlobalKeys)) {
+      for (const k of this.completedGlobalKeys) {
         if (!nextGlobalKeys.has(k)) this.completedGlobalKeys.delete(k);
       }
       // Promote any frame-0 hydrated global RPCs before route change clears hydrated set
@@ -543,7 +414,7 @@ export class Router<Metadata> {
       this.completedRpcKeys.clear();
       this.registry?.clearHydrated();
     } else {
-      for (const k of Array.from(this.completedRpcKeys)) {
+      for (const k of this.completedRpcKeys) {
         if (!nextRouteKeys.has(k)) this.completedRpcKeys.delete(k);
       }
     }
@@ -551,42 +422,17 @@ export class Router<Metadata> {
     const deferredCommits: Array<() => void> = [];
     const promises =
       match.metadata !== null || this.globalRpcs.length > 0
-        ? this.startRouteRpcs(
-            routeRpcs,
-            match.params,
-            match.searchParams,
-            sameRoute,
-            forceRevalidate,
-            deferredCommits,
-          )
+        ? this.startRouteRpcs(routeRpcs, match.params, match.searchParams, sameRoute, forceRevalidate, deferredCommits)
         : [];
-
-    const entryKey =
-      explicitKey ?? (replace ? this.currentLocation.key : nextHistoryKey());
+    const entryKey = explicitKey ?? (replace ? this.currentLocation.key : nextHistoryKey());
 
     const commit = () => {
-      for (const fn of deferredCommits) {
-        fn();
-      }
+      for (const fn of deferredCommits) fn();
       if (pushHistory) {
-        this.windowAPI.navigate(to, replace, wrapState(entryKey, nextState));
-        // Initial server-preload hydration phase ends once any navigation commits;
-        // surviving dependencies were already promoted into completedRpcKeys.
+        this.windowAPI.navigate(to, replace, { __gapp: true, key: entryKey, state: nextState });
         this.registry?.clearHydrated();
       }
-      const parts = pushHistory ? this.readWindowParts() : targetParts;
-      this.currentUrl = parts.pathname + parts.search + parts.hash;
-      this.currentSnapshot = match.metadata;
-      this.activeRoutePattern = match.pattern;
-      this.currentLocation = {
-        pathname: parts.pathname,
-        search: parts.search,
-        hash: parts.hash,
-        key: entryKey,
-        state: nextState,
-        params: match.params,
-        query: match.searchParams,
-      };
+      this.applyMatch(pushHistory ? this.readWindowParts() : targetParts, match, entryKey, nextState);
       this.pending = false;
       this.subscribers.call(this.currentSnapshot);
     };
@@ -598,33 +444,26 @@ export class Router<Metadata> {
 
     this.pending = true;
     this.subscribers.call(this.currentSnapshot);
-
     return Promise.allSettled(promises).then(() => {
-      if (seq !== this.navSeq) return;
-      commit();
+      if (seq === this.navSeq) commit();
     });
   }
 
-  private resolveRpcTarget(
-    fullMethod: string,
-  ): { target: Record<string, any>; methodName: string } | null {
+  private resolveRpcTarget(fullMethod: string): { target: Record<string, any>; methodName: string } | null {
     if (!this.rpc) return null;
     const slash = fullMethod.lastIndexOf("/");
     if (slash === -1) return null;
-    const svc = fullMethod.slice(0, slash);
+    const svcClient = this.rpc[fullMethod.slice(0, slash)];
     const methodName = fullMethod.slice(slash + 1);
-    const svcClient = this.rpc[svc];
-    if (svcClient && typeof svcClient[methodName] === "function") {
-      return { target: svcClient, methodName };
-    }
-    return null;
+    return svcClient && typeof svcClient[methodName] === "function"
+      ? { target: svcClient, methodName }
+      : null;
   }
 
   private recordCache(key: string, ttlMs: number, commit?: () => void): void {
     if (ttlMs <= 0) return;
-    const expiresAt = ttlMs === Infinity ? Infinity : Date.now() + ttlMs;
     this.cachedRpcs.delete(key);
-    this.cachedRpcs.set(key, { expiresAt, commit });
+    this.cachedRpcs.set(key, { expiresAt: ttlMs === Infinity ? Infinity : Date.now() + ttlMs, commit });
     if (this.cachedRpcs.size > MAX_CACHED_RPC_KEYS) {
       const oldest = this.cachedRpcs.keys().next().value;
       if (oldest !== undefined) this.cachedRpcs.delete(oldest);
@@ -686,12 +525,8 @@ export class Router<Metadata> {
       global: isGlobal,
       prefetch: isPrefetch,
     };
-    const internalCall = (resolved.target as Record<PropertyKey, any>)[
-      GAPP_CALL_INTERNAL
-    ];
-    const commitResult = (resolved.target as Record<PropertyKey, any>)[
-      GAPP_COMMIT_RESULT
-    ] as
+    const internalCall = (resolved.target as Record<PropertyKey, any>)[GAPP_CALL_INTERNAL];
+    const commitResult = (resolved.target as Record<PropertyKey, any>)[GAPP_COMMIT_RESULT] as
       | ((method: string, request: unknown, result: { ok: true; value: unknown } | { ok: false; error: Error }) => void)
       | undefined;
 
@@ -713,20 +548,12 @@ export class Router<Metadata> {
             ? () => commitResult(resolved.methodName, req, { ok: true, value: val })
             : undefined;
           if (entry.prefetch) {
-            // Keep buffered — do NOT dispatch to stores until the user actually navigates!
             this.recordCache(key, Math.max(ttl, this.prefetchTtlMs), replay);
           } else {
-            // If this started as a buffered prefetch and got promoted on click, dispatch now!
-            if (isPrefetch) {
-              replay?.();
-            }
+            if (isPrefetch) replay?.();
             (isGlobal ? this.completedGlobalKeys : this.completedRpcKeys).add(key);
-            if (decl.once) {
-              this.completedOnceKeys.add(key);
-            }
-            if (!isGlobal && ttl > 0) {
-              this.recordCache(key, ttl, replay);
-            }
+            if (decl.once) this.completedOnceKeys.add(key);
+            if (!isGlobal && ttl > 0) this.recordCache(key, ttl, replay);
           }
         }
         return val;
@@ -734,16 +561,12 @@ export class Router<Metadata> {
       .catch((err) => {
         if (!entry.prefetch && !entry.invalidated && !abort.signal.aborted) {
           const error = err instanceof Error ? err : new Error(String(err));
-          if (isPrefetch) {
-            commitResult?.(resolved.methodName, req, { ok: false, error });
-          }
+          if (isPrefetch) commitResult?.(resolved.methodName, req, { ok: false, error });
           this.onRpcError?.(error, decl);
         }
       })
       .finally(() => {
-        if (this.inFlightRpcs.get(key) === entry) {
-          this.inFlightRpcs.delete(key);
-        }
+        if (this.inFlightRpcs.get(key) === entry) this.inFlightRpcs.delete(key);
       });
 
     entry.promise = tracked;
@@ -760,11 +583,10 @@ export class Router<Metadata> {
     deferredCommits: Array<() => void>,
   ): Promise<unknown>[] {
     if (!this.rpc) return [];
-    const items: Array<{ decl: RpcDeclaration; global: boolean }> = [];
-    for (const decl of this.globalRpcs) items.push({ decl, global: true });
-    if (Array.isArray(routeRpcs)) {
-      for (const decl of routeRpcs) items.push({ decl, global: false });
-    }
+    const items = [
+      ...this.globalRpcs.map((decl) => ({ decl, global: true })),
+      ...(Array.isArray(routeRpcs) ? routeRpcs.map((decl) => ({ decl, global: false })) : []),
+    ];
     if (items.length === 0) return [];
 
     const promises: Promise<unknown>[] = [];
@@ -773,17 +595,11 @@ export class Router<Metadata> {
       if (req === null) continue;
       const key = canonicalRpcKey(decl.method, req);
 
-      if (decl.once && this.isDependencySatisfied(decl, req, key, isGlobal)) {
-        continue;
-      }
+      if (decl.once && this.isDependencySatisfied(decl, req, key, isGlobal)) continue;
 
       if (!forceRevalidate) {
         const existing = this.inFlightRpcs.get(key);
-        if (
-          existing &&
-          !existing.invalidated &&
-          (isGlobal || sameRoute || existing.prefetch)
-        ) {
+        if (existing && !existing.invalidated && (isGlobal || sameRoute || existing.prefetch)) {
           existing.prefetch = false;
           promises.push(existing.promise);
           continue;
@@ -796,16 +612,12 @@ export class Router<Metadata> {
             deferredCommits.push(() => {
               cached.commit?.();
               this.completedRpcKeys.add(key);
-              if (ttl <= 0) {
-                this.cachedRpcs.delete(key);
-              }
+              if (ttl <= 0) this.cachedRpcs.delete(key);
             });
             continue;
           }
         }
-        if ((isGlobal || sameRoute) && this.isDependencySatisfied(decl, req, key, isGlobal)) {
-          continue;
-        }
+        if ((isGlobal || sameRoute) && this.isDependencySatisfied(decl, req, key, isGlobal)) continue;
       }
 
       const p = this.invokeRouteRpc(decl, req, key, isGlobal, false);
@@ -822,54 +634,34 @@ export class Router<Metadata> {
     if (targetUrl === this.currentUrl) return Promise.resolve();
 
     const match = this.matchFull(targetUrl);
-    const routeRpcs =
-      match.metadata && typeof match.metadata === "object"
-        ? (match.metadata as { rpcs?: RpcDeclaration[] }).rpcs
-        : undefined;
-    if (!Array.isArray(routeRpcs) || routeRpcs.length === 0) {
-      return Promise.resolve();
-    }
+    const routeRpcs = extractRouteRpcs(match.metadata);
+    if (!Array.isArray(routeRpcs) || routeRpcs.length === 0) return Promise.resolve();
 
     const promises: Promise<unknown>[] = [];
     for (const decl of routeRpcs) {
       const req = substituteRpcParams(decl.params, match.params, match.searchParams);
       if (req === null) continue;
       const key = canonicalRpcKey(decl.method, req);
-      if (
-        this.completedRpcKeys.has(key) ||
-        this.getFreshCache(key) !== null ||
-        this.inFlightRpcs.has(key)
-      ) {
-        continue;
-      }
+      if (this.completedRpcKeys.has(key) || this.getFreshCache(key) !== null || this.inFlightRpcs.has(key)) continue;
       const p = this.invokeRouteRpc(decl, req, key, false, true);
       if (p) promises.push(p);
     }
     return promises.length > 0 ? Promise.allSettled(promises).then(() => {}) : Promise.resolve();
   }
 
-  url<Path extends string>(
-    route: Route<Path, any>,
-    ...args: UrlArgs<Path>
-  ): string {
-    if (!this.registered.has(route)) {
-      throw new Error("Route not registered in the router");
-    }
+  url<Path extends string>(route: Route<Path, any>, ...args: UrlArgs<Path>): string {
+    if (!this.registered.has(route)) throw new Error("Route not registered in the router");
 
     const [params, queryParams] = args;
-    const parts = splitPattern(route.path);
     const urlParts: string[] = [];
-
-    for (const part of parts) {
+    for (const part of splitPattern(route.path)) {
       if (part.startsWith(":")) {
         const optional = part.endsWith("?");
         const name = optional ? part.slice(1, -1) : part.slice(1);
         const value = params?.[name as keyof typeof params];
         if (value === undefined || value === "") {
           if (optional) break;
-          throw new Error(
-            `Missing required parameter '${name}' for route '${route.path}'`,
-          );
+          throw new Error(`Missing required parameter '${name}' for route '${route.path}'`);
         }
         urlParts.push(encodeURIComponent(String(value)));
       } else {
@@ -878,24 +670,20 @@ export class Router<Metadata> {
     }
 
     const baseUrl = "/" + urlParts.join("/");
-    if (queryParams && Object.keys(queryParams).length > 0) {
-      const sp = new URLSearchParams();
-      for (const [k, v] of Object.entries(queryParams)) {
-        if (Array.isArray(v)) {
-          for (const item of v) sp.append(k, String(item));
-        } else {
-          sp.set(k, String(v));
-        }
+    if (!queryParams) return baseUrl;
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(queryParams)) {
+      if (Array.isArray(v)) {
+        for (const item of v) sp.append(k, String(item));
+      } else {
+        sp.set(k, String(v));
       }
-      const qs = sp.toString();
-      return qs ? `${baseUrl}?${qs}` : baseUrl;
     }
-    return baseUrl;
+    const qs = sp.toString();
+    return qs ? `${baseUrl}?${qs}` : baseUrl;
   }
 
-  subscribe = (callback: (metadata: Metadata | null) => void): (() => void) => {
-    return this.subscribers.add(callback);
-  };
+  subscribe = (callback: (metadata: Metadata | null) => void): (() => void) => this.subscribers.add(callback);
 
   isNavigating = (): boolean => this.pending;
 
@@ -904,79 +692,31 @@ export class Router<Metadata> {
     const parts = this.readWindowParts();
     const fullUrl = parts.pathname + parts.search + parts.hash;
     if (fullUrl !== this.currentUrl) {
-      this.currentUrl = fullUrl;
-      const m = this.matchFull(fullUrl);
-      const { key, state } = unwrapState(
-        this.windowAPI.getState?.(),
-        this.currentLocation.key,
-      );
-      this.currentSnapshot = m.metadata;
-      this.activeRoutePattern = m.pattern;
-      this.currentLocation = {
-        pathname: parts.pathname,
-        search: parts.search,
-        hash: parts.hash,
-        key,
-        state,
-        params: m.params,
-        query: m.searchParams,
-      };
+      const { key, state } = unwrapState(this.windowAPI.getState?.(), this.currentLocation.key);
+      this.applyMatch(parts, this.matchFull(fullUrl), key, state);
     }
   }
 
-  current = (): Metadata | null => {
-    this.syncExternalUrlIfIdle();
-    return this.currentSnapshot;
-  };
-
-  location = (): LocationSnapshot => {
-    this.syncExternalUrlIfIdle();
-    return this.currentLocation;
-  };
-
-  state<T = unknown>(): T | undefined {
-    return this.location().state as T | undefined;
-  }
-
-  searchParams = (): URLSearchParams => {
-    return new URLSearchParams(this.location().search);
-  };
-
-  query = (): Record<string, string> => {
-    return queryToRecord(this.location().query);
-  };
-
-  path(): string {
-    return this.location().pathname;
-  }
+  current = (): Metadata | null => { this.syncExternalUrlIfIdle(); return this.currentSnapshot; };
+  location = (): LocationSnapshot => { this.syncExternalUrlIfIdle(); return this.currentLocation; };
+  state<T = unknown>(): T | undefined { return this.location().state as T | undefined; }
+  searchParams = (): URLSearchParams => new URLSearchParams(this.location().search);
+  query = (): Record<string, string> => Object.fromEntries(this.location().query.entries());
+  path(): string { return this.location().pathname; }
 
   isActive(targetPath: string, exact = false): boolean {
     const cur = this.location().pathname.replace(/\/+$/, "") || "/";
     const target = splitUrl(targetPath).pathname.replace(/\/+$/, "") || "/";
-    if (exact || target === "/") {
-      return cur === target;
-    }
-    return cur === target || cur.startsWith(target + "/");
+    return exact || target === "/" ? cur === target : cur === target || cur.startsWith(target + "/");
   }
 
   navigate(to: string, options?: NavigateOptions): Promise<void> {
-    return this.transitionTo(
-      to,
-      true,
-      options?.replace ?? false,
-      options?.state,
-      null,
-      false,
-    );
+    return this.transitionTo(to, true, options?.replace ?? false, options?.state, null, false);
   }
 
-  updateSearchParams(
-    updater: SearchParamUpdater,
-    options?: UpdateSearchParamsOptions,
-  ): Promise<void> {
+  updateSearchParams(updater: SearchParamUpdater, options?: UpdateSearchParamsOptions): Promise<void> {
     const loc = this.location();
     const next = new URLSearchParams(loc.search);
-
     if (typeof updater === "function") {
       updater(next);
     } else {
@@ -991,64 +731,36 @@ export class Router<Metadata> {
         }
       }
     }
-
     const qs = next.toString();
-    const nextUrl = loc.pathname + (qs ? `?${qs}` : "") + loc.hash;
-    const replace = options?.replace ?? true;
-    const preserveState = options?.preserveState ?? true;
-
-    return this.navigate(nextUrl, {
-      replace,
-      state: preserveState ? loc.state : undefined,
+    return this.navigate(loc.pathname + (qs ? `?${qs}` : "") + loc.hash, {
+      replace: options?.replace ?? true,
+      state: (options?.preserveState ?? true) ? loc.state : undefined,
     });
   }
 
-  back(): void {
-    this.windowAPI.go?.(-1);
-  }
-
-  forward(): void {
-    this.windowAPI.go?.(1);
-  }
-
-  go(delta: number): void {
-    this.windowAPI.go?.(delta);
-  }
+  back(): void { this.windowAPI.go?.(-1); }
+  forward(): void { this.windowAPI.go?.(1); }
+  go(delta: number): void { this.windowAPI.go?.(delta); }
 
   /** Loads any initial route RPCs that were not already hydrated from server preload. */
   loadInitial(): Promise<void> {
     const loc = this.location();
-    return this.transitionTo(
-      this.currentUrl,
-      false,
-      false,
-      loc.state,
-      loc.key,
-      false,
-    );
+    return this.transitionTo(this.currentUrl, false, false, loc.state, loc.key, false);
   }
 
   /** Forces re-execution of all RPCs declared on the current route. */
   revalidate(): Promise<void> {
     const loc = this.location();
-    return this.transitionTo(
-      this.currentUrl,
-      false,
-      false,
-      loc.state,
-      loc.key,
-      true,
-    );
+    return this.transitionTo(this.currentUrl, false, false, loc.state, loc.key, true);
   }
 
   /** Invalidates completed (route + global), cached/buffered, hydrated, AND in-flight dependencies (all or matching `method`). */
   invalidate(method?: string): void {
+    this.registry?.clearHydrated(method);
+    const keySets = [this.completedRpcKeys, this.completedGlobalKeys, this.completedOnceKeys];
     if (!method) {
-      this.completedRpcKeys.clear();
-      this.completedGlobalKeys.clear();
-      this.completedOnceKeys.clear();
+      for (const s of keySets) s.clear();
       this.cachedRpcs.clear();
-      this.registry?.clearHydrated();
       for (const entry of this.inFlightRpcs.values()) {
         entry.invalidated = true;
         entry.abort.abort();
@@ -1056,29 +768,13 @@ export class Router<Metadata> {
       this.inFlightRpcs.clear();
       return;
     }
-
-    this.registry?.clearHydrated(method);
-    for (const k of Array.from(this.completedRpcKeys)) {
-      if (matchesRpcMethod(k, method)) {
-        this.completedRpcKeys.delete(k);
-      }
+    for (const s of keySets) {
+      for (const k of s) if (matchesRpcMethod(k, method)) s.delete(k);
     }
-    for (const k of Array.from(this.completedGlobalKeys)) {
-      if (matchesRpcMethod(k, method)) {
-        this.completedGlobalKeys.delete(k);
-      }
+    for (const k of this.cachedRpcs.keys()) {
+      if (matchesRpcMethod(k, method)) this.cachedRpcs.delete(k);
     }
-    for (const k of Array.from(this.completedOnceKeys)) {
-      if (matchesRpcMethod(k, method)) {
-        this.completedOnceKeys.delete(k);
-      }
-    }
-    for (const k of Array.from(this.cachedRpcs.keys())) {
-      if (matchesRpcMethod(k, method)) {
-        this.cachedRpcs.delete(k);
-      }
-    }
-    for (const [k, entry] of Array.from(this.inFlightRpcs.entries())) {
+    for (const [k, entry] of this.inFlightRpcs) {
       if (matchesRpcMethod(k, method)) {
         entry.invalidated = true;
         entry.abort.abort();
@@ -1087,29 +783,17 @@ export class Router<Metadata> {
     }
   }
 
-  find(url: string): Metadata | null {
-    return this.matchFull(url).metadata;
-  }
+  find(url: string): Metadata | null { return this.matchFull(url).metadata; }
 
-  private matchFull(url: string): {
-    pattern: string | null;
-    metadata: Metadata | null;
-    params: Record<string, string | undefined>;
-    searchParams: URLSearchParams;
-  } {
+  private matchFull(url: string): MatchResult<Metadata> {
     const { pathname, search } = splitUrl(url);
     const searchParams = new URLSearchParams(search);
-    const queryRec = queryToRecord(searchParams);
+    const queryRec = Object.fromEntries(searchParams.entries());
     const pathParts = splitPattern(pathname);
     for (const entry of this.compiled) {
       const params = matchPattern(entry.parts, pathParts);
       if (params !== null) {
-        return {
-          pattern: entry.route.path,
-          metadata: entry.route.factory(params, queryRec),
-          params,
-          searchParams,
-        };
+        return { pattern: entry.route.path, metadata: entry.route.factory(params, queryRec), params, searchParams };
       }
     }
     return { pattern: null, metadata: null, params: {}, searchParams };

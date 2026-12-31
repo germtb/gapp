@@ -7,7 +7,7 @@ description: Lightweight @gapp/react bindings built on useSyncExternalStore for 
 
 # React
 
-`@gapp/react` (~1.8 KB gzipped, React 18 & 19) binds `Router` and `Store` to React via `useSyncExternalStore`.
+`@gapp/react` (~1.7 KB min+gz, React 18 & 19) binds `Router` and `Store` to React via `useSyncExternalStore`.
 
 ## Hooks and components
 

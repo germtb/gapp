@@ -11,7 +11,7 @@ Keep real native UI everywhere (web, iOS, macOS, Android, desktop) unified aroun
 - **Single `.proto` contract, zero `protoc` required** — Compiles `proto/` with embedded `protocompile` / `protox` into Go interfaces, Rust Axum/Prost traits (`gapp-build`), TypeScript (`createClient`, `createRouter`, `streams`), Swift (`GappClient`, `GappStore`, `Identifiable`), and Kotlin (`GappClient`, `GappStore`, `GappWebSocket`) over `POST /rpc/<Service>/<Method>` and `GET /ws/<Service>/<Method>`
 - **Batched binary web preloading** — Serves your built Vite `index.html` while parallel binary `/__preload` overlaps with JS download, plus `preload: "inline"` for tiny frame-0 RPCs (e.g. `GetMe`), wired with `hydrate(client, router)`
 - **Unified reactive stores & streaming RPCs** — `Store` / `GappStore` observes both unary RPCs and incoming WebSocket stream frames across Web, Swift (`Observation`), and Kotlin (`StateFlow`), with automatic per-RPC `isLoading` tracking on the client and jittered Fibonacci reconnect
-- **Minimal runtime footprint** — `@gapp/client` + `@gapp/react` (~13 KB gz, 0 runtime deps), pooled gzip (`gapp.Compress`), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers, and `gapp call` CLI inspector
+- **Minimal runtime footprint** — `@gapp/client` + `@gapp/react` (~11.2 KB min+gz, 0 runtime deps), pooled gzip (`gapp.Compress`), immutable asset caching, same-origin CSRF/CORS, bounded-cardinality RPC observability, `SetCookie` helpers, and `gapp call` CLI inspector
 
 ## Quick Start
 

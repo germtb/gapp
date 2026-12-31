@@ -153,7 +153,7 @@ const PILLARS = [
 
 const STATS = [
   { value: "1", label: "Shared .proto contract", note: "Server, web, mobile, and desktop" },
-  { value: "13 KB", label: "Web runtime (gz)", note: "@gapp/client + @gapp/react, 0 deps" },
+  { value: "11.2 KB", label: "Web runtime (min+gz)", note: "@gapp/client + @gapp/react, 0 deps" },
   { value: "~15 MB", label: "Server RSS at rest", note: "Single compiled server binary" },
 ];
 

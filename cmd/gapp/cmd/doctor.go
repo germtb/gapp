@@ -174,52 +174,27 @@ func RunDoctor(args []string) error {
 	}
 
 	// 6. Validate preload routes against declared proto RPCs + staleness
-	routeDirs := layout.routeDirs()
-	if len(routeDirs) > 0 {
-		var routes []codegen.RoutePreload
-		var globals []codegen.RpcSpec
-		routeOwner := make(map[string]string)
-		seenGlobals := make(map[string]struct{})
-		for _, rd := range routeDirs {
-			if _, err := os.Stat(rd); err != nil {
-				continue
-			}
-			r, g, err := codegen.ScanPreloads(rd)
-			if err != nil {
-				fail("Preloads", fmt.Sprintf("%s: %v", rd, err))
-				continue
-			}
-			for _, rp := range r {
-				if prev, dup := routeOwner[rp.Path]; dup && prev != rd {
-					fail("Preloads", fmt.Sprintf("duplicate route %q across %s and %s", rp.Path, prev, rd))
-				}
-				routeOwner[rp.Path] = rd
-				routes = append(routes, rp)
+	if routeDirs := layout.routeDirs(); len(routeDirs) > 0 {
+		routes, globals, err := scanProjectPreloads(routeDirs)
+		if err != nil {
+			fail("Preloads", err.Error())
+		} else {
+			for _, rp := range routes {
 				for _, spec := range rp.Rpcs {
 					if len(declaredUnary) > 0 && !declaredUnary[spec.Method] {
 						fail("Preloads", fmt.Sprintf("route %q references unknown unary RPC %q", rp.Path, spec.Method))
 					}
 				}
 			}
-			for _, gs := range g {
+			for _, gs := range globals {
 				if len(declaredUnary) > 0 && !declaredUnary[gs.Method] {
 					fail("Preloads", fmt.Sprintf("globalRpcs references unknown unary RPC %q", gs.Method))
 				}
-				key := gs.Method + "|" + fmt.Sprint(gs.Inline)
-				if _, dup := seenGlobals[key]; !dup {
-					seenGlobals[key] = struct{}{}
-					globals = append(globals, gs)
-				}
 			}
-		}
-		if layout.Server.PreloadOut != "" {
-			var want string
-			if layout.Server.Lang == "rust" {
-				want = codegen.GeneratePreloadRust(routes, globals...)
-			} else {
-				want = codegen.GeneratePreloadGo(routes, filepath.Base(filepath.Dir(layout.Server.PreloadOut)), globals...)
+			if layout.Server.PreloadOut != "" {
+				want := renderPreloadCode(layout.Server.Lang, layout.Server.PreloadOut, routes, globals)
+				checkStale(layout.Server.PreloadOut, []byte(want), warn)
 			}
-			checkStale(layout.Server.PreloadOut, []byte(want), warn)
 		}
 	}
 

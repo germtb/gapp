@@ -269,48 +269,13 @@ func RunCodegen(args []string) error {
 
 	// Step 4: Scan TypeScript client route directories and emit server preload routes file
 	if preloadOut != "" && *clientFlag == "" {
-		routeDirs := layout.routeDirs()
-
-		var routes []codegen.RoutePreload
-		var globals []codegen.RpcSpec
-		routeOwner := make(map[string]string)
-		seenGlobals := make(map[string]struct{})
-		for _, rd := range routeDirs {
-			if _, err := os.Stat(rd); err != nil {
-				continue
-			}
-			r, g, err := codegen.ScanPreloads(rd)
-			if err != nil {
-				printErr("Preload config", err.Error())
-				return fmt.Errorf("preload config generation failed (%s): %w", rd, err)
-			}
-			for _, rp := range r {
-				if prev, dup := routeOwner[rp.Path]; dup && prev != rd {
-					err := fmt.Errorf("duplicate preload route pattern %q across %s and %s (set \"routes\": \"\" on a client in gapp.json to opt out)", rp.Path, prev, rd)
-					printErr("Preload config", err.Error())
-					return err
-				}
-				routeOwner[rp.Path] = rd
-				routes = append(routes, rp)
-			}
-			for _, gs := range g {
-				key := canonicalRpcSpecKey(gs)
-				if _, dup := seenGlobals[key]; dup {
-					continue
-				}
-				seenGlobals[key] = struct{}{}
-				globals = append(globals, gs)
-			}
+		routes, globals, err := scanProjectPreloads(layout.routeDirs())
+		if err != nil {
+			printErr("Preload config", err.Error())
+			return err
 		}
 
-		var outCode string
-		if serverLang == "rust" {
-			outCode = codegen.GeneratePreloadRust(routes, globals...)
-		} else {
-			pkgName := filepath.Base(filepath.Dir(preloadOut))
-			outCode = codegen.GeneratePreloadGo(routes, pkgName, globals...)
-		}
-
+		outCode := renderPreloadCode(serverLang, preloadOut, routes, globals)
 		changed, err := codegen.WriteFileIfChanged(preloadOut, []byte(outCode))
 		if err != nil {
 			printErr("Preload config", err.Error())
@@ -370,6 +335,45 @@ func selectClientProtos(req *pluginpb.CodeGeneratorRequest, allProtos []string, 
 		FileToGenerate: selected,
 		ProtoFile:      req.ProtoFile,
 	}, selected, nil
+}
+
+func scanProjectPreloads(routeDirs []string) ([]codegen.RoutePreload, []codegen.RpcSpec, error) {
+	var routes []codegen.RoutePreload
+	var globals []codegen.RpcSpec
+	routeOwner := make(map[string]string)
+	seenGlobals := make(map[string]struct{})
+	for _, rd := range routeDirs {
+		if _, err := os.Stat(rd); err != nil {
+			continue
+		}
+		r, g, err := codegen.ScanPreloads(rd)
+		if err != nil {
+			return nil, nil, fmt.Errorf("preload config generation failed (%s): %w", rd, err)
+		}
+		for _, rp := range r {
+			if prev, dup := routeOwner[rp.Path]; dup && prev != rd {
+				return nil, nil, fmt.Errorf("duplicate preload route pattern %q across %s and %s (set \"routes\": \"\" on a client in gapp.json to opt out)", rp.Path, prev, rd)
+			}
+			routeOwner[rp.Path] = rd
+			routes = append(routes, rp)
+		}
+		for _, gs := range g {
+			key := canonicalRpcSpecKey(gs)
+			if _, dup := seenGlobals[key]; dup {
+				continue
+			}
+			seenGlobals[key] = struct{}{}
+			globals = append(globals, gs)
+		}
+	}
+	return routes, globals, nil
+}
+
+func renderPreloadCode(serverLang, preloadOut string, routes []codegen.RoutePreload, globals []codegen.RpcSpec) string {
+	if serverLang == "rust" {
+		return codegen.GeneratePreloadRust(routes, globals...)
+	}
+	return codegen.GeneratePreloadGo(routes, filepath.Base(filepath.Dir(preloadOut)), globals...)
 }
 
 func canonicalRpcSpecKey(s codegen.RpcSpec) string {

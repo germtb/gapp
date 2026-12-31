@@ -7,7 +7,7 @@ description: Zero-dependency @gapp/client web router — flat typed routes, wait
 
 # Routing
 
-`@gapp/client` (~11.2 KB gzipped, **zero runtime dependencies**) ships a flat URL router that coordinates browser history, route-level RPC loading, hover prefetching, and server [Preloading](/docs/preloading).
+`@gapp/client` (~9.5 KB min+gz, **zero runtime dependencies**) ships a flat URL router that coordinates browser history, route-level RPC loading, hover prefetching, and server [Preloading](/docs/preloading).
 
 It takes your [Client](/docs/clients) once at construction (`createRouter(routes, { client })`), feeds RPC responses into your [Stores](/docs/stores), and works in Vanilla TypeScript/JavaScript or with [`@gapp/react`](/docs/react).
 
