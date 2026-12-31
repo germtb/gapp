@@ -130,10 +130,10 @@ go test -tags parity -v -run 'TestGoRust|TestCrossLanguageE2EConformance|TestApp
 
 ## Releasing
 
-Keep Go module, CLI submodule, Rust crates, SwiftPM tag, JitPack Kotlin tag, scaffold templates, and npm versions aligned (e.g. `0.10.0`):
+Keep Go module, CLI submodule, Rust crates, SwiftPM tag, JitPack Kotlin tag, scaffold templates, and npm versions aligned (e.g. `0.11.0`):
 
 ```bash
-git tag v0.10.0 && git tag cmd/gapp/v0.10.0 && git push --tags
+git tag v0.11.0 && git tag cmd/gapp/v0.11.0 && git push --tags
 npm run build && npm publish --workspace=client --access public && npm publish --workspace=react --access public
 ```
 

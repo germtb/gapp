@@ -18,7 +18,7 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.germtb:gapp:v0.10.0")
+    implementation("com.github.germtb:gapp:v0.11.0")
 }
 ```
 

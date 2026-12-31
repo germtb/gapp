@@ -11,7 +11,7 @@ The `Gapp` SwiftPM package targets **iOS 17+**, **macOS 14+**, and **Linux** (HT
 
 ## Installation
 
-Add `https://github.com/germtb/gapp` (`v0.10.0`) in SwiftPM or XcodeGen (or scaffold with `gapp add client ios` — see [`gapp.json`](/docs/configuration)).
+Add `https://github.com/germtb/gapp` (`v0.11.0`) in SwiftPM or XcodeGen (or scaffold with `gapp add client ios` — see [`gapp.json`](/docs/configuration)).
 
 ## Platform notes
 

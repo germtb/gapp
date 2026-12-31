@@ -2,6 +2,15 @@
 
 All notable changes to `gapp` are documented here.
 
+## v0.11.0
+
+- WebSocket callback identity across all 5 lifecycle callbacks (`onOpen`, `onMessage`, `onStateChange`, `onClose`, `onError`) on Web, Swift, and Kotlin, plus explicit `ws.reconnect()` preserving `reconnected == true`.
+- Bootstrap ordering & server RPC source: `hydrate(client, router, { beforeInitialLoad })`, `RpcDeclaration.once` (skip on navigations & `revalidate()` until `invalidate()`), Rust `RpcContext.source`, and Go `gapp.RpcSourceFromContext(ctx)` / `gapp.IsPreload(ctx)`.
+- Middleware-composable generated streaming services: Rust `service::<svc>_streams(cfg, srv) -> gapp::Router` (ready for `.route_layer(...)`) and Go `pb.<Svc>Streams(cfg, srv) http.Handler`.
+- Zero-cast typed request-specific loading predicates across Web (`useIsLoading(rpc.Decks.SaveDeck, (req) => req.id === id)`), Swift (`decks.isLoading(.saveDeck) { $0.id == id }`), and Kotlin (`loading.isLoading(DecksClient.Method.SaveDeck) { it.id == id }`).
+- Added `gapp doctor [--project .]` diagnostic command (config, toolchains, proto/preload validation, read-only generated-file staleness, and runtime version alignment).
+- Removed unused legacy compatibility APIs (`withPreload`, `readInlinePreloads`, `readInline`, `window.__PRELOAD_METHODS__`, proxy-level `latestOnly`, legacy flat `gapp codegen` override flags, and `Router` flat-`rpc` fallback).
+
 ## v0.10.0
 
 - Short `<Service>/<Method>` wire addressing across unary HTTP (`/rpc/<Service>/<Method>`), WebSockets (`/ws/<Service>/<Method>`), preload frames, routes, logs, and `gapp call` (with fail-fast duplicate service name validation in `gapp codegen`).
