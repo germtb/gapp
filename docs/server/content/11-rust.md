@@ -7,7 +7,16 @@ description: Composable Axum/Prost GappApp builder, async auth middleware, RpcEv
 
 # Rust
 
-The `gapp` crate (Axum 0.8 + Prost 0.13, MSRV 1.88) implements the gapp wire protocol, verified by differential fuzzing and cross-language conformance tests.
+The `gapp-rs` crate (imported as `gapp`, Axum 0.8 + Prost 0.13, MSRV 1.88) implements the gapp wire protocol, verified by differential fuzzing and cross-language conformance tests.
+
+```toml
+# Cargo.toml
+[dependencies]
+gapp-rs = "0.11.0"
+
+[build-dependencies]
+gapp-build = "0.11.0"
+```
 
 ```rust
 use std::sync::Arc;

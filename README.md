@@ -55,8 +55,8 @@ myapp/
 | Package | Description |
 |---------|-------------|
 | `github.com/germtb/gapp` | Go server runtime — dispatcher, binary preload engine, WebSockets, observability, gzip, static assets, auth/cookie helpers |
-| `rust/` (`gapp` crate) | Rust server runtime (`axum` + `prost`, MSRV 1.88) — wire-identical to Go |
-| `rust/gapp-build/` (`gapp-build` crate) | Single-source `build.rs` Prost integration reading `gapp.json` (0 runtime deps, supports shared model crates) |
+| `gapp-rs` (crates.io, `use gapp::*`) | Rust server runtime (`axum` + `prost`, MSRV 1.88) — wire-identical to Go |
+| `gapp-build` (crates.io) | Single-source `build.rs` Prost integration reading `gapp.json` (0 runtime deps, supports shared model crates) |
 | `swift/` (`Gapp` SPM package) | Swift client (`iOS 17+` / `macOS 14+` / Linux HTTP) — `GappClient`, `GappStore`, `GappWebSocket`, end-to-end deadlines |
 | `kotlin/` (`com.github.germtb:gapp`) | Kotlin client (Android / Compose Desktop / JVM 17+ via JitPack) — `GappClient`, `GappStore`, `GappWebSocket`, coroutine deadlines |
 | `@gapp/client` | Web runtime — `Store`, `Router`, binary preload `hydrate`, RPC transport, WebSockets (0 runtime deps) |

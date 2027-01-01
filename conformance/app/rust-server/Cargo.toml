@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 axum = "0.8"
 bytes = "1"
-gapp = { path = "../../../rust" }
+gapp-rs = { path = "../../../rust" }
 prost = "0.13"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }

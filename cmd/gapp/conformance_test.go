@@ -183,7 +183,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
-gapp = { path = "`+rustCratePath+`" }
+gapp-rs = { path = "`+rustCratePath+`" }
 prost = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
@@ -402,7 +402,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
-gapp = { path = "`+rustCratePath+`" }
+gapp-rs = { path = "`+rustCratePath+`" }
 prost = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
@@ -648,7 +648,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
-gapp = { path = "`+rustCratePath+`" }
+gapp-rs = { path = "`+rustCratePath+`" }
 prost = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
@@ -933,7 +933,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
-gapp = { path = "`+rustCratePath+`" }
+gapp-rs = { path = "`+rustCratePath+`" }
 prost = "0.13"
 protocol = { path = "../protocol" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

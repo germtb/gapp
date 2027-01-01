@@ -244,7 +244,7 @@ func checkStale(path string, want []byte, warn func(label, msg string)) {
 
 var (
 	reGoModGapp  = regexp.MustCompile(`github\.com/germtb/gapp\s+v([0-9]+\.[0-9]+\.[0-9]+(?:-[^\s]+)?)`)
-	reCargoGapp  = regexp.MustCompile(`gapp\s*=\s*\{[^}]*tag\s*=\s*"v?([0-9]+\.[0-9]+\.[0-9]+(?:-[^"]+)?)"`)
+	reCargoGapp  = regexp.MustCompile(`gapp(?:-rs)?\s*=\s*(?:"[\^~v=]*([0-9]+\.[0-9]+\.[0-9]+(?:-[^"]+)?)"|\{[^}]*(?:version|tag)\s*=\s*"[\^~v=]*([0-9]+\.[0-9]+\.[0-9]+(?:-[^"]+)?)")`)
 	reSwiftGapp  = regexp.MustCompile(`github\.com/germtb/gapp[^)]*(?:from|exact):\s*"v?([0-9]+\.[0-9]+\.[0-9]+(?:-[^"]+)?)"`)
 	reKotlinGapp = regexp.MustCompile(`com\.github\.germtb:gapp:v?([0-9]+\.[0-9]+\.[0-9]+(?:-[^"')]+)?)`)
 )
@@ -258,8 +258,12 @@ func collectGappVersions(layout resolvedLayout) map[string]string {
 			}
 		}
 		if b, err := os.ReadFile(filepath.Join(layout.Server.Dir, "Cargo.toml")); err == nil {
-			if m := reCargoGapp.FindSubmatch(b); len(m) == 2 {
-				found["Cargo.toml"] = string(m[1])
+			if m := reCargoGapp.FindSubmatch(b); len(m) >= 3 {
+				if v := string(m[1]); v != "" {
+					found["Cargo.toml"] = v
+				} else if v := string(m[2]); v != "" {
+					found["Cargo.toml"] = v
+				}
 			}
 		}
 	}

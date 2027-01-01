@@ -1,14 +1,19 @@
 [package]
-name = "gapp"
+name = "gapp-rs"
 version = "0.11.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Rust server runtime for the gapp unified protobuf app framework"
 license = "MIT"
+readme = "../README.md"
 repository = "https://github.com/germtb/gapp"
 homepage = "https://github.com/germtb/gapp"
+documentation = "https://gapp.5-222-32-14.nip.io/docs/rust"
 keywords = ["protobuf", "rpc", "websocket", "axum", "preload"]
 categories = ["web-programming::http-server", "network-programming"]
+
+[lib]
+name = "gapp"
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "ws"] }

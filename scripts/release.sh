@@ -39,6 +39,7 @@ FILES=(
   README.md
   docs/client/src/components/LandingPage.tsx
   docs/server/content/02-quick-start.md
+  docs/server/content/11-rust.md
   docs/server/content/15-swift.md
   docs/server/content/16-kotlin.md
   docs/server/content/19-cli.md
@@ -81,5 +82,6 @@ cat <<EOF
   3. git tag v${NEW_VER} && git tag cmd/gapp/v${NEW_VER}
   4. git push origin v${NEW_VER} cmd/gapp/v${NEW_VER}
   5. npm run build && npm publish --workspace=client --access public && npm publish --workspace=react --access public
-  6. Warm JitPack: curl -s https://jitpack.io/com/github/germtb/gapp/v${NEW_VER}/gapp-v${NEW_VER}.pom >/dev/null
+  6. (cd rust && cargo publish) && (cd rust/gapp-build && cargo publish)
+  7. Warm JitPack: curl -s https://jitpack.io/com/github/germtb/gapp/v${NEW_VER}/gapp-v${NEW_VER}.pom >/dev/null
 EOF
