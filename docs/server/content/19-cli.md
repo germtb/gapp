@@ -2,7 +2,7 @@
 slug: cli
 title: CLI
 section: Reference
-description: Command reference for the protoc-free gapp CLI — init, add client, codegen, run, build, and call.
+description: Command reference for the protoc-free gapp CLI — init, add client, codegen, run, build, call, and doctor.
 ---
 
 # CLI

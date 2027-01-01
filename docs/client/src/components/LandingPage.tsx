@@ -46,13 +46,15 @@ message CreateTaskResponse { Task task = 1; }`,
     code: `impl service::TasksServer for AppState {
     async fn list_tasks(&self, ctx: RpcContext, req: ListTasksRequest) -> Result<ListTasksResponse, RpcError> {
         let user = gapp::require_auth::<User>(&ctx)?;
-        let tasks = self.db.list_tasks(&user.id, req.completed).await.map_err(RpcError::internal)?;
+        let tasks = self.db.list_tasks(&user.id, req.completed).await
+            .map_err(|_| RpcError::internal("failed to list tasks"))?;
         Ok(ListTasksResponse { tasks })
     }
 
     async fn create_task(&self, ctx: RpcContext, req: CreateTaskRequest) -> Result<CreateTaskResponse, RpcError> {
         let user = gapp::require_auth::<User>(&ctx)?;
-        let task = self.db.create_task(&user.id, &req.title).await.map_err(RpcError::validation)?;
+        let task = self.db.create_task(&user.id, &req.title).await
+            .map_err(|_| RpcError::validation("invalid task"))?;
         Ok(CreateTaskResponse { task: Some(task) })
     }
 }`,

@@ -235,7 +235,7 @@ Server handlers are plain typed Go methods or Rust `async fn`s that can be calle
 
 ```ts
 const testClient = createClient({
-  request: async () => TaskList.encode({ tasks: [] }).finish(),
+  request: async () => ListTasksResponse.encode({ tasks: [] }).finish(),
 });
 const store = testClient.register(new TaskStore({ tasks: [] }, testClient.rpc.Tasks));
 const router = createRouter([tasksRoute], { client: testClient });

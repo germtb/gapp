@@ -125,7 +125,7 @@ let ws = chat.connect(onOpen: { ws, reconnected in
     if reconnected { Task { try? await ws.send(.with { $0.resync = .init() }) } }
 })
 ws.connect()
-ws.probe() // wake reconnect immediately on foreground resume or network switch
+ws.probe() // ping active connection on foreground resume or network switch
 
 // On teardown / logout:
 ws.close()

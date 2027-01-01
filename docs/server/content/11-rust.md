@@ -39,7 +39,7 @@ d.use_middleware(async_auth_middleware(move |headers| {
     let db = db.clone();
     async move {
         let Some(tok) = gapp::bearer_token(&headers) else { return Ok(None) };
-        db.authenticate(tok).await.map_err(RpcError::internal)
+        Ok(db.authenticate(tok).await.ok())
     }
 }));
 generated::service::register_tasks(&mut d, Arc::clone(&state));

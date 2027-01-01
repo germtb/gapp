@@ -88,12 +88,8 @@ import "./stores/TaskStore";
 hydrate(client, router);
 
 const root = document.getElementById("root")!;
-let cleanup: (() => void) | undefined;
-
-const render = (meta: ReturnType<typeof router.current>) => {
-  cleanup?.();
-  root.innerHTML = "";
-  cleanup = meta?.render(root);
+const render = (meta: AppRouteMeta | null) => {
+  root.replaceChildren(renderScreen(meta));
 };
 
 render(router.current());
