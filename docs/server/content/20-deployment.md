@@ -11,11 +11,14 @@ A gapp server serves unary RPCs, WebSockets, and your built Vite `public/` direc
 
 ## Single-binary Docker (Hetzner + Caddy)
 
+`gapp init` generates a complete multi-stage `Dockerfile` whose final image contains only the static server binary and built Vite assets:
+
 ```dockerfile
+# Final runtime stage (following server and Vite build stages)
 FROM scratch
-COPY --from=go /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=go /out/server /server
-COPY --from=web /app/public /public
+COPY --from=server-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=server-builder /out/server /server
+COPY --from=web-builder /app/public /public
 ENV PORT=8080
 EXPOSE 8080
 ENTRYPOINT ["/server"]
@@ -41,8 +44,8 @@ fly deploy
 
 Load balancing is completely external (Cloudflare, Caddy, AWS ALB, Fly.io, nginx) and requires no sticky sessions:
 
-- **Unary `/rpc/*`**: 100% stateless `POST` calls; round-robin freely across replicas.
-- **Preloads**: `preload: "inline"` is 100% stateless. With parallel `preload: true`, if `/__preload?id=...&path=...` lands on a different replica than the HTML request, that replica seamlessly falls back to executing `path` live.
+- **Unary `/rpc/*`**: Stateless at the transport layer; round-robin freely across replicas backed by your database/session store.
+- **Preloads**: `preload: "inline"` needs no cross-replica state. With parallel `preload: true`, if `/__preload?id=...&path=...` lands on a different replica than the HTML request, that replica seamlessly falls back to executing `path` live.
 - **WebSockets `/ws/*`**: Standard L7 proxies pin each upgraded connection automatically. For cross-replica broadcasts, use Redis / NATS / Postgres `LISTEN` in your handler.
 - **Caching**: `/assets/*` sends `Cache-Control: public, max-age=31536000, immutable` (edge-cacheable). HTML and `/__preload` send `Cache-Control: no-store` so authenticated data is never cached across visitors. Ensure SSL/redirect rules don't `301`/`302` redirect `/rpc/*` requests.
 
@@ -75,5 +78,8 @@ let ws_cfg = gapp::WsConfig::default().with_cors(cors).with_auth(verify_ws);
 
 ## Health checks
 
-- Mount `/health` returning `200 {"status":"ok"}` for container and load-balancer checks.
-- Machine-readable docs index for AI agents is served at [`/llms.txt`](/llms.txt).
+Mount `/health` returning `200 {"status":"ok"}` for container and load-balancer checks.
+
+## AI agents
+
+The full docs index is served in plain Markdown at [`/llms.txt`](/llms.txt).

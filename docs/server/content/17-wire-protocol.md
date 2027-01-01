@@ -9,7 +9,7 @@ description: Complete HTTP, Protobuf, Preload, and WebSocket wire specification 
 
 gapp's runtime surface is intentionally small and built on standard HTTP/1.1+ and Protobuf 3, so **any language with a Protobuf compiler** (Python, Dart, C#, Ruby — alongside first-party Go, Rust, TypeScript, Swift, and Kotlin SDKs) can implement a compatible gapp server or client in ~80 lines of code.
 
-This specification is the compatibility contract for gapp `1.x`.
+Wire protocol v1 — the compatibility contract between gapp servers and clients.
 
 ## Unary RPCs
 
@@ -33,7 +33,7 @@ Authorization: Bearer <token>   # or HttpOnly Cookie
 {
   "code": "VALIDATION_ERROR",
   "message": "title is required",
-  "details": { "field": "title" }
+  "details": { "title": "Title is required" }
 }
 ```
   - `details` is optional and maps `string -> string`.
@@ -74,4 +74,4 @@ Each batch consists of zero or more back-to-back length-prefixed frames (big-end
 - **Framing**: Binary WebSocket frames (`opcode 0x2`), one serialized protobuf message per frame. Text frames are ignored.
 - **Subprotocol**: Client offers `Sec-WebSocket-Protocol: gapp` (and optionally `gapp.auth.<token>` or `gapp.auth.b64.<base64url-token>` for browsers without cookies). Server negotiates `gapp` in the `101` response when offered.
 - **Auth & Origin**: Servers validate `Origin` (same-origin unless CORS is configured) and run auth before HTTP `101` upgrade, accepting `Authorization: Bearer <token>`, `Cookie`, or `Sec-WebSocket-Protocol: gapp.auth.*`.
-- **Terminal close codes (non-retryable)**: `1000` (normal), `1008` (policy), `4000–4099` (app-defined terminal), `4400` (bad request), `4401` (unauthenticated), `4403` (forbidden), `4404` (not found), and pre-upgrade HTTP `401`/`403`. Rate limits (`4429`) and server/network failures (`1006`, `1011`, `45xx`) retry with jittered Fibonacci backoff.
+- **Terminal close codes (non-retryable)**: `1000` (normal), `1008` (policy), `4000–4099` (app-defined terminal), `4400` (bad request), `4401` (unauthenticated), `4403` (forbidden), `4404` (not found), and pre-upgrade HTTP `401`/`403` on native clients (browsers surface failed upgrades as `1006`). Rate limits (`4429`) and server/network failures (`1006`, `1011`, `45xx`) retry with jittered Fibonacci backoff.

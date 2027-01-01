@@ -7,7 +7,7 @@ description: End-to-end 10-minute walkthrough — add an RPC in .proto, implemen
 
 # Build a Multi-Client Feature in 10 Minutes
 
-This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **Web**, **Swift**, and **Kotlin** — ending with authentication and deployment.
+This walkthrough starts from a freshly scaffolded app and adds a complete feature (`ToggleItem`) across **`.proto`**, **server**, **Web**, **Swift**, and **Kotlin**.
 
 ## 1. Scaffold the project
 
@@ -147,8 +147,10 @@ is AppServiceRpcEvent.ToggleItem -> event.result.fold(
     onFailure = { state },
 )
 
-// Trigger from any coroutine / Compose onClick:
-api.toggleItem(ToggleItemRequest.newBuilder().setId(item.id).build())
+// Trigger from Compose onClick via rememberCoroutineScope():
+scope.launch {
+    api.toggleItem(ToggleItemRequest.newBuilder().setId(item.id).build())
+}
 ```
 
 All three clients now call the exact same binary protobuf `AppService/ToggleItem` endpoint with native UI on each platform.

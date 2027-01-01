@@ -82,16 +82,17 @@ Subscribe to `router` and your stores directly in `main.ts`:
 ```ts
 import { client } from "./client";
 import { hydrate } from "./generated/preload";
-import { router } from "./routes";
-import "./stores/TaskStore";
+import { router, type AppRouteMeta } from "./routes";
+import { taskStore } from "./stores/TaskStore";
 
 hydrate(client, router);
 
 const root = document.getElementById("root")!;
-const render = (meta: AppRouteMeta | null) => {
-  root.replaceChildren(renderScreen(meta));
+const render = (meta: AppRouteMeta | null = router.current()) => {
+  root.replaceChildren(renderScreen(meta, taskStore.getState()));
 };
 
-render(router.current());
+render();
 router.subscribe(render);
+taskStore.subscribe(() => render());
 ```

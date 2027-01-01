@@ -67,8 +67,9 @@ fn extract_token(headers: &HeaderMap) -> Option<String> {
         .find_map(|part| part.trim().strip_prefix("session=").map(str::to_string))
 }
 
+let rpc_auth = auth.clone();
 dispatcher.use_middleware(gapp::async_auth_middleware(move |headers| {
-    let auth = auth.clone();
+    let auth = rpc_auth.clone();
     async move {
         let Some(tok) = extract_token(&headers) else { return Ok(None) };
         match auth.verify(&tok).await {
@@ -79,8 +80,9 @@ dispatcher.use_middleware(gapp::async_auth_middleware(move |headers| {
 }));
 
 // Returning Ok(None) from WsConfig::with_auth rejects the upgrade with HTTP 401.
+let ws_auth = auth.clone();
 let ws_cfg = gapp::WsConfig::default().with_auth(move |headers| {
-    let auth = auth.clone();
+    let auth = ws_auth.clone();
     async move {
         let Some(tok) = extract_token(&headers) else { return Ok(None) };
         match auth.verify(&tok).await {

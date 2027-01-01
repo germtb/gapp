@@ -14,7 +14,7 @@ Traditional SPAs suffer from a cold-load waterfall: download HTML → download &
 Every RPC declaration on a route or in `globalRpcs` chooses how it runs on initial `GET /...`:
 
 - **`preload: true`** *(default)* — Runs in the background during `GET /...` while your Vite `index.html` flushes immediately. Results stream over `GET /__preload?id=...` as raw length-framed binary protobufs in parallel with JS download.
-- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before first paint (zero login flicker). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. For session checks in `globalRpcs`, return an anonymous `200` response (e.g. `optional User user`) rather than `401` so logged-out visitors hydrate without triggering a follow-up request.
+- **`preload: "inline"`** — Executes through `Dispatcher` before flushing HTML and embeds the binary frame as `window.__PRELOAD_INLINE__`. Hydrates **synchronously** before your UI mounts (avoiding post-mount login flash). Because inline RPCs delay HTML TTFB and base64-encode into `<head>`, reserve `"inline"` for tiny payloads such as user identity (`GetMe`) or a compact nav catalog. For session checks in `globalRpcs`, return an anonymous `200` response (e.g. `optional User user`) rather than `401` so logged-out visitors hydrate without triggering a follow-up request.
 - **`preload: false`** — Client-only. Skipped during `GET /...` and fetched by the client router on `loadInitial()` and soft navigation. Use for slow secondary queries or RPCs requiring client-only state.
 
 ```ts
@@ -38,7 +38,7 @@ export const router = createRouter(
   ],
   {
     client,
-    // App-wide RPC loaded once, hydrated synchronously on frame 0 (never re-run on revalidate)
+    // App-wide RPC loaded once, hydrated synchronously before mount (never re-run on revalidate)
     globalRpcs: [{ method: "Account/GetMe", preload: "inline", once: true }],
   },
 );

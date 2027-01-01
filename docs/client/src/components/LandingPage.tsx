@@ -88,7 +88,7 @@ const router = createRouter(
   { client, globalRpcs: [{ method: "Account/GetMe", preload: "inline" }] },
 );
 
-// Frame-0 sync hydration for GetMe + parallel binary /__preload for ListTasks
+// Sync inline hydration for GetMe before mount + parallel binary /__preload for ListTasks
 hydrate(client, router);
 createRoot(document.getElementById("root")!).render(<App router={router} />);`,
   },
@@ -142,7 +142,7 @@ const PILLARS = [
   {
     badge: "Web Performance",
     title: "Batched binary preloading",
-    body: "Overlap web route RPCs with JS download over /__preload, hydrate tiny RPCs like GetMe synchronously on frame 0, and prefetch routes quietly on hover.",
+    body: "Overlap web route RPCs with JS download over /__preload, hydrate tiny RPCs like GetMe synchronously before mount, and prefetch routes quietly on hover.",
     href: "/docs/preloading",
   },
   {

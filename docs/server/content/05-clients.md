@@ -87,7 +87,11 @@ let boot = try await account.bootstrap(
     options: .init(timeoutMs: 4_000)
 )
 let session = try await account.login(
-    .with { $0.username = user; $0.password = pass },
+    .with {
+        $0.username = user
+        $0.password = pass
+        $0.issueBearerToken = true
+    },
     options: .init(skipAuth: true)
 )
 ```
