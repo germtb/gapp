@@ -27,7 +27,18 @@ export function DocsLayout({ children }: { children: ReactNode }) {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [navOpen, setNavOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 820 : false,
+  );
   const mainRef = useRef<HTMLElement | null>(null);
+
+  // Sync sidebar open state across the 820px Workspace compact breakpoint without initial mobile flash
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 820px)");
+    const onChange = (e: MediaQueryListEvent) => setNavOpen(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Scroll reader pane to top (or anchor hash) on navigation
   useEffect(() => {
@@ -109,11 +120,15 @@ export function DocsLayout({ children }: { children: ReactNode }) {
     <BaseView
       ref={shortcuts}
       jss={{
-        height: "100dvh",
+        height: "100%",
+        width: "100%",
         display: "flex",
+        overflow: "hidden",
       }}
     >
       <Workspace
+        navigationOpen={navOpen}
+        onNavigationOpenChange={setNavOpen}
         navigationTitle={
           <BaseLink
             bare
@@ -147,7 +162,8 @@ export function DocsLayout({ children }: { children: ReactNode }) {
           <Pane
             tag="nav"
             aria-label="Documentation navigation"
-            padding={["small", "medium"]}
+            scroll={false}
+            padding="none"
             onClickCapture={(event) => {
               if (
                 !event.metaKey &&
@@ -161,25 +177,36 @@ export function DocsLayout({ children }: { children: ReactNode }) {
               }
             }}
           >
-            <List aria-label="Documentation pages" navigation jss={{ flexShrink: 0 }}>
-              <ListLinkItem
-                href="/"
-                headline="Overview"
-                selected={location.pathname === "/"}
-              />
-              {sections.map((section) => (
-                <Sublist key={section.label} label={section.label} labelBold>
-                  {section.items.map((item) => (
-                    <ListLinkItem
-                      key={item.slug}
-                      href={`/docs/${item.slug}`}
-                      headline={item.title}
-                      selected={location.pathname === `/docs/${item.slug}`}
-                    />
-                  ))}
-                </Sublist>
-              ))}
-            </List>
+            <BaseView
+              jss={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: "auto",
+                overscrollBehavior: "contain",
+                WebkitOverflowScrolling: "touch",
+                padding: "8px 16px 24px",
+              }}
+            >
+              <List aria-label="Documentation pages" navigation jss={{ flexShrink: 0 }}>
+                <ListLinkItem
+                  href="/"
+                  headline="Overview"
+                  selected={location.pathname === "/"}
+                />
+                {sections.map((section) => (
+                  <Sublist key={section.label} label={section.label} labelBold>
+                    {section.items.map((item) => (
+                      <ListLinkItem
+                        key={item.slug}
+                        href={`/docs/${item.slug}`}
+                        headline={item.title}
+                        selected={location.pathname === `/docs/${item.slug}`}
+                      />
+                    ))}
+                  </Sublist>
+                ))}
+              </List>
+            </BaseView>
           </Pane>
         )}
       >
@@ -188,9 +215,12 @@ export function DocsLayout({ children }: { children: ReactNode }) {
             <Pane
               tag="main"
               aria-label="Documentation"
-              ref={mainRef}
+              scroll={false}
               overlay="header"
               padding="none"
+              jss={{
+                " > [data-aidos-pane-body]": { paddingTop: 0 },
+              }}
               header={
                 <Toolbar
                   variant="floating"
@@ -219,19 +249,33 @@ export function DocsLayout({ children }: { children: ReactNode }) {
               }
             >
               <BaseView
-                tag="article"
+                ref={mainRef}
                 jss={{
+                  flex: 1,
+                  minHeight: 0,
                   width: "100%",
-                  maxWidth: 1060,
-                  minWidth: 0,
-                  flexShrink: 0,
-                  marginInline: "auto",
-                  padding: "0 clamp(16px, 4vw, 48px) 72px",
-                  overflowX: "clip",
-                  " [id]": { scrollMarginTop: "76px" },
+                  overflowY: "auto",
+                  overscrollBehavior: "contain",
+                  WebkitOverflowScrolling: "touch",
+                  paddingTop: "var(--aidos-pane-header-height, 56px)",
+                  scrollPaddingTop: "var(--aidos-pane-header-height, 56px)",
                 }}
               >
-                {children}
+                <BaseView
+                  tag="article"
+                  jss={{
+                    width: "100%",
+                    maxWidth: 1060,
+                    minWidth: 0,
+                    flexShrink: 0,
+                    marginInline: "auto",
+                    padding: "0 clamp(16px, 4vw, 48px) 72px",
+                    overflowX: "clip",
+                    " [id]": { scrollMarginTop: "76px" },
+                  }}
+                >
+                  {children}
+                </BaseView>
               </BaseView>
             </Pane>
 
