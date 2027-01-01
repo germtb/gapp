@@ -26,7 +26,7 @@ import kotlin.coroutines.resumeWithException
 /** Typed RPC method descriptor carrying its protobuf request type for zero-cast loading predicates. */
 class GappMethod<Req : MessageLite>(
     val wireName: String,
-    val reqClass: Class<Req>,
+    internal val reqClass: Class<Req>,
 )
 
 /** Reactive snapshot of currently in-flight RPC requests exposed by [GappClient.loading]. */

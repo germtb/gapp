@@ -258,7 +258,7 @@ public final class GappClient: @unchecked Sendable {
 
     /// Sends raw serialized protobuf bytes to an RPC method and returns raw response bytes.
     /// The timeout covers the entire call, including async `headers` and `authToken`.
-    public func callRaw(
+    func callRaw(
         _ method: String,
         body: Data = Data(),
         options: GappCallOptions = .init()

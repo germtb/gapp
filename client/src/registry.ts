@@ -165,6 +165,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     return this.loadingListeners.add(callback);
   };
 
+  /** @internal */
   wasDispatched(method: string, request?: unknown): boolean {
     return this.dispatchedKeys.has(canonicalRpcKey(method, request ?? {}));
   }
@@ -190,6 +191,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     }
   }
 
+  /** @internal */
   wasHydrated(method: string, request?: unknown): boolean {
     if (request === undefined) {
       return this.hydratedMethods.has(method);
@@ -197,7 +199,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     return this.hydratedKeys.has(canonicalRpcKey(method, request));
   }
 
-  /** One-shot hydration check: consumes eligibility so Back navigation fetches fresh data instead of serving stale store state. */
+  /** @internal One-shot hydration check: consumes eligibility so Back navigation fetches fresh data instead of serving stale store state. */
   consumeHydrated(method: string, request?: unknown): boolean {
     if (!this.wasHydrated(method, request)) {
       return false;
@@ -210,7 +212,7 @@ export class StoreRegistry<RpcEvent = any, RpcReq = any> {
     return true;
   }
 
-  /** One-shot hydration check returning the hydrated event for replay caching. */
+  /** @internal One-shot hydration check returning the hydrated event for replay caching. */
   consumeHydratedEvent(method: string, request: unknown): RpcEvent | undefined {
     const key = canonicalRpcKey(method, request);
     const event = this.hydratedKeys.get(key);

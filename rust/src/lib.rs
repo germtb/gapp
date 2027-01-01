@@ -31,12 +31,12 @@ pub use preload::{
     RouteSpec, RpcSpec,
 };
 pub use rpc::{
-    CorsConfig, Dispatcher, Middleware, Observer, RawHandler, RpcContext, RpcEvent, RpcSource,
-    UNKNOWN_RPC_METHOD,
+    BoxFuture, CorsConfig, DEFAULT_MAX_BODY_BYTES, Dispatcher, Middleware, Observer, RawHandler,
+    RpcContext, RpcEvent, RpcSource, UNKNOWN_RPC_METHOD,
 };
 pub use ws::{
-    DEFAULT_WS_MAX_MESSAGE_BYTES, DEFAULT_WS_PING_INTERVAL, WS_AUTH_PREFIX, WS_SUBPROTOCOL,
-    WsConfig, WsConn, WsError, WsReceiver, WsSender, ws_bearer_token, ws_route,
+    DEFAULT_WS_MAX_MESSAGE_BYTES, DEFAULT_WS_PING_INTERVAL, WS_AUTH_B64_PREFIX, WS_AUTH_PREFIX,
+    WS_SUBPROTOCOL, WsConfig, WsConn, WsError, WsReceiver, WsSender, ws_bearer_token, ws_route,
 };
 
 /// Cache-Control policy for mounted static asset directories.

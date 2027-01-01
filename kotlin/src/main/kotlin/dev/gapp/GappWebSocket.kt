@@ -251,17 +251,11 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
         return ws.send(message.toByteArray().toByteString())
     }
 
-    /**
-     * Nudges connectivity on foreground resume or network switch: immediately wakes pending
-     * reconnect backoff (or cancels a half-open socket when `forceReconnect` is true).
-     */
-    fun probe(forceReconnect: Boolean = false) {
-        val wsToCancel: WebSocket?
+    /** Nudges connectivity on foreground resume or network switch by waking pending reconnect backoff. */
+    fun probe() {
         synchronized(lock) {
             backoffWake?.complete(Unit)
-            wsToCancel = if (forceReconnect) socket else null
         }
-        wsToCancel?.cancel()
     }
 
     fun close(code: Int = 1000, reason: String? = null) {
@@ -354,7 +348,7 @@ class GappWebSocket<In : MessageLite, Out : MessageLite>(
         if (ms > 0L) withTimeout(ms) { block() } else block()
 
     companion object {
-        fun isDefaultRetryable(code: Int): Boolean =
+        internal fun isDefaultRetryable(code: Int): Boolean =
             code != 1000 && code != 1008 && code != 4400 && code != 4401 && code != 4403 && code != 4404 && code !in 4000..4099
     }
 }

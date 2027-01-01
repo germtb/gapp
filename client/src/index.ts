@@ -20,8 +20,6 @@ export {
 export {
   createRpcProxy,
   GAPP_REGISTRY,
-  GAPP_SERVICE,
-  GAPP_METHOD,
   type RpcProxyOptions,
 } from "./rpcProxy";
 export {

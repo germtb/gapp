@@ -314,18 +314,21 @@ struct E2EClient {
             expect(!account.isLoading(.slow) && !client.isLoading(), "expected account.isLoading(.slow) == false after cancel")
 
             // C. Invalid protobuf bytes -> 400 VALIDATION_ERROR
-            var invalidProtoStatus = 0
-            var invalidProtoCode = ""
-            do {
-                _ = try await client.callRaw(
-                    "Decks/SaveDeck",
-                    body: Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
-                )
-                fail("expected invalid protobuf error")
-            } catch let err as GappRpcError {
-                invalidProtoStatus = err.httpStatus
-                invalidProtoCode = err.code.rawValue
+            var invalidProtoReq = URLRequest(url: baseURL.appendingPathComponent("rpc/Decks/SaveDeck"))
+            invalidProtoReq.httpMethod = "POST"
+            invalidProtoReq.setValue("application/x-protobuf", forHTTPHeaderField: "Content-Type")
+            invalidProtoReq.setValue("Bearer \(box.getToken() ?? "")", forHTTPHeaderField: "Authorization")
+            invalidProtoReq.httpBody = Data([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])
+            let (rawData, rawResp): (Data, URLResponse) = try await withCheckedThrowingContinuation { cont in
+                URLSession.shared.dataTask(with: invalidProtoReq) { data, resp, err in
+                    if let err { cont.resume(throwing: err); return }
+                    cont.resume(returning: (data ?? Data(), resp!))
+                }.resume()
             }
+            let rawHTTP = rawResp as! HTTPURLResponse
+            let invalidProtoStatus = rawHTTP.statusCode
+            let rawJSON = (try? JSONSerialization.jsonObject(with: rawData) as? [String: Any]) ?? [:]
+            let invalidProtoCode = (rawJSON["code"] as? String) ?? ""
             expect(invalidProtoStatus == 400 && invalidProtoCode == "VALIDATION_ERROR", "invalid protobuf error mismatch")
 
             // Verify generated SwiftUI Identifiable conformance compiles & works directly
