@@ -23,6 +23,8 @@ jobs:
         run: cd cmd/gapp && go build ./... && go vet ./... && go test ./...
 
       - name: Build example server (examples/with-auth)
+        env:
+          GOTOOLCHAIN: auto
         run: cd examples/with-auth/server && go build ./... && go vet ./...
 
   typescript:
