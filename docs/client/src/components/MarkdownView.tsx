@@ -56,19 +56,23 @@ export function CardLink({
         color: "inherit",
         textDecoration: "none",
         borderRadius: cssVar("--border-radius-l"),
-        " > *": {
-          height: "100%",
-          transition: "background-color 140ms ease, border-color 140ms ease",
-        },
-        ":hover > *": {
-          backgroundColor:
-            "color-mix(in srgb, var(--primary-text) 2.5%, var(--overlay-background))",
-          borderColor:
-            "color-mix(in srgb, var(--primary-text) 22%, var(--divider))",
-        },
       }}
     >
-      <Card padding={padding}>{children}</Card>
+      <Card
+        padding={padding}
+        jss={{
+          height: "100%",
+          transition: "background-color 140ms ease, border-color 140ms ease",
+          ":hover": {
+            backgroundColor:
+              "color-mix(in srgb, var(--primary-text) 2.5%, var(--overlay-background))",
+            borderColor:
+              "color-mix(in srgb, var(--primary-text) 22%, var(--divider))",
+          },
+        }}
+      >
+        {children}
+      </Card>
     </BaseLink>
   );
 }
